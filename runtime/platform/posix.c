@@ -141,3 +141,5 @@ static int rm_entry(const char *path, const struct stat *sb, int flag, struct FT
 }
 bool plat_remove_tree(const char *dir) { return nftw(dir, rm_entry, 16, FTW_DEPTH | FTW_PHYS) == 0; }
 bool plat_replace_file(const char *from, const char *to) { return rename(from, to) == 0; }
+
+void plat_mem_describe(uint64_t addr, char *buf, size_t n) { (void)addr; if (n) *buf = 0; }

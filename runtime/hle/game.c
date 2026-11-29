@@ -94,3 +94,28 @@ void game_hooks_init(void) {  // (each boot, after dispatch_init)
     motion_hooks_init();
 }
 
+// The game's allocator reserves `want` bytes of address space for itself at startup (tools/patches.py, 62 GB): it
+// gets what fits in the alias region (runtime/rt.h ALIAS_SIZE) with 2 GB left for the SDK's own reservations there.
+uint64_t rt_vamm_reserve(uint64_t want) {
+    uint64_t fit = ALIAS_SIZE - (2ull << 30);
+    uint64_t got = want < fit ? want : fit;
+    LOG("[game] allocator reserves %llu MB of address space (asked for %llu MB)\n", (unsigned long long)(got >> 20),
+        (unsigned long long)(want >> 20));
+    return got;
+}
+
+// The game's allocator (0x7000313828: heaps, size, alignment, heap index - 0 the address-space one, 1-3 the fixed
+// blocks nninitStartup carves from it), right after its nn::mem::StandardAllocator::Allocate (tools/patches.py):
+// every request that fails is logged (the game crashes on most of them), and with LARECOMP_LOG_ALLOC=<MB> each one of
+// at least that many MB. x22 the size, w21 the heap, x0 the block.
+void rt_game_alloc_done(Cpu *c) {
+    static int64_t min = -2;
+    if (min == -2) min = getenv("LARECOMP_LOG_ALLOC") ? (int64_t)atoi(getenv("LARECOMP_LOG_ALLOC")) << 20 : -1;
+    uint64_t size = c->x[22];
+    if (!size || (c->x[0] && (min < 0 || size < (uint64_t)min))) return;
+    static _Atomic int failed;
+    if (!c->x[0] && failed++ >= 20) return;
+    uint64_t caller = *(uint64_t *)(uintptr_t)(c->x[29] + 8);  // (the function's frame: its caller's lr)
+    LOG("[alloc] heap %u: %llu bytes -> %llx%s, from %llx\n", (unsigned)c->x[21], (unsigned long long)size,
+        (unsigned long long)c->x[0], c->x[0] ? "" : " (out of memory)", (unsigned long long)caller);
+}

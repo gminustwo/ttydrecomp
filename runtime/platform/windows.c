@@ -23,7 +23,10 @@ static uint64_t g_lo, g_hi;
 static bool lazy_commit(uint64_t a) {
     if (a < g_lo || a >= g_hi) return false;
     MEMORY_BASIC_INFORMATION mi;
-    if (!VirtualQuery((void *)(uintptr_t)a, &mi, sizeof mi) || mi.State != MEM_RESERVE) return false;
+    if (!VirtualQuery((void *)(uintptr_t)a, &mi, sizeof mi)) return false;
+    // (two threads faulting on one chunk at once: the other one committed it meanwhile - the access goes through now)
+    if (mi.State == MEM_COMMIT && mi.Protect == PAGE_READWRITE) return true;
+    if (mi.State != MEM_RESERVE) return false;
     uint64_t base = a & ~(COMMIT_CHUNK - 1);
     return VirtualAlloc((void *)(uintptr_t)base, COMMIT_CHUNK, MEM_COMMIT, PAGE_READWRITE) != NULL;
 }
@@ -77,6 +80,15 @@ void plat_commit(uint64_t addr, uint64_t size) {
     if (!VirtualAlloc((void *)(uintptr_t)a, e - a, MEM_COMMIT, PAGE_READWRITE))
         fprintf(stderr, "[plat] commit %llx+%llx failed (%lu)\n", (unsigned long long)addr,
                 (unsigned long long)size, GetLastError());
+}
+
+void plat_mem_describe(uint64_t addr, char *buf, size_t n) {
+    MEMORY_BASIC_INFORMATION mi;
+    if (!VirtualQuery((void *)(uintptr_t)addr, &mi, sizeof mi)) { snprintf(buf, n, "no VirtualQuery"); return; }
+    snprintf(buf, n, "%s, protection %#lx, region %llx+%llx (allocation %llx)",
+             mi.State == MEM_COMMIT ? "committed" : mi.State == MEM_RESERVE ? "reserved" : "free",
+             (unsigned long)mi.Protect, (unsigned long long)(uintptr_t)mi.BaseAddress, (unsigned long long)mi.RegionSize,
+             (unsigned long long)(uintptr_t)mi.AllocationBase);
 }
 
 bool plat_guest_shared(uint64_t lo, uint64_t hi) { (void)lo; (void)hi; return false; }  // (Linux only)

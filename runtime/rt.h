@@ -15,7 +15,7 @@ void rt_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 #define FATAL(...) (fprintf(stderr, "FATAL: " __VA_ARGS__), rt_fatal_trace())
 
 // ---- address space layout (guest addresses == host addresses)
-// The guest lives in a 12.5 GB window claimed at startup (see main.c); guest addresses must fit in 39 bits. macOS
+// The guest lives in a 25 GB window claimed at startup (see main.c); guest addresses must fit in 39 bits. macOS
 // reserves 0x2_0000_0000-0x70_0000_0000, so on a computer the window is at 0x70_0000_0000. Android: a phone with a
 // 39-bit address space (512 GB) has its system libraries mapped down from 0x80_0000_0000 through all of that before
 // the app starts (issue #20), so there it is at 0x10_0000_0000. The game code is generated for the window it runs in
@@ -28,7 +28,7 @@ void rt_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 #endif
 #endif
 #define GUEST_LO     GUEST_WINDOW
-#define GUEST_HI     (GUEST_WINDOW + 0x320000000ull)
+#define GUEST_HI     (HEAP_BASE + HEAP_MAX)  // (25 GB)
 #define MAIN_BASE    GUEST_WINDOW
 #define SDK_BASE     (GUEST_WINDOW + 0x6000000ull)   // (main is ~75 MB in memory: past LA's sdk at main + 0x4000000)
 // The code modules, in Horizon's load (and symbol lookup) order. subsdk0 (nnMedia, the movie:: library) is not
@@ -41,10 +41,16 @@ void rt_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 #define TLS_SIZE     0x0000100000ull
 #define HLE_HEAP     (GUEST_WINDOW + 0x92000000ull)   // guest-visible memory owned by host code
 #define HLE_HEAP_SIZE 0x000E000000ull
-#define ALIAS_BASE   (GUEST_WINDOW + 0x100000000ull)  // alias region (svcMapMemory targets)
-#define ALIAS_SIZE   0x0100000000ull
+// The heap window: guest RAM the GPU reaches (the renderer imports it, tracks its writes and addresses shader global
+// memory in it: runtime/nvn/vulkan/exec.c). It holds SetHeapSize's heap (its first HEAP_REGION_SIZE) and, above that,
+// the alias region: svcMapMemory targets and the SDK's virtual address memory (nn::os VammManager, which TTYD's
+// allocator runs on: address regions reserved there, their pages backed with MapPhysicalMemory - runtime/kernel.c),
+// where the game's memory pools then are.
 #define HEAP_BASE    (GUEST_WINDOW + 0x240000000ull)
-#define HEAP_MAX     0x00D0000000ull   // 3.25 GB
+#define HEAP_MAX     0x0400000000ull   // 16 GB
+#define HEAP_REGION_SIZE 0x00D0000000ull  // 3.25 GB (SetHeapSize's most)
+#define ALIAS_BASE   (HEAP_BASE + 0x100000000ull)
+#define ALIAS_SIZE   (HEAP_MAX - 0x100000000ull)  // 12 GB
 
 // ---- loader.c
 typedef struct Module {

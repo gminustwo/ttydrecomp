@@ -428,6 +428,12 @@ class Module:
             out.append('}')
             return out
         out.append(f'    FN_ENTER({hx(entry)});')
+        # A `br` to the return address the function was entered with is its return (hand-written code returns with
+        # `br x30` after reloading x30 - TTYD's script engine's native-call thunk): dispatching it instead resumed the
+        # caller in a new host frame, and the caller's own frame then ran the rest of it a second time
+        br_ret = any(self.lift(a).kind == 'br' and not tables.get(a) for a in range(entry, end, 4) if a not in PATCHES)
+        if br_ret:
+            out.append('    const uint64_t lr0 = c->x[30];')
         resumable = entry in self.resumable
         if resumable:  # (a jump into the middle of this piece from another one: runtime/dispatch.c dispatch_slow)
             out.append('    if (__builtin_expect(c->resume != 0, 0)) { c->pc = c->resume; c->resume = 0; goto L_dispatch; }')
@@ -502,6 +508,7 @@ class Module:
                     out.append(f'    switch ({ins.target}) {{ {cases} default: break; }}')
                     out.append(f'    c->pc = {ins.target}; goto L_dispatch;')
                     continue
+                out.append(f'    if ({ins.target} == lr0) return;')
                 out.append(f'    c->pc = {ins.target}; __attribute__((musttail)) return rt_dispatch(c);')
             elif k == 'ret':
                 out.append('    return;')

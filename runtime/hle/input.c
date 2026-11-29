@@ -451,6 +451,18 @@ static bool scripted_run(void) {
     return on;
 }
 
+// A test run (scripted, or a hidden window): the player's controllers are left alone altogether - SDL's gamepad
+// subsystem isn't started (none opened: no rumble, lights or report modes sent to them, their gyro not read) and
+// nothing reads their HID devices directly (runtime/nvn/vulkan/device.c, runtime/hle/motion.c motion_init)
+bool input_leave_pads(void) {
+    static int on = -1;
+    if (on < 0) {
+        on = scripted_run() || getenv("LARECOMP_HIDDEN");
+        if (on) LOG("[input] test run: controllers left alone (none opened)\n");
+    }
+    return on;
+}
+
 bool input_user_blocked(const SDL_Event *e) {
     if (!scripted_run()) return false;
     if (test_event(e)) return false;  // (LARECOMP_HOST_INPUT type: / sdlkey: / sdlpad: - the test's own presses)

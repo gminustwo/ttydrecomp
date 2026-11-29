@@ -115,7 +115,84 @@ static Region regions[1024];
 static int nregions;
 static uint64_t heap_size;
 static uint64_t tls_next = TLS_BASE;
-uint64_t kernel_heap_size(void) { return heap_size; }  // bytes from HEAP_BASE set by SetHeapSize
+// The main.npdm's system resource size (META +0x14): kernel memory of the process's own for its page tables. Not
+// zero turns on the SDK's virtual address memory (nn::os VammManager: address regions in the alias region, their
+// pages mapped as used with MapPhysicalMemory) - TTYD's StandardAllocator aborts without it. Set by runtime/main.c.
+uint64_t g_system_resource_size;
+
+// Physical memory mapped into the alias region (MapPhysicalMemory / UnmapPhysicalMemory: the SDK's virtual address
+// memory), page by page as Horizon does it: a page mapped already keeps its contents, one mapped anew reads zero, and
+// pages are mapped or unmapped in any runs (the SDK frees parts of what it mapped in one go). A bit per 4 KB page.
+// Unmapped pages stay committed on the host, zeroed when mapped again: the footprint is the most the game had mapped
+// at once (phys_peak). QueryMemory reports mapped runs as Normal memory, the rest as free.
+#define PHYS_PAGES (ALIAS_SIZE >> 12)
+static uint64_t *phys_bits;              // PHYS_PAGES bits (g_klock)
+static uint64_t phys_pages, phys_peak;   // mapped now / at most
+static uint64_t phys_top;                // the end of the highest page ever mapped (a heap offset: kernel_heap_size)
+static bool phys_page(uint64_t i) { return phys_bits && (phys_bits[i >> 6] >> (i & 63)) & 1; }
+
+static uint32_t phys_map(uint64_t addr, uint64_t size, bool map) {
+    static int logn = -1;  // LARECOMP_LOG_PHYS=<n>: the first n calls logged
+    if (logn < 0) logn = getenv("LARECOMP_LOG_PHYS") ? atoi(getenv("LARECOMP_LOG_PHYS")) : 0;
+    if (logn > 0 && logn--) LOG("[kernel] %sMapPhysicalMemory %llx+%llx\n", map ? "" : "Un", (unsigned long long)addr,
+                                (unsigned long long)size);
+    if ((addr | size) & 0xFFF || !size || addr < ALIAS_BASE || addr - ALIAS_BASE + size > ALIAS_SIZE) {
+        LOG("[kernel] %sMapPhysicalMemory %llx+%llx outside the alias region\n", map ? "" : "Un", (unsigned long long)addr,
+            (unsigned long long)size);
+        return 0xDC01;  // (invalid memory range)
+    }
+    pthread_mutex_lock(&g_klock);
+    if (!phys_bits) phys_bits = calloc(PHYS_PAGES / 64, 8);
+    uint64_t first = (addr - ALIAS_BASE) >> 12, n = size >> 12, changed = 0;
+    for (uint64_t i = first; i < first + n;) {  // (runs of pages to change, each done at once)
+        uint64_t j = i;
+        while (j < first + n && phys_page(j) != map) j++;
+        if (j > i) {  // [i, j): already as wanted
+            i = j;
+            continue;
+        }
+        while (j < first + n && phys_page(j) == !map) phys_bits[j >> 6] ^= 1ull << (j & 63), j++;
+        if (map) {
+            void *p = (void *)(uintptr_t)(ALIAS_BASE + (i << 12));
+            plat_commit((uint64_t)(uintptr_t)p, (j - i) << 12);
+            memset(p, 0, (j - i) << 12);
+            uint64_t top = ALIAS_BASE + (j << 12) - HEAP_BASE;
+            if (top > phys_top) phys_top = top;
+        }
+        changed += j - i;
+        i = j;
+    }
+    phys_pages = map ? phys_pages + changed : phys_pages - changed;
+    if (phys_pages > phys_peak) {
+        phys_peak = phys_pages;
+        static uint64_t said;  // (the log: each 256 MB more at most)
+        if (phys_peak >= said + (256ull << 20 >> 12)) {
+            said = phys_peak;
+            LOG("[kernel] physical memory mapped: %llu MB (alias region up to +%llu MB)\n",
+                (unsigned long long)(phys_peak >> 8), (unsigned long long)((phys_top - (ALIAS_BASE - HEAP_BASE)) >> 20));
+        }
+    }
+    pthread_mutex_unlock(&g_klock);
+    return 0;
+}
+
+// The mapped / unmapped run of the alias region holding addr, as far as [lo, hi)
+static void phys_run(uint64_t addr, uint64_t lo, uint64_t hi, uint64_t *start, uint64_t *end, bool *mapped) {
+    uint64_t p = (addr - ALIAS_BASE) >> 12, a = (lo - ALIAS_BASE) >> 12, b = (hi - ALIAS_BASE) >> 12, s = p, e = p + 1;
+    bool m = phys_page(p);
+    while (s > a && phys_page(s - 1) == m) s--;
+    while (e < b && phys_page(e) == m) e++;
+    *start = ALIAS_BASE + (s << 12), *end = ALIAS_BASE + (e << 12), *mapped = m;
+}
+
+// (crash reports) -1: addr isn't in the alias region; else whether physical memory is mapped at it
+int kernel_phys_state(uint64_t addr) {
+    if (addr < ALIAS_BASE || addr - ALIAS_BASE >= ALIAS_SIZE) return -1;
+    return phys_page((addr - ALIAS_BASE) >> 12);
+}
+
+// Bytes from HEAP_BASE in use: SetHeapSize's heap, or up to the highest physical memory mapped above it
+uint64_t kernel_heap_size(void) { return phys_top > heap_size ? phys_top : heap_size; }
 // Writable guest data regions (heap, mapped/physical memory, module .data): for debug/runtime memory scans.
 int kernel_data_regions(uint64_t *addr, uint64_t *size, int max) {
     int n = 0;
@@ -160,13 +237,27 @@ static void query_memory(uint64_t addr, uint64_t out) {
         if (addr < r->addr) {
             info[0] = prev_end;
             info[1] = r->addr - prev_end;
-            memcpy((void *)out, info, 0x28);
-            return;
+            break;
         }
         prev_end = r->addr + r->size;
     }
-    info[0] = prev_end;
-    info[1] = (1ull << 39) - prev_end;
+    if (!info[1]) info[0] = prev_end, info[1] = (1ull << 39) - prev_end;
+    // (a gap between the regions: the alias region's physical memory splits it into mapped and free runs)
+    uint64_t lo = info[0] > ALIAS_BASE ? info[0] : ALIAS_BASE, hi = info[0] + info[1] < ALIAS_BASE + ALIAS_SIZE ?
+                  info[0] + info[1] : ALIAS_BASE + ALIAS_SIZE;
+    if (addr >= lo && addr < hi) {
+        uint64_t s, e;
+        bool mapped;
+        pthread_mutex_lock(&g_klock);
+        phys_run(addr, lo, hi, &s, &e, &mapped);
+        pthread_mutex_unlock(&g_klock);
+        if (mapped) info[0] = s, info[1] = e - s, info[2] = 5, info[3] = 3;  // (Normal, read / write)
+        else if (s > lo || e < hi) {  // (free: as far as the next mapped run or the gap's end)
+            if (s == lo) s = info[0];
+            if (e == hi) e = info[0] + info[1];
+            info[0] = s, info[1] = e - s;
+        }
+    }
     memcpy((void *)out, info, 0x28);
 }
 
@@ -588,7 +679,7 @@ static void svc_impl(Cpu *c, uint32_t imm, uint64_t pc) {
     switch (imm) {
     case 0x01: {  // SetHeapSize
         uint64_t size = x[1];
-        if (size > HEAP_MAX) { x[0] = R_OUT_OF_RESOURCE; break; }
+        if (size > HEAP_REGION_SIZE) { x[0] = R_OUT_OF_RESOURCE; break; }
         heap_size = size;
         region_remove(HEAP_BASE);
         if (size) region_add(HEAP_BASE, size, 5, 3);
@@ -767,7 +858,7 @@ static void svc_impl(Cpu *c, uint32_t imm, uint64_t pc) {
         case 2: v = ALIAS_BASE; break;
         case 3: v = ALIAS_SIZE; break;
         case 4: v = HEAP_BASE; break;
-        case 5: v = HEAP_MAX; break;
+        case 5: v = HEAP_REGION_SIZE; break;
         case 6: case 21: v = 0xCD500000ull; break;  // application memory (3.2 GB, as on hardware)
         case 7: case 22: v = heap_size + 0x4000000; break;
         case 8: v = 0; break;
@@ -777,7 +868,8 @@ static void svc_impl(Cpu *c, uint32_t imm, uint64_t pc) {
         case 13: v = GUEST_HI - GUEST_LO; break;
         case 14: v = STACK_BASE; break;
         case 15: v = STACK_SIZE; break;
-        case 16: case 17: v = 0; break;
+        case 16: v = g_system_resource_size; break;  // (total; used: none - the host keeps no page tables there)
+        case 17: v = 0; break;
         case 18: v = 0x0100ECD018EBE000ull; break;  // program id: Paper Mario: The Thousand-Year Door
         case 20: v = 0; break;
         default: r = R_INVALID_ENUM; LOG("[kernel] GetInfo unknown id %u/%llu\n", id0, x[3]);
@@ -786,15 +878,8 @@ static void svc_impl(Cpu *c, uint32_t imm, uint64_t pc) {
         x[1] = v;
         break;
     }
-    case 0x2C:  // MapPhysicalMemory(addr, size)
-        memset((void *)x[0], 0, x[1]);
-        region_add(x[0], x[1], 0x7, 3);
-        x[0] = R_OK;
-        break;
-    case 0x2D:  // UnmapPhysicalMemory
-        region_remove(x[0]);
-        x[0] = R_OK;
-        break;
+    case 0x2C: x[0] = phys_map(x[0], x[1], true); break;   // MapPhysicalMemory(addr, size)
+    case 0x2D: x[0] = phys_map(x[0], x[1], false); break;  // UnmapPhysicalMemory(addr, size)
     case 0x34: x[0] = svc_wait_for_address(x[0], (uint32_t)x[1], (int32_t)x[2], (int64_t)x[3]); break;
     case 0x35: x[0] = svc_signal_to_address(x[0], (uint32_t)x[1], (int32_t)x[2], (int32_t)x[3]); break;
     case 0x45: {  // CreateEvent -> w1 writable, w2 readable
@@ -864,6 +949,8 @@ void kernel_reset(void) {
     memset(handles, 0, sizeof handles);
     nregions = 0;
     heap_size = 0;
+    if (phys_bits) memset(phys_bits, 0, PHYS_PAGES / 8);  // (guest memory is wiped too: runtime/main.c)
+    phys_pages = phys_top = 0;
     tls_next = TLS_BASE;
     next_thread_id = 0x50;
     g_rt_unwind = 0;

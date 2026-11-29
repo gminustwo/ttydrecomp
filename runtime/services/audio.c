@@ -1520,10 +1520,13 @@ static void request_update(Renderer *r, IpcReq *req, IpcResp *resp) {
         const uint8_t *v = vin + i * 0x170;
         if (v[9]) update_voice(r, &r->voice[i], v, op + o);
     }
-    // effects (not processed): report them as enabled/disabled per request
+    // effects (not processed): report them as enabled/disabled per request. From revision 10 on the status is
+    // EffectInfoVersion2's: the state, then the effect's 0x80-byte result state (zero here) - 0x90 bytes each; the
+    // SDK checks the section's size against that (an InvalidUpdateInfo error otherwise: TTYD, REV11, aborts on it)
     const uint8_t *ein = vin + voices_sz;
-    oh[5] = neffects * 0x10;
-    for (uint32_t i = 0; i < neffects && o + 0x10 <= out->size; i++, o += 0x10) {
+    uint32_t eff_out = (r->revision >> 24) - '0' >= 10 ? 0x90 : 0x10;
+    oh[5] = neffects * eff_out;
+    for (uint32_t i = 0; i < neffects && o + eff_out <= out->size; i++, o += eff_out) {
         const uint8_t *e = ein + i * 0xC0;
         op[o] = e[2] ? 3 : 4;  // EffectState Enabled / Disabled
         if (i < r->effects) effect_update(&r->fx[i], e);
@@ -1700,7 +1703,25 @@ SERVICE("audren:u", audren_u) {
         ipc_return_object(resp, service_new("IAudioRenderer", audio_renderer, r));
         break;
     }
-    case 1: OUT(uint64_t, 0) = 0x1000000; resp_size(resp, 8); break;  // GetWorkBufferSize: 16 MB
+    case 1: {  // GetWorkBufferSize(params)
+        // The renderer mixes on the host with buffers of its own: the game's work buffer is handed over and never
+        // touched, so only its size matters - the game takes it from a heap sized for what a Switch asks for. A
+        // fixed 16 MB (Prime's heap had room) didn't fit 3D World's audio heap (an allocation failure, then the
+        // game's out-of-memory abort). About a Switch's own size instead, from the same parameters: the mix
+        // buffers (and their upsampling for each sink and submix), the voices' and mixes' state, the memory pools.
+        const uint32_t *p = (const uint32_t *)req->data;
+        uint64_t samples = p[1], mixbufs = p[2], submixes = p[3], voices = p[4], sinks = p[5], effects = p[6];
+        uint64_t size = 4 * samples * (6 + mixbufs) + 4 * 240 * (6 + mixbufs) * (sinks + submixes) +
+                        voices * (0x100 + 0x70 + 0x100 + 0x10) + (submixes + 1) * (0x940 + 4 * effects + 8) +
+                        (effects + voices * 4) * 0x20 + 0x10000;
+        size = (size + 0xFFF) & ~0xFFFull;
+        LOG("[audren] work buffer size %#llx (%llu samples, %llu mix buffers, %llu submixes, %llu voices, %llu sinks, "
+            "%llu effects)\n", (unsigned long long)size, (unsigned long long)samples, (unsigned long long)mixbufs,
+            (unsigned long long)submixes, (unsigned long long)voices, (unsigned long long)sinks, (unsigned long long)effects);
+        OUT(uint64_t, 0) = size;
+        resp_size(resp, 8);
+        break;
+    }
     case 2: case 4: ipc_return_object(resp, service_new("IAudioDevice", audio_device, NULL)); break;
     default: LOG("[audren] cmd %u (ok)\n", req->cmd);
     }
