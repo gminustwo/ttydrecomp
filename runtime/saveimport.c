@@ -7,8 +7,9 @@
 //    user id at 8, type at 0x20 (1 account, 3 device) - in its ExtraData1 / ExtraData0 beside (LibHac's directory
 //    saves), or else in the save index (bis/system/save/8000000000000000/0/imkvdb.arc: "IMKV", count at 8, then
 //    "IMEN" key-size value-size key value: the attribute, then the save id). Names: system/Profiles.json.
-// Metroid Prime Remastered's save is one file, save.bin: a checksum, its size, then 1C 00 00 00 "5ESU" - how a folder
-// the player picks is checked.
+// Paper Mario: The Thousand-Year Door's save: cf.bin (its settings, 250 bytes) and a dataNN_N.bin per file slot used
+// (data00_0.bin: File 1), all scrambled - a folder the player picks is checked by those names. The game reads them
+// from the save mount's root, save/save_0 (runtime/services/fs.c), as the emulators keep them.
 #include "saveimport.h"
 
 #include <ctype.h>
@@ -246,18 +247,18 @@ static void find_ryujinx(const char *root, const char *name, FoundSave *out, int
     closedir(d);
 }
 
-// ---- the game's save.bin
+// ---- the game's save files: a file slot's dataNN_N.bin in dir
 static bool game_save_in(const char *dir) {
-    char p[1300];
-    if (!find_ci(dir, "save.bin", p, sizeof p)) return false;
-    FILE *f = fopen(p, "rb");
-    uint8_t h[16];
-    bool ok = f && fread(h, 1, 16, f) == 16;
-    long size = ok && !fseek(f, 0, SEEK_END) ? ftell(f) : -1;
-    if (f) fclose(f);
-    uint32_t len;
-    memcpy(&len, h + 4, 4);
-    return ok && (long)len == size && !memcmp(h + 8, "\x1c\0\0\0" "5ESU", 8);
+    DIR *d = opendir(dir);
+    bool found = false;
+    struct dirent *e;
+    while (d && !found && (e = readdir(d))) {
+        const char *n = e->d_name;
+        found = strlen(n) == 12 && !strncasecmp(n, "data", 4) && isdigit((unsigned char)n[4]) &&
+                isdigit((unsigned char)n[5]) && n[6] == '_' && isdigit((unsigned char)n[7]) && !strcasecmp(n + 8, ".bin");
+    }
+    if (d) closedir(d);
+    return found;
 }
 
 static int newest_first(const void *a, const void *b) {

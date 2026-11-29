@@ -60,7 +60,7 @@ static const uint8_t BUILD_ID[8] = {0x0e, 0xff, 0xe4, 0xaf, 0x1d, 0xec, 0x3a, 0x
 // The release tag this build is (also names the release files; Makefile / tools/bundle_macos.sh / make_dmg.sh read
 // it): v<major>.<minor>.<patch>. (LAS Recomp's start screen asked its GitHub releases for updates; TTYDRecomp has none yet,
 // so nothing is asked.)
-#define LARECOMP_VERSION "v0.0.1a"
+#define LARECOMP_VERSION "v0.0.1b"
 extern "C" const char *rt_version(void) { return LARECOMP_VERSION; }  // (the log's first line: runtime/main.c)
 extern "C" void input_gamecube_update(void);  // runtime/hle/input.c
 // The project's Discord server (the README's invite): the start screen's DISCORD. Chat and news only - bug reports go
@@ -1080,7 +1080,7 @@ static void saves_section(float sc) {
         pthread_mutex_unlock(&g_lock);
         if (!pick.empty()) {
             if (saves_from_folder(pick.c_str(), &chosen)) ask = true, has_own = own_save();
-            else result = "No Paper Mario: The Thousand-Year Door save in " + pick + " (its save.bin).", result_failed = true;
+            else result = "No Paper Mario: The Thousand-Year Door save in " + pick + " (its data00_0.bin and cf.bin).", result_failed = true;
         }
     }
     if (!result.empty()) {

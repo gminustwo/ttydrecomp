@@ -6422,6 +6422,38 @@ static void copy_buffer_to_texture(uint64_t src, const TexRefRec *dst) {
                                                 (uint32_t)level, array ? (uint32_t)rg[2] : 0, array ? nz : 1},
                            .imageOffset = {rg[0], rg[1], array ? 0 : rg[2]},
                            .imageExtent = {(uint32_t)rg[3], (uint32_t)rg[4], array ? 1 : nz}};
+    // A texture the renderer allocated at the output scale (textures.c tex_scalable: TTYD's movie frames are 1600x900
+    // planes, its screen's size): the game's texels go into an image of the game's size, then are filtered up into
+    // place. Copied in directly, the 1600-texel rows ran past the scaled image (1067 wide in a 720p window) and the
+    // GPU faulted (device lost as the title's attract movie started).
+    float tsx, tsy;
+    renderer_texture_scale(t, &tsx, &tsy);
+    if ((tsx != 1 || tsy != 1) && level == 0 && !array && nz == 1 && b->aspect == VK_IMAGE_ASPECT_COLOR_BIT) {
+        VkFormat f = b->hdr ? vk_format(t->format) : b->format;
+        VkImageCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D, .format = f,
+                                .extent = {t->width, t->height, 1}, .mipLevels = 1, .arrayLayers = 1,
+                                .samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_OPTIMAL,
+                                .usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT};
+        VmaAllocationCreateInfo ai = {.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE};
+        VkImage small;
+        VmaAllocation small_mem;
+        VK_CHECK(vmaCreateImage(g_vk.vma, &ci, &ai, &small, &small_mem, NULL));
+        vk_image_init_layout(cb, small, VK_IMAGE_ASPECT_COLOR_BIT);
+        vkCmdCopyBufferToImage(cb, s.buf, small, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
+        vk_full_barrier(cb);
+        VkFormatProperties fp;
+        vkGetPhysicalDeviceFormatProperties(g_vk.phys, f, &fp);
+        bool lin = fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+        int32_t x0 = rg[0], y0 = rg[1], x1 = rg[0] + rg[3], y1 = rg[1] + rg[4];
+        VkImageBlit bl = {.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, .srcOffsets = {{x0, y0, 0}, {x1, y1, 1}},
+                          .dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+                          .dstOffsets = {{(int32_t)((int64_t)x0 * b->width / t->width), (int32_t)((int64_t)y0 * b->height / t->height), 0},
+                                         {(int32_t)((int64_t)x1 * b->width / t->width), (int32_t)((int64_t)y1 * b->height / t->height), 1}}};
+        vkCmdBlitImage(cb, small, VK_IMAGE_LAYOUT_GENERAL, b->image, VK_IMAGE_LAYOUT_GENERAL, 1, &bl,
+                       lin ? VK_FILTER_LINEAR : VK_FILTER_NEAREST);
+        vk_defer_image(small, small_mem);
+        return;
+    }
     vkCmdCopyBufferToImage(cb, s.buf, b->image, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
 }
 
