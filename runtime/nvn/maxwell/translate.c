@@ -90,7 +90,10 @@ typedef struct {
     bool uses_gmem_store;    // STG present: the gmem buffer is not readonly
     uint32_t cbuf_need[18];  // highest constant vec4 index + 1 per cbuf (array size of the GLSL block)
     uint32_t reg_cbuf[256];  // a register last set from a constant buffer word: 1 + (cbuf << 16 | byte offset), else 0
-    int cc_write;            // the instruction being translated writes CC from its result (set_reg): 1 integer, 2 float
+    // ...or from either of two: "@P MOV r, c[a]; @!P MOV r, c[b]" leaves reg_cbuf = b and reg_cbuf_alt = a (valid while
+    // reg_cbuf still is reg_cbuf_alt_of: writes that change reg_cbuf leave a stale one behind)
+    uint32_t reg_cbuf_alt[256], reg_cbuf_alt_of[256];
+    int cc_write;           // the instruction being translated writes CC from its result (set_reg): 1 integer, 2 float
     // geometry stage (GLSL only)
     int gs_nverts;           // input vertices per primitive (key->gs_in)
     const char *gs_vtx;      // the ALD being translated: its vertex handle (register), NULL for vertex 0
@@ -219,6 +222,11 @@ static void set_reg(Ctx *c, int r, const char *expr) {
     c->reg_cbuf_dyn[r] = 0;
     c->reg_scale[r] = 0;
     sp(&c->body, "    r%d = %s;\n", r, expr);
+}
+
+// The other constant buffer word register r may hold (Ctx reg_cbuf_alt), 0: none
+static uint32_t handle_alt(Ctx *c, int r) {
+    return r != RZ && c->reg_cbuf[r] && c->reg_cbuf_alt_of[r] == c->reg_cbuf[r] ? c->reg_cbuf_alt[r] : 0;
 }
 
 static const char *fneg_abs(const char *e, bool neg, bool abs_, char *buf) {
@@ -967,6 +975,39 @@ static void emit_texs(Ctx *c, uint64_t w, bool fetch) {
     write_tex_result(c, slot, call, mask, d0, d1, true, !bits(w, 59, 1));  // 0xd0/0xd2: .F16 results
 }
 
+// A bindless texture's slot (TEX.B, TLD.B), from the register holding its handle: a constant buffer word, or (GLSL)
+// an element of a handle array in one. A register that holds either of two words (handle_alt) gets a second slot,
+// *alt (else -1), read when the register holds that word's handle: cond, the test. false: the translation failed.
+static bool tex_slot_from_handle(Ctx *c, int b, int type, bool dc, bool array, int *slot, int *alt, char *cond) {
+    uint32_t src = b == RZ ? 0 : c->reg_cbuf[b], dsrc = b == RZ ? 0 : c->reg_cbuf_dyn[b], other = handle_alt(c, b);
+    *alt = -1;
+    if (src) {
+        *slot = tex_slot_bindless(c, src, type, dc, array, 1, 0, 0);
+        if (other) {
+            char cb[128];
+            *alt = tex_slot_bindless(c, other, type, dc, array, 1, 0, 0);
+            sprintf(cond, "r%d == %s", b, cbuf_ref(c, (int)((other - 1) >> 16), (other - 1) & 0xFFFF, NULL, cb));
+        }
+    } else if (dsrc && c->glsl) {  // an element of a handle array (the character gallery's per-light shadow maps)
+        uint32_t stride = c->reg_dyn_stride[b], off = (dsrc - 1) & 0xFFFF, n = 0;
+        while (n < TEXB_ARRAY && off + n * stride + 4 <= 0x10000) n++;
+        hix_insert(c, b);
+        *slot = tex_slot_bindless(c, dsrc, type, dc, array, n, stride, b);
+    } else {
+        fail(c, "bindless tex: handle r%d not from a cbuf (pc %#x)", b, c->pc);
+        return false;
+    }
+    c->reg_used[b] = 1;
+    return true;
+}
+
+// A lookup on one of two slots (tex_slot_from_handle's alt): both read (sampling stays in uniform control flow), the
+// one whose handle the register holds kept
+static void tex_select(Ctx *c, char *out, size_t n, const char *main_call, const char *alt_call, const char *cond) {
+    if (c->glsl) snprintf(out, n, "mix(%s, %s, bvec4(%s))", main_call, alt_call, cond);
+    else snprintf(out, n, "select(float4(%s), float4(%s), bool4(%s))", main_call, alt_call, cond);
+}
+
 // TEX (full form): coordinates from consecutive registers at gpr8, extra parameters at gpr20. TEX.B (bindless): the
 // texture's handle is the first of them (gpr20), the rest follow it; the handle must come from a constant buffer word.
 static void emit_tex(Ctx *c, uint64_t w, bool bindless) {
@@ -981,30 +1022,20 @@ static void emit_tex(Ctx *c, uint64_t w, bool bindless) {
              : target == 2 ? TEXTYPE_3D
                            : (array ? TEXTYPE_CUBE_ARRAY : TEXTYPE_CUBE);
     int ncoord = target == 0 ? 1 : target == 1 ? 2 : 3;
-    int slot;
+    int slot, alt = -1;
+    char cond[192] = "";
     if (bindless) {
-        uint32_t src = b == RZ ? 0 : c->reg_cbuf[b], dsrc = b == RZ ? 0 : c->reg_cbuf_dyn[b];
-        if (src) {
-            slot = tex_slot_bindless(c, src, type, dc, array, 1, 0, 0);
-        } else if (dsrc && c->glsl) {  // an element of a handle array (the character gallery's per-light shadow maps)
-            uint32_t stride = c->reg_dyn_stride[b], off = (dsrc - 1) & 0xFFFF, n = 0;
-            while (n < TEXB_ARRAY && off + n * stride + 4 <= 0x10000) n++;
-            hix_insert(c, b);
-            slot = tex_slot_bindless(c, dsrc, type, dc, array, n, stride, b);
-        } else {
-            fail(c, "bindless tex: handle r%d not from a cbuf (pc %#x)", b, c->pc);
-            return;
-        }
-        c->reg_used[b] = 1;
+        if (!tex_slot_from_handle(c, b, type, dc, array, &slot, &alt, cond)) return;
         b++;
     } else {
         slot = tex_slot(c, index, type, dc, array);
     }
+    int nslots = alt >= 0 ? 2 : 1, slots[2] = {slot, alt};
     if (c->glsl) {  // same register layout as below
-        char cs[3][40], lay[96], lodv[48], offv[96], drv[48], gcall[4096];
+        char cs[3][40], lay[96], lodv[48], offv[96], drv[48], gcall[2][4096], sel[8400];
         const char *co[3], *layp = NULL, *lodp = NULL, *offp = NULL, *drp = NULL;
         int ar2 = a, p2 = b, lk = 0;
-        if (array) { sprintf(lay, "min(uint(r%d), uint(tsize%d(0).z) - 1u)", a, slot); c->reg_used[a] = 1; ar2 = a + 1; layp = lay; }
+        if (array) { c->reg_used[a] = 1; ar2 = a + 1; layp = lay; }
         for (int i = 0; i < ncoord; i++) { sprintf(cs[i], "as_type<float>(r%d)", ar2 + i); c->reg_used[ar2 + i] = 1; co[i] = cs[i]; }
         if (lod_mode == 2 || lod_mode == 3 || lod_mode == 6 || lod_mode == 7) {
             c->reg_used[p2] = 1;
@@ -1018,14 +1049,17 @@ static void emit_tex(Ctx *c, uint64_t w, bool bindless) {
         }
         if (aoffi) { c->reg_used[p2] = 1; sprintf(offv, "int2(int(r%d << 28) >> 28, int(r%d << 24) >> 28)", p2, p2); offp = offv; p2++; }
         if (dc) { c->reg_used[p2] = 1; sprintf(drv, "as_type<float>(r%d)", p2); drp = drv; p2++; }
-        glsl_sample(c, gcall, slot, co, layp, drp, lk, lodp, offp);
-        write_tex_result(c, slot, gcall, mask, d, RZ, false, false);
+        for (int k = 0; k < nslots; k++) {
+            if (array) sprintf(lay, "min(uint(r%d), uint(tsize%d(0).z) - 1u)", a, slots[k]);
+            glsl_sample(c, gcall[k], slots[k], co, layp, drp, lk, lodp, offp);
+        }
+        if (nslots > 1) tex_select(c, sel, sizeof sel, gcall[0], gcall[1], cond);
+        write_tex_result(c, slot, nslots > 1 ? sel : gcall[0], mask, d, RZ, false, false);
         return;
     }
     char coords[256] = "", layer[64] = "", tmp[64];
     int ar = a;
-    // the hardware clamps the array index to the layer count
-    if (array) { sprintf(layer, "min(uint(r%d), t%d.get_array_size() - 1u)", a, slot); c->reg_used[a] = 1; ar = a + 1; }
+    if (array) { c->reg_used[a] = 1; ar = a + 1; }
     for (int i = 0; i < ncoord; i++) {
         sprintf(tmp, "%sas_type<float>(r%d)", i ? ", " : "", ar + i);
         c->reg_used[ar + i] = 1;
@@ -1047,13 +1081,73 @@ static void emit_tex(Ctx *c, uint64_t w, bool bindless) {
     }
     if (dc) { c->reg_used[pr] = 1; sprintf(dref, "as_type<float>(r%d)", pr); pr++; }
     const char *vec = ncoord == 1 ? "" : ncoord == 2 ? "float2" : "float3";
-    char call[1024];
-    if (dc)
-        sprintf(call, "float4(t%d.sample_compare(s%d, %s(%s)%s%s, %s%s%s))", slot, slot, vec, coords, array ? ", " : "",
-                layer, dref, lod, off);
-    else
-        sprintf(call, "t%d.sample(s%d, %s(%s)%s%s%s%s)", slot, slot, vec, coords, array ? ", " : "", layer, lod, off);
-    write_tex_result(c, slot, call, mask, d, RZ, false, false);
+    char call[2][1024], sel[2200];
+    for (int k = 0; k < nslots; k++) {
+        int s = slots[k];
+        // the hardware clamps the array index to the layer count
+        if (array) sprintf(layer, "min(uint(r%d), t%d.get_array_size() - 1u)", a, s);
+        if (dc)
+            sprintf(call[k], "float4(t%d.sample_compare(s%d, %s(%s)%s%s, %s%s%s))", s, s, vec, coords, array ? ", " : "",
+                    layer, dref, lod, off);
+        else
+            sprintf(call[k], "t%d.sample(s%d, %s(%s)%s%s%s%s)", s, s, vec, coords, array ? ", " : "", layer, lod, off);
+    }
+    if (nslots > 1) tex_select(c, sel, sizeof sel, call[0], call[1], cond);
+    write_tex_result(c, slot, nslots > 1 ? sel : call[0], mask, d, RZ, false, false);
+}
+
+// TLD (full form): a texel fetch at integer coordinates. Registers as TEX: the array layer, then the coordinates at
+// gpr8; at gpr20 (TLD.B: after the handle) the level (.LL; .LZ reads level 0), then the offset (.AOFFI: 4-bit signed
+// x, y, z). Fields as Ryujinx decodes them: the dimension in bits 28-30 (TEX's target and array bits), mask 31-34,
+// .AOFFI 35, .MS 50, .LL 55. Multisample and cube fetches aren't handled.
+static void emit_tld(Ctx *c, uint64_t w, bool bindless) {
+    int d = (int)bits(w, 0, 8), a = (int)bits(w, 8, 8), b = (int)bits(w, 20, 8);
+    int target = (int)bits(w, 29, 2);
+    bool array = bits(w, 28, 1), aoffi = bits(w, 35, 1), ll = bits(w, 55, 1);
+    uint32_t mask = (uint32_t)bits(w, 31, 4);
+    if (bits(w, 50, 1)) { fail(c, "tld.ms"); return; }
+    if (target == 3 || (target == 2 && array)) { fail(c, "tld dimension %d", (int)bits(w, 28, 3)); return; }
+    int type = target == 0 ? (array ? TEXTYPE_1D_ARRAY : TEXTYPE_1D)
+             : target == 1 ? (array ? TEXTYPE_2D_ARRAY : TEXTYPE_2D) : TEXTYPE_3D;
+    int slot, alt = -1;
+    char cond[192] = "";
+    if (bindless) {
+        if (!tex_slot_from_handle(c, b, type, false, array, &slot, &alt, cond)) return;
+        b++;
+    } else {
+        slot = tex_slot(c, (uint32_t)bits(w, 36, 13), type, false, array);
+    }
+    int ar = a, pr = b;
+    const char *layer = array ? R(ar++) : NULL;
+    const char *x = R(ar), *y = target ? R(ar + 1) : NULL, *z = target == 2 ? R(ar + 2) : NULL;
+    const char *lod = ll ? R(pr++) : "0u";
+    char ox[64] = "0", oy[64] = "0", oz[64] = "0";
+    if (aoffi) {
+        const char *o = R(pr++);
+        sprintf(ox, "(int(%s << 28) >> 28)", o), sprintf(oy, "(int(%s << 24) >> 28)", o), sprintf(oz, "(int(%s << 20) >> 28)", o);
+    }
+    int nslots = alt >= 0 ? 2 : 1, slots[2] = {slot, alt};
+    char call[2][1024], sel[2200];
+    for (int k = 0; k < nslots; k++) {
+        int s = slots[k];
+        char xy[512];
+        if (target == 1) snprintf(xy, sizeof xy, "%s", RSC2(c, s, "uint2(int2(int(%s) + %s, int(%s) + %s))", x, ox, y, oy));
+        if (c->glsl) {
+            if (target == 0 && array) sprintf(call[k], "texelFetch(t%d, ivec2(int(%s) + %s, int(%s)), int(%s))", s, x, ox, layer, lod);
+            else if (target == 0) sprintf(call[k], "texelFetch(t%d, int(%s) + %s, int(%s))", s, x, ox, lod);
+            else if (target == 1 && array) sprintf(call[k], "texelFetch(t%d, ivec3(ivec2(%s), int(%s)), int(%s))", s, xy, layer, lod);
+            else if (target == 1) sprintf(call[k], "texelFetch(t%d, ivec2(%s), int(%s))", s, xy, lod);
+            else sprintf(call[k], "texelFetch(t%d, ivec3(int(%s) + %s, int(%s) + %s, int(%s) + %s), int(%s))", s, x, ox, y, oy, z, oz, lod);
+        } else {
+            if (target == 0 && array) sprintf(call[k], "t%d.read(uint(int(%s) + %s), uint(%s))", s, x, ox, layer);
+            else if (target == 0) sprintf(call[k], "t%d.read(uint(int(%s) + %s))", s, x, ox);
+            else if (target == 1 && array) sprintf(call[k], "t%d.read(%s, uint(%s), uint(%s))", s, xy, layer, lod);
+            else if (target == 1) sprintf(call[k], "t%d.read(%s, uint(%s))", s, xy, lod);
+            else sprintf(call[k], "t%d.read(uint3(int3(int(%s) + %s, int(%s) + %s, int(%s) + %s)), uint(%s))", s, x, ox, y, oy, z, oz, lod);
+        }
+    }
+    if (nslots > 1) tex_select(c, sel, sizeof sel, call[0], call[1], cond);
+    write_tex_result(c, slot, nslots > 1 ? sel : call[0], mask, d, RZ, false, false);
 }
 
 // TLD4 (full form): gather one channel of the four texels around the coordinate. Registers as TEX: coordinates at
@@ -1450,6 +1544,10 @@ static void emit_insn(Ctx *c, uint64_t w, uint32_t pc) {
         emit_tex(c, w, false);
     } else if (OPM(0xdeb8000000000000ull, 0xfff8000000000000ull)) {  // TEX.B (bindless)
         emit_tex(c, w, true);
+    } else if (OPM(0xdc38000000000000ull, 0xff38000000000000ull)) {  // TLD
+        emit_tld(c, w, false);
+    } else if (OPM(0xdd38000000000000ull, 0xff38000000000000ull)) {  // TLD.B (bindless)
+        emit_tld(c, w, true);
     } else if (OPM(0xdf58000000000000ull, 0xfff8000000000000ull)) {  // TMML
         emit_tmml(c, w);
     } else if (OPM(0xdf48000000000000ull, 0xfff8000000000000ull)) {  // TXQ
@@ -1575,9 +1673,24 @@ static void emit_insn(Ctx *c, uint64_t w, uint32_t pc) {
         set_reg(c, d, t);
     } else if (OPM(0x5c98000000000000ull, 0xfff8000000000000ull) || OPM(0x4c98000000000000ull, 0xfff8000000000000ull) ||
                OPM(0x3898000000000000ull, 0xfef8000000000000ull)) {  // MOV
+        int src = (int)bits(w, 20, 8);
+        bool copy = OPM(0x5c98000000000000ull, 0xfff8000000000000ull) && src != RZ && d != RZ;
+        uint32_t copied = copy ? c->reg_cbuf[src] : 0, copied_alt = copy ? handle_alt(c, src) : 0;
+        uint32_t before = d != RZ ? c->reg_cbuf[d] : 0;
         set_reg(c, d, B(false));
-        if (OPM(0x4c98000000000000ull, 0xfff8000000000000ull) && d != RZ)  // (from a cbuf word: a handle, maybe)
+        if (OPM(0x4c98000000000000ull, 0xfff8000000000000ull) && d != RZ) {  // (from a cbuf word: a handle, maybe)
             c->reg_cbuf[d] = 1 + ((uint32_t)bits(w, 34, 5) << 16 | (uint32_t)bits(w, 20, 14) * 4);
+            // under a predicate, over another word: either of two handles (TTYD's lighting pass: @P0 / @!P0 pairs).
+            // A TEX.B on it reads both and keeps the one whose handle the register holds (tex_slot_from_handle).
+            if (guarded && before && before != c->reg_cbuf[d])
+                c->reg_cbuf_alt[d] = before, c->reg_cbuf_alt_of[d] = c->reg_cbuf[d];
+        }
+        // a register copied from one that holds a cbuf word: the same word (TTYD's TEX.B handles moved between
+        // registers before the lookup)
+        if (copied) {
+            c->reg_cbuf[d] = copied;
+            if (copied_alt) c->reg_cbuf_alt[d] = copied_alt, c->reg_cbuf_alt_of[d] = copied;
+        }
     } else if (OPM(0x0100000000000000ull, 0xfff0000000000000ull)) {  // MOV32I
         sprintf(t, "0x%08xu", (uint32_t)bits(w, 20, 32));
         set_reg(c, d, t);
@@ -1693,6 +1806,37 @@ static void emit_insn(Ctx *c, uint64_t w, uint32_t pc) {
     } else if (OPM(0x1400000000000000ull, 0xfc00000000000000ull)) {  // ISCADD32I
         sprintf(t, "((%s << %du) + 0x%08xu)", R(a), (int)bits(w, 53, 5), (uint32_t)bits(w, 20, 32));
         set_reg(c, d, t);
+    } else if (OPM(0x5bd0000000000000ull, 0xfff8000000000000ull) || OPM(0x4bd0000000000000ull, 0xfff8000000000000ull) ||
+               OPM(0x36d0000000000000ull, 0xfef8000000000000ull)) {  // LEA: (a << shift) + b
+        // (the low word of a 64-bit address: shift in bits 39-43, .NEG (a) 45, .X 46, .CC 47, the carry's predicate
+        // in 48-50 - as Ryujinx's decoder reads them)
+        int sh = (int)bits(w, 39, 5), pd = (int)bits(w, 48, 3);
+        bool neg = bits(w, 45, 1), x = bits(w, 46, 1), wcc = bits(w, 47, 1);
+        if (x || wcc || pd != PT) {
+            if (x || wcc) c->uses_cc = true;
+            sp(&c->body, "    { uint s = %s(%s << %du); ulong sum = ulong(s) + ulong(%s)%s;\n", neg ? "-" : "", R(a), sh,
+               B(false), x ? " + ulong(cc)" : "");
+            if (wcc) sp(&c->body, "      cc = uint(sum >> 32) & 1u;\n");
+            if (pd != PT) { c->pred_used[pd] = 1; sp(&c->body, "      p%d = (sum >> 32) != 0ul;\n", pd); }
+            if (d != RZ) { c->reg_used[d] = 1; sp(&c->body, "      r%d = uint(sum);\n", d); }
+            sp(&c->body, "    }\n");
+        } else {
+            sprintf(t, "(%s(%s << %du) + %s)", neg ? "-" : "", R(a), sh, B(false));
+            set_reg(c, d, t);
+        }
+    } else if (OPM(0x5bd8000000000000ull, 0xfff8000000000000ull) || OPM(0x1800000000000000ull, 0xfc00000000000000ull)) {
+        // LEA.HI: the high word of the 64-bit (c:a) << shift, + b; c at gpr39, .CC bit 47. Register form: b at gpr20,
+        // shift in bits 28-32, .NEG 37, .X 38; constant buffer form: b c[34-38][20-33], shift 51-55, .NEG 56, .X 57
+        bool rf = (w >> 60) == 0x5;
+        int sh = rf ? (int)bits(w, 28, 5) : (int)bits(w, 51, 5);
+        bool neg = rf ? bits(w, 37, 1) : bits(w, 56, 1), x = rf ? bits(w, 38, 1) : bits(w, 57, 1), wcc = bits(w, 47, 1);
+        const char *bv = rf ? R((int)bits(w, 20, 8)) : cbuf_ref(c, (int)bits(w, 34, 5), bits(w, 20, 14) * 4, NULL, alloca(128));
+        if (x || wcc) c->uses_cc = true;
+        sp(&c->body, "    { ulong v = (ulong(%s) << 32) | ulong(%s);%s ulong sum = ulong(uint((v << %du) >> 32)) + ulong(%s)%s;\n",
+           R((int)bits(w, 39, 8)), R(a), neg ? " v = -v;" : "", sh, bv, x ? " + ulong(cc)" : "");
+        if (wcc) sp(&c->body, "      cc = uint(sum >> 32) & 1u;\n");
+        if (d != RZ) { c->reg_used[d] = 1; sp(&c->body, "      r%d = uint(sum);\n", d); }
+        sp(&c->body, "    }\n");
     } else if (OPM(0x5b60000000000000ull, 0xfff0000000000000ull) || OPM(0x4b60000000000000ull, 0xfff0000000000000ull) ||
                OPM(0x3660000000000000ull, 0xfef0000000000000ull)) {  // ISETP
         char cmp[512];

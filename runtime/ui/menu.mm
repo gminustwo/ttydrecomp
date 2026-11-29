@@ -977,7 +977,7 @@ static void tab_mods(void) {
         "GameBanana and similar sites, and Atmosphere cheat files.\n\nTo add one, open the mods folder (below) and "
         "unpack the mod's archive into a folder of its own there. Its romfs or cheats folder can be right inside that "
         "folder, or where an archive for the Switch's SD card has it (atmosphere\\contents\\0100ECD018EBE000\\romfs); "
-        "TTYDRecomp finds it either way. Mods made for version 1.0.0 of Metroid Prime Remastered.";
+        "TTYDRecomp finds it either way. Mods made for version 1.0.1 of Paper Mario: The Thousand-Year Door.";
     int n = mods_count(), move_from = -1, move_to = -1;  // (a move: after the rows - the row keeps its id, and the cursor)
     if (!n) opt_action("No mods in the mods folder", "", how, false);
     for (int i = 0; i < n; i++) {
@@ -1028,7 +1028,7 @@ static void tab_mods(void) {
         char d[1100];
         snprintf(d, sizeof d,
                  "Draws image files from the mods folder in place of the game's own textures: texture packs made for "
-                 "Metroid Prime Remastered. Each file is named after the texture it replaces, the way Dump textures "
+                 "Paper Mario: The Thousand-Year Door. Each file is named after the texture it replaces, the way Dump textures "
                  "names them (tex_<size>_<name>), in any folders under mods. PNG, or DDS (BC1 to BC7: smaller and "
                  "faster for big packs); bigger than the original is fine. Packs for the GameCube or Wii game "
                  "(Dolphin's) don't fit Remastered's models.\n\nFrom the next start. Found: %d replacement texture%s.",
@@ -1052,7 +1052,7 @@ static void cheat_files_section(void) {
     char how[900];
     snprintf(how, sizeof how,
              "Atmosphere cheat files - the cheats made for a modded Switch and the emulators - in an emulator mod's "
-             "cheats folder (Mods tab), named %s for this game (version 1.0.0). Cheats that change memory work; "
+             "cheats folder (Mods tab), named %s for this game (version 1.0.1). Cheats that change memory work; "
              "those that change the game's code can't, as it's compiled ahead of time here.\n\nNew files are read "
              "when this tab opens; cheats run 12 times a second while you play.",
              atmo_cheats_file()[0] ? atmo_cheats_file() : "<build id>.txt");
@@ -1461,8 +1461,8 @@ static void tab_report(bool in_game) {
     }
 
     opt_section("Before you send it");
-    if (opt_check("My own copy of the game, v1.0.0", own_copy, "", "I'm playing my own copy of Metroid Prime "
-                  "Remastered for Nintendo Switch, version 1.0.0 (no updates)."))
+    if (opt_check("My own copy of the game, v1.0.1", own_copy, "", "I'm playing my own copy of Paper Mario: "
+                  "The Thousand-Year Door for Nintendo Switch, version 1.0.1."))
         own_copy = !own_copy;
     if (opt_check("The log is from the problem's run", log_ok, "", "The log chosen above is from the run where the "
                   "problem happened, not from a later start of TTYDRecomp."))

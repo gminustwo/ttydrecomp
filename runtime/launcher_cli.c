@@ -94,14 +94,14 @@ bool app_cli_mark_done(const char *path, bool ready, const char *version) {
     }
     FILE *f = fopen(path, "wb");
     if (!f) return false;
-    bool ok = fprintf(f, "TTYDRecomp %s: Metroid Prime Remastered is set up.\n", version ? version : "") > 0;
+    bool ok = fprintf(f, "TTYDRecomp %s: Paper Mario: The Thousand-Year Door is set up.\n", version ? version : "") > 0;
     return fclose(f) == 0 && ok;
 }
 
 void app_cli_help(void) {
     puts("TTYDRecomp\n"
          "  --prepare --game=<folder or .nup>\n"
-         "      Set up Metroid Prime Remastered v1.0.0 from its extracted exefs and romfs folders, or its .nup\n"
+         "      Set up Paper Mario: The Thousand-Year Door v1.0.1 from its extracted exefs and romfs folders, or its .nup\n"
          "      package, without a window; exit 0 when ready. Prints progress <0..1> <message>. Details:\n"
          "      ttydrecomp-setup.log in the data folder.\n"
          "  --play               Start the prepared game directly.\n"

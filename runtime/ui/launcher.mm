@@ -60,7 +60,7 @@ static const uint8_t BUILD_ID[8] = {0x0e, 0xff, 0xe4, 0xaf, 0x1d, 0xec, 0x3a, 0x
 // The release tag this build is (also names the release files; Makefile / tools/bundle_macos.sh / make_dmg.sh read
 // it): v<major>.<minor>.<patch>. (LAS Recomp's start screen asked its GitHub releases for updates; TTYDRecomp has none yet,
 // so nothing is asked.)
-#define LARECOMP_VERSION "v0.0.1"
+#define LARECOMP_VERSION "v0.0.1a"
 extern "C" const char *rt_version(void) { return LARECOMP_VERSION; }  // (the log's first line: runtime/main.c)
 extern "C" void input_gamecube_update(void);  // runtime/hle/input.c
 // The project's Discord server (the README's invite): the start screen's DISCORD. Chat and news only - bug reports go
@@ -1080,7 +1080,7 @@ static void saves_section(float sc) {
         pthread_mutex_unlock(&g_lock);
         if (!pick.empty()) {
             if (saves_from_folder(pick.c_str(), &chosen)) ask = true, has_own = own_save();
-            else result = "No Metroid Prime Remastered save in " + pick + " (its save.bin).", result_failed = true;
+            else result = "No Paper Mario: The Thousand-Year Door save in " + pick + " (its save.bin).", result_failed = true;
         }
     }
     if (!result.empty()) {
@@ -1096,10 +1096,10 @@ static void saves_section(float sc) {
         ImGui::PopFont();
         ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + fminf(760 * sc, vs.x * 0.85f));
         if (!nfound)
-            ImGui::TextDisabled("No Metroid Prime Remastered saves found in Ryujinx, yuzu, suyu, Sudachi, Citron, Eden or "
+            ImGui::TextDisabled("No Paper Mario: The Thousand-Year Door saves found in Ryujinx, yuzu, suyu, Sudachi, Citron, Eden or "
                                 "torzu.");
         else
-            ImGui::TextDisabled("Metroid Prime Remastered saves found on this computer, latest first:");
+            ImGui::TextDisabled("Paper Mario: The Thousand-Year Door saves found on this computer, latest first:");
         ImGui::Spacing();
         for (int i = 0; i < nfound; i++) {
             ImGui::PushID(i);
@@ -1239,7 +1239,7 @@ static void prelaunch_tab(float sc) {
     ImGui::Spacing();
     heading("About");
     ImGui::PushTextWrapPos(0);
-    ImGui::Text("TTYDRecomp %s - Metroid Prime Remastered, recompiled to run natively on this computer.",
+    ImGui::Text("TTYDRecomp %s - Paper Mario: The Thousand-Year Door, recompiled to run natively on this computer.",
                 tag_label(LARECOMP_VERSION).c_str());
     ImGui::TextDisabled("Built from your own copy of the game (Nintendo Switch, v1.0.1); nothing of the game is included.");
     ImGui::PopTextWrapPos();
@@ -1523,17 +1523,17 @@ extern "C" void launcher_run(const char *root) {
             ImGui::SetCursorPos(ImVec2(x0, 120 * s));
             ImGui::PushFont(g_font_title);
             if (page == MAIN) {  // (not behind the Settings / Game Files windows)
-                // METROID PRIME in brushed silver, REMASTERED in Samus's orange under it, a cyan rule, RECOMPILED in
-                // the visor's cyan
+                // PAPER MARIO, THE THOUSAND-YEAR DOOR under it, a rule, RECOMPILED (still PrimeRecomp's colors: the start
+                // screen's restyle is to come)
                 ImDrawList *dl = ImGui::GetWindowDrawList();
                 ImFont *f = ImGui::GetFont();
                 float fs = ImGui::GetFontSize() * 0.92f;
-                const char *t = "METROID PRIME";
+                const char *t = "PAPER MARIO";
                 ImVec2 p = ImGui::GetCursorScreenPos();
                 text_fx(dl, f, fs, p, IM_COL32(255, 255, 255, 255), IM_COL32(150, 172, 196, 255), t, 3 * s);
                 ImVec2 tsz = f->CalcTextSizeA(fs, FLT_MAX, 0, t);
                 float sub = fs * 0.36f, y = p.y + tsz.y * 0.86f;
-                float wr = text_spaced(dl, f, sub, ImVec2(p.x + 4 * s, y), theme::u32(theme::heading), "REMASTERED", sub * 0.42f,
+                float wr = text_spaced(dl, f, sub, ImVec2(p.x + 4 * s, y), theme::u32(theme::heading), "THE THOUSAND-YEAR DOOR", sub * 0.16f,
                                        1.5f * s);
                 float ry = y + sub * 1.25f;
                 dl->AddRectFilledMultiColor(ImVec2(p.x + 4 * s, ry), ImVec2(p.x + 4 * s + fmaxf(wr, tsz.x * 0.62f), ry + 2 * s),
@@ -1717,7 +1717,7 @@ extern "C" void launcher_run(const char *root) {
                     dl->AddLine(ImVec2(x + u * 0.35f, cy + u * 0.35f), ImVec2(x + u, cy - u * 0.4f), g, fs * 0.11f);
                 };
                 bool src_pkg = !src.empty() && !is_dir(src);  // (a package chosen, not a folder)
-                std::string src_d = "The folder with your own game folders (exefs/romfs) of Metroid Prime Remastered for "
+                std::string src_d = "The folder with your own game folders (exefs/romfs) of Paper Mario: The Thousand-Year Door for "
                                     "Nintendo Switch, version 1.0.1. The game isn't included with TTYDRecomp.";
                 std::string pkg_d = "Or your own game package (.nup) of Paper Mario: The Thousand-Year Door for Nintendo Switch, "
                                     "version 1.0.1: the game files are unpacked from it.";
