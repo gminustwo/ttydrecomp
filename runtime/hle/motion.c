@@ -826,7 +826,9 @@ static void rt_npad_poll(Cpu *c) {
 }
 
 void motion_hooks_init(void) {  // (each boot: runtime/hle/game.c game_hooks_init)
-    uint64_t a = guest_sym("_ZN14CNXJoyCon_NPad4PollEf");
+    // (Prime's controller class: the Wii Remote pointer's hook. Not in TTYD, whose main has no symbols: no hook)
+    uint64_t a = loader_find_symbol("_ZN14CNXJoyCon_NPad4PollEf");
+    if (!a) return;
     static bool hooked;
     g_npad_poll = dispatch_lookup(a);
     if (g_npad_poll && !hooked) hle_override(a, rt_npad_poll, "CNXJoyCon_NPad::Poll"), hooked = true;

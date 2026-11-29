@@ -778,7 +778,7 @@ static void svc_impl(Cpu *c, uint32_t imm, uint64_t pc) {
         case 14: v = STACK_BASE; break;
         case 15: v = STACK_SIZE; break;
         case 16: case 17: v = 0; break;
-        case 18: v = 0x010012101468C000ull; break;  // program id: Metroid Prime Remastered
+        case 18: v = 0x0100ECD018EBE000ull; break;  // program id: Paper Mario: The Thousand-Year Door
         case 20: v = 0; break;
         default: r = R_INVALID_ENUM; LOG("[kernel] GetInfo unknown id %u/%llu\n", id0, x[3]);
         }
