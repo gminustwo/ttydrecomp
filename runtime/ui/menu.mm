@@ -33,6 +33,11 @@ void controls_bindings_draw(float scale);  // controls_ui.mm
 #include "../hle/atmocheats.h"
 #include "../discord.h"
 #include "../report.h"
+
+// Options that only Metroid Prime Remastered's hooks act on (PrimeRecomp's runtime/hle/game.c, cheats.c, achievements.c,
+// motion.c's pointer, suitmods.c - not TTYD's): the Gameplay, Cheats, Achievements and Completion tabs and the Video
+// tab's aspect ratio, HUD, pause screen and crosshair. Hidden until TTYD's own hooks give them something to do.
+#define PRIME_OPTIONS 0
 }
 // (runtime/ui/achievements_ui.mm)
 void achievements_tab(float scale);
@@ -355,9 +360,9 @@ int g_tab_request_ext = -1;
 static void style_init(void) {
     ImGuiStyle &s = ImGui::GetStyle();
     ImGui::StyleColorsDark();
-    s.WindowRounding = 0; s.FrameRounding = 2; s.GrabRounding = 2; s.TabRounding = 0; s.ChildRounding = 0;
+    s.WindowRounding = 0; s.FrameRounding = 8; s.GrabRounding = 8; s.TabRounding = 8; s.ChildRounding = 0;  // (TTYD's rounded cards)
     s.WindowPadding = ImVec2(28, 24); s.FramePadding = ImVec2(14, 8); s.ItemSpacing = ImVec2(14, 12);
-    s.WindowBorderSize = 0; s.ScrollbarSize = 18; s.ScrollbarRounding = 2;
+    s.WindowBorderSize = 0; s.ScrollbarSize = 18; s.ScrollbarRounding = 8;
     theme::apply(s);
     // the game's pause screens (theme.h mp_*): ImGui's own widgets - the Controls page's sliders and check boxes,
     // buttons, fields - in their orange; the window, the tabs and the option rows are drawn (menu_render, tabs_body,
@@ -499,33 +504,35 @@ static void tab_display(void) {
     float scale = ImGui::GetFontSize() / 34;
     opt_begin("##video", scale);
     opt_section("Display");
-    {   // (runtime/hle/game.c widescreen_allowed / wide_frame; the renderers' output_scale reshape)
-        const char *aspects[] = {"Unlocked", "Original 16:9"};
-        opt_choice("Aspect ratio", &g_settings.aspect, aspects, 2, ASPECT_UNLOCKED,
-                   "Unlocked: a window wider than 16:9 - an ultrawide screen, 21:9 or 32:9 - shows more of the world "
-                   "to the sides instead of black bars. The HUD keeps its shape (HUD position: where its side pieces "
-                   "go), the pause screens fill the screen (Pause screen), and the title screen stays 16:9. Original "
-                   "16:9: the game's own framing, with bars.");
+    if (PRIME_OPTIONS) {  // (Prime's widescreen and HUD hooks)
+        {   // (runtime/hle/game.c widescreen_allowed / wide_frame; the renderers' output_scale reshape)
+            const char *aspects[] = {"Unlocked", "Original 16:9"};
+            opt_choice("Aspect ratio", &g_settings.aspect, aspects, 2, ASPECT_UNLOCKED,
+                       "Unlocked: a window wider than 16:9 - an ultrawide screen, 21:9 or 32:9 - shows more of the world "
+                       "to the sides instead of black bars. The HUD keeps its shape (HUD position: where its side pieces "
+                       "go), the pause screens fill the screen (Pause screen), and the title screen stays 16:9. Original "
+                       "16:9: the game's own framing, with bars.");
+        }
+        {   // (runtime/nvn/vulkan/exec.c hud_side)
+            const char *places[] = {"Screen edges", "21:9", "Middle 16:9"};
+            opt_choice("HUD position", &g_settings.hud, places, 3, HUD_EDGES,
+                       "On a screen wider than 16:9, with the aspect ratio unlocked: where the HUD's side pieces go - the "
+                       "radar, map, visor and beam icons, missile count and the frames around them. Screen edges: out to "
+                       "the sides of the screen. 21:9: as far as a 21:9 screen's edges - on a 32:9 screen, nearer the "
+                       "middle. Middle 16:9: where the game puts them, in the middle of the screen. The energy bar stays "
+                       "in the middle.");
+        }
+        {   // (runtime/nvn/vulkan/exec.c pause_fill)
+            const char *fits[] = {"Fill the screen", "Middle 16:9"};
+            opt_choice("Pause screen", &g_settings.pause, fits, 2, PAUSE_FILL,
+                       "On a screen wider than 16:9, with the aspect ratio unlocked: the map and the pause menu "
+                       "(inventory, log book, options). Fill the screen: stretched sideways to the screen's edges - on a "
+                       "32:9 screen, twice as wide. Middle 16:9: as the game draws them, in the middle of the screen.");
+        }
+        opt_toggle("Crosshair", &g_settings.crosshair, true,
+                   "The aiming crosshair in the middle of the Combat Visor (and the Pointer control scheme's). Off: no "
+                   "crosshair; the lock-on, scan and grapple markers still show what you can target.");
     }
-    {   // (runtime/nvn/vulkan/exec.c hud_side)
-        const char *places[] = {"Screen edges", "21:9", "Middle 16:9"};
-        opt_choice("HUD position", &g_settings.hud, places, 3, HUD_EDGES,
-                   "On a screen wider than 16:9, with the aspect ratio unlocked: where the HUD's side pieces go - the "
-                   "radar, map, visor and beam icons, missile count and the frames around them. Screen edges: out to "
-                   "the sides of the screen. 21:9: as far as a 21:9 screen's edges - on a 32:9 screen, nearer the "
-                   "middle. Middle 16:9: where the game puts them, in the middle of the screen. The energy bar stays "
-                   "in the middle.");
-    }
-    {   // (runtime/nvn/vulkan/exec.c pause_fill)
-        const char *fits[] = {"Fill the screen", "Middle 16:9"};
-        opt_choice("Pause screen", &g_settings.pause, fits, 2, PAUSE_FILL,
-                   "On a screen wider than 16:9, with the aspect ratio unlocked: the map and the pause menu "
-                   "(inventory, log book, options). Fill the screen: stretched sideways to the screen's edges - on a "
-                   "32:9 screen, twice as wide. Middle 16:9: as the game draws them, in the middle of the screen.");
-    }
-    opt_toggle("Crosshair", &g_settings.crosshair, true,
-               "The aiming crosshair in the middle of the Combat Visor (and the Pointer control scheme's). Off: no "
-               "crosshair; the lock-on, scan and grapple markers still show what you can target.");
     bool fs = window_fullscreen();
     if (opt_toggle("Fullscreen", &fs, false, "Fills the screen. Also: F11, Alt+Enter or Cmd+Ctrl+F.")) {
         g_settings.fullscreen = fs;
@@ -538,18 +545,16 @@ static void tab_display(void) {
                "CPU), GPU the graphics card's work. The largest is what holds the frame rate back - a frame at 60 "
                "fps has 16.7 ms.");
     {
-        static const char *const rates[] = {"30", "60 (original)", "90", "120"};
+        static const char *const rates[] = {"30 (original)", "60", "90", "120"};
         static const int values[] = {30, 60, 90, 120};
         int i = 1;
         for (int k = 0; k < 4; k++) if (g_settings.frame_rate == values[k]) i = k;
         if (opt_choice("Frame rate", &i, rates, 4, 1,
-                       "Frames per second. 60 is the game's own rate. 90 and 120 also run the game's simulation 1.5 "
-                       "or 2 times as often, so motion is smoother; game speed stays the same. 90: for 90 Hz and "
-                       "180 Hz screens - a Steam Deck OLED's - and machines that can't hold 120. 30: for slower "
-                       "machines and the Steam Deck - a steady 30 at full game speed.\n\nPick one your screen's "
-                       "refresh rate is a multiple of (with V-Sync on, 90 on a 60 or 144 Hz screen judders).\n\nWhen "
-                       "your machine can't keep up, the game still runs at full speed (down to 20 fps), only less "
-                       "smoothly.", false))
+                       "Frames per second on the screen. The game runs its world at 30 a second, its own rate, "
+                       "whichever you pick: 60, 90 and 120 show each of its frames two, three or four times - no "
+                       "smoother yet, but steady on screens of those refresh rates. Game speed stays the same.\n\n"
+                       "Pick one your screen's refresh rate is a multiple of (with V-Sync on, 90 on a 60 or 144 Hz "
+                       "screen judders).", false))
             g_settings.frame_rate = values[i];
     }
     // (runtime/nvn/vulkan/device.c present_mode; the swapchain is remade on a change)
@@ -1775,7 +1780,8 @@ static void tabs_body(float scale, bool in_game, void (*prelaunch)(float)) {
     // Gameplay, Video, Audio, Controls, Mods, Cheats, Achievements, Completion, Report a bug, Quit
     static const int order[] = {6, 0, 1, 8, 2, 5, 11, 12, 10, 9};
     for (int i : order)  // (Quit: in game only - the start screen has its own QUIT)
-        if (i != 9 || !prelaunch) tabs[ntabs++] = {names[i], i, true};
+        if ((i != 9 || !prelaunch) && (PRIME_OPTIONS || (i != 5 && i != 6 && i != 11 && i != 12)))
+            tabs[ntabs++] = {names[i], i, true};
     int cur = 0;  // g_tab / g_tab_request hold ids
     for (int i = 0; i < ntabs; i++) if (tabs[i].id == g_tab) cur = i;
     if (!tabs[cur].on) cur = 0;

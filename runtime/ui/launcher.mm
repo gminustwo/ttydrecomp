@@ -60,7 +60,7 @@ static const uint8_t BUILD_ID[8] = {0x0e, 0xff, 0xe4, 0xaf, 0x1d, 0xec, 0x3a, 0x
 // The release tag this build is (also names the release files; Makefile / tools/bundle_macos.sh / make_dmg.sh read
 // it): v<major>.<minor>.<patch>. (LAS Recomp's start screen asked its GitHub releases for updates; TTYDRecomp has none yet,
 // so nothing is asked.)
-#define LARECOMP_VERSION "v0.0.1f"
+#define LARECOMP_VERSION "v0.0.1i"
 extern "C" const char *rt_version(void) { return LARECOMP_VERSION; }  // (the log's first line: runtime/main.c)
 extern "C" void input_gamecube_update(void);  // runtime/hle/input.c
 // The project's Discord server (the README's invite): the start screen's DISCORD. Chat and news only - bug reports go
@@ -565,11 +565,10 @@ static void SDLCALL picked(void *, const char *const *files, int) {
     pthread_mutex_unlock(&g_lock);
 }
 
-// ------------------------------------------------------------------ background: the game's Tallon IV movie
-// Metroid Prime's movies sit in its UI archive (romfs/UI/MPR1/UIMP1.pak) as plain MP4s. The start screen plays the
-// one of Tallon IV turning in space (12.7 s, 1600 x 900) on a loop, muted, at 960 x 540 and its own 60 frames a second
-// (it sits under the shadow banners; at 30, every other frame, it stuttered: issues #18, #33). Found by its MP4 boxes and its size (about 16 MB), copied once to
-// cache/start_bg.mp4. (The red title-menu loop isn't stored that way.)
+// ------------------------------------------------------------------ background: the game's storybook
+// The opening movie's first seconds (romfs movie/opening.webm, VP9, 1600 x 900: the red storybook with the star, on a
+// desk, the camera drifting): the start screen plays 0 - BG_LOOP_END s of it on a loop, muted, at 960 x 540, straight
+// from the player's files, dimmed at the loop's seam (bg_seam). (PrimeRecomp copied a movie out of Prime's UI archive.)
 static uint64_t g_bg;  // ImGui texture id (Vulkan descriptor set)
 #define BG_TEXID ((ImTextureID)g_bg)
 enum { BG_W = 960, BG_H = 540 };
@@ -586,46 +585,22 @@ static struct {
     std::vector<uint8_t> rgba;
 } g_mv;
 
-// cache/start_bg.mp4, copied out of the UI archive the first time ("" if it isn't there)
+#define BG_LOOP_END 10.0  // (seconds: the book's cover opens at about 12)
+
+// the movie's file in the player's romfs ("" if it isn't there)
 static std::string bg_movie_file(void) {
-    std::string out = std::string(rt_data_root()) + "/cache/start_bg.mp4";
+    std::string p = g_root + "/romfs/movie/opening.webm";
     struct stat st;
-    if (stat(out.c_str(), &st) == 0 && st.st_size > 1000000) return out;
-    std::vector<uint8_t> d;
-    FILE *f = fopen((g_root + "/romfs/UI/MPR1/UIMP1.pak").c_str(), "rb");
-    if (!f) return "";
-    fseek(f, 0, SEEK_END);
-    long n = ftell(f);
-    fseek(f, 0, SEEK_SET);
-    if (n > 0 && n < (512l << 20)) {
-        d.resize((size_t)n);
-        if (fread(d.data(), 1, d.size(), f) != d.size()) d.clear();
-    }
-    fclose(f);
-    auto be32 = [&](size_t o) { return (uint32_t)d[o] << 24 | (uint32_t)d[o + 1] << 16 | (uint32_t)d[o + 2] << 8 | d[o + 3]; };
-    for (size_t i = 4; i + 8 <= d.size(); i++) {
-        if (memcmp(&d[i], "ftypisom", 8)) continue;
-        size_t start = i - 4, off = start;  // top-level boxes: ftyp, moov, mdat, free...
-        while (off + 8 <= d.size()) {
-            uint32_t sz = be32(off);
-            const char *ty = (const char *)&d[off + 4];
-            if (sz < 8 || (memcmp(ty, "ftyp", 4) && memcmp(ty, "moov", 4) && memcmp(ty, "mdat", 4) && memcmp(ty, "free", 4)))
-                break;
-            off += sz;
-        }
-        size_t len = off - start;
-        if (len > 15000000 && len < 18000000 && off <= d.size()) {  // (Tallon IV: 16.3 MB; the others differ a lot)
-            mkdir((std::string(rt_data_root()) + "/cache").c_str(), 0755);
-            FILE *o = fopen(out.c_str(), "wb");
-            bool ok = o && fwrite(&d[start], 1, len, o) == len;
-            if (o) fclose(o);
-            fprintf(stderr, "[launcher] background movie: %zu bytes at %#zx of UIMP1.pak%s\n", len, start, ok ? "" : " (not saved)");
-            return ok ? out : "";
-        }
-        i = off > i ? off - 1 : i;
-    }
-    fprintf(stderr, "[launcher] background movie not found in UIMP1.pak\n");
-    return "";
+    return stat(p.c_str(), &st) == 0 && st.st_size > 100000 ? p : "";
+}
+
+// how much of the movie shows (0 - 1): dimmed for the last and first half second of the loop, so its jump back
+// reads as a fade
+static float bg_seam(void) {
+    double t = g_mv.shown < 0 ? 0 : g_mv.shown;
+    float in = (float)(t / 0.5), out = (float)((BG_LOOP_END - t) / 0.5);
+    float v = in < out ? in : out;
+    return v < 0 ? 0 : v > 1 ? 1 : v;
 }
 
 static void bg_close(void) {
@@ -681,7 +656,7 @@ static void bg_update(void) {
     if (g_mv.shown >= 0 && now < g_mv.shown + g_mv.frame / 2) return;
     bool got = false;
     for (int guard = 0; guard < 8; guard++) {  // (catch up: skip frames older than now)
-        if (!bg_decode(&t)) {
+        if (!bg_decode(&t) || t > BG_LOOP_END) {  // (the file's end, or the loop's)
             av_seek_frame(g_mv.fmt, g_mv.si, 0, AVSEEK_FLAG_BACKWARD);
             avcodec_flush_buffers(g_mv.cc);
             g_mv.t0 = SDL_GetTicksNS() / 1e9, now = 0, g_mv.shown = -1;
@@ -815,7 +790,7 @@ static void update_popup(float s) {
 static void text_fx(ImDrawList *dl, ImFont *font, float size, ImVec2 p, ImU32 top, ImU32 bottom, const char *t,
                     float shadow) {
     if (shadow > 0)
-        for (float d : {shadow, shadow * 0.5f}) dl->AddText(font, size, ImVec2(p.x + d, p.y + d), IM_COL32(0, 6, 14, 130), t);
+        for (float d : {shadow, shadow * 0.5f}) dl->AddText(font, size, ImVec2(p.x + d, p.y + d), IM_COL32(60, 10, 6, 150), t);
     int v0 = dl->VtxBuffer.Size;
     dl->AddText(font, size, p, top, t);
     if (top == bottom) return;
@@ -835,7 +810,7 @@ static float text_spaced(ImDrawList *dl, ImFont *font, float size, ImVec2 p, ImU
     float x = p.x;
     for (const char *c = t; *c; c++) {
         char ch[2] = {*c, 0};
-        if (shadow > 0) dl->AddText(font, size, ImVec2(x + shadow, p.y + shadow), IM_COL32(0, 6, 14, 150), ch);
+        if (shadow > 0) dl->AddText(font, size, ImVec2(x + shadow, p.y + shadow), IM_COL32(60, 10, 6, 160), ch);
         dl->AddText(font, size, ImVec2(x, p.y), col, ch);
         x += font->CalcTextSizeA(size, FLT_MAX, 0, ch).x + (c[1] ? spacing : 0);
     }
@@ -1494,19 +1469,21 @@ extern "C" void launcher_run(const char *root) {
                 ImVec2 uv0(0, 0), uv1(1, 1);
                 if (wa > ia) { float v = ia / wa; uv0.y = (1 - v) / 2; uv1.y = 1 - uv0.y; }
                 else { float u = wa / ia; uv0.x = (1 - u) / 2; uv1.x = 1 - uv0.x; }
-                bg->AddImage(BG_TEXID, ImVec2(0, 0), ds, uv0, uv1);
-            } else {
-                bg->AddRectFilledMultiColor(ImVec2(0, 0), ds, IM_COL32(4, 12, 24, 255), IM_COL32(10, 30, 48, 255),
-                                            IM_COL32(4, 10, 18, 255), IM_COL32(0, 2, 6, 255));
+                int v = (int)(255 * bg_seam());
+                bg->AddRectFilled(ImVec2(0, 0), ds, IM_COL32(12, 3, 3, 255));
+                bg->AddImage(BG_TEXID, ImVec2(0, 0), ds, uv0, uv1, IM_COL32(255, 255, 255, v));
+            } else {  // (no movie: the curtain's red)
+                bg->AddRectFilledMultiColor(ImVec2(0, 0), ds, IM_COL32(70, 10, 14, 255), IM_COL32(120, 18, 22, 255),
+                                            IM_COL32(60, 8, 10, 255), IM_COL32(24, 4, 5, 255));
             }
             {  // a shadow banner fading in from the left behind the menu, and one from the right behind the version
                 const float stops[][2] = {{0.0f, 225}, {0.3f, 215}, {0.44f, 165}, {0.55f, 95}, {0.64f, 35}, {0.74f, 0}};
                 for (int i = 0; i + 1 < (int)(sizeof stops / sizeof stops[0]); i++) {
-                    ImU32 a = IM_COL32(0, 6, 14, (int)stops[i][1]), b = IM_COL32(0, 6, 14, (int)stops[i + 1][1]);
+                    ImU32 a = IM_COL32(18, 4, 4, (int)stops[i][1]), b = IM_COL32(18, 4, 4, (int)stops[i + 1][1]);
                     bg->AddRectFilledMultiColor(ImVec2(ds.x * stops[i][0], 0), ImVec2(ds.x * stops[i + 1][0], ds.y), a, b, b, a);
                 }
                 float y0 = ds.y - 190 * s, y1 = ds.y - 135 * s, y2 = ds.y - 40 * s, y3 = ds.y, x0r = ds.x * 0.5f;
-                ImU32 c0 = IM_COL32(0, 6, 14, 0), c1 = IM_COL32(0, 6, 14, 235);
+                ImU32 c0 = IM_COL32(18, 4, 4, 0), c1 = IM_COL32(18, 4, 4, 235);
                 bg->AddRectFilledMultiColor(ImVec2(x0r, y0), ImVec2(ds.x, y1), c0, c0, c1, c0);  // (feathered top)
                 bg->AddRectFilledMultiColor(ImVec2(x0r, y1), ImVec2(ds.x, y2), c0, c1, c1, c0);
                 bg->AddRectFilledMultiColor(ImVec2(x0r, y2), ImVec2(ds.x, y3), c0, c1, c0, c0);  // (feathered bottom)
@@ -1523,14 +1500,14 @@ extern "C" void launcher_run(const char *root) {
             ImGui::SetCursorPos(ImVec2(x0, 120 * s));
             ImGui::PushFont(g_font_title);
             if (page == MAIN) {  // (not behind the Settings / Game Files windows)
-                // PAPER MARIO, THE THOUSAND-YEAR DOOR under it, a rule, RECOMPILED (still PrimeRecomp's colors: the start
-                // screen's restyle is to come)
+                // PAPER MARIO in the logo's yellow to orange, THE THOUSAND-YEAR DOOR under it, a gold rule, RECOMPILED
+                // in the star's yellow
                 ImDrawList *dl = ImGui::GetWindowDrawList();
                 ImFont *f = ImGui::GetFont();
                 float fs = ImGui::GetFontSize() * 0.92f;
                 const char *t = "PAPER MARIO";
                 ImVec2 p = ImGui::GetCursorScreenPos();
-                text_fx(dl, f, fs, p, IM_COL32(255, 255, 255, 255), IM_COL32(150, 172, 196, 255), t, 3 * s);
+                text_fx(dl, f, fs, p, IM_COL32(255, 222, 80, 255), IM_COL32(246, 118, 32, 255), t, 3 * s);
                 ImVec2 tsz = f->CalcTextSizeA(fs, FLT_MAX, 0, t);
                 float sub = fs * 0.36f, y = p.y + tsz.y * 0.86f;
                 float wr = text_spaced(dl, f, sub, ImVec2(p.x + 4 * s, y), theme::u32(theme::heading), "THE THOUSAND-YEAR DOOR", sub * 0.16f,
@@ -1852,7 +1829,7 @@ extern "C" void launcher_run(const char *root) {
                 }
                 ImGui::TextColored(theme::good, "Game files ready.");
                 ImGui::SetCursorPosX(x0);
-                ImGui::TextColored(ImVec4(0.62f, 0.80f, 0.95f, 1), "Nintendo Switch  \xc2\xb7  v1.0.1");
+                ImGui::TextColored(theme::text_dim, "Nintendo Switch  \xc2\xb7  v1.0.1");
             } else {
                 ImGui::TextColored(theme::warn, "!  %s", busy ? "Setting up the game files..." : status.c_str());
                 ImGui::SetCursorPosX(x0);
@@ -1868,7 +1845,7 @@ extern "C" void launcher_run(const char *root) {
                 ImFont *font = ImGui::GetFont();
                 float fs = ImGui::GetFontSize(), right = ImGui::GetWindowPos().x + ds.x - 60 * s;
                 auto text = [&](ImVec2 p, float size, ImU32 col, const char *t) {
-                    for (float d : {2.5f, 1.5f, 0.8f}) dl->AddText(font, size, ImVec2(p.x + d * s, p.y + d * s), IM_COL32(0, 6, 14, 150), t);
+                    for (float d : {2.5f, 1.5f, 0.8f}) dl->AddText(font, size, ImVec2(p.x + d * s, p.y + d * s), IM_COL32(60, 10, 6, 160), t);
                     dl->AddText(font, size, p, col, t);
                 };
                 std::string ver = tag_label(LARECOMP_VERSION);
