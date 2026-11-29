@@ -315,6 +315,14 @@ void rt_fault_report(const char *what, uint64_t fa, uint64_t pc, uint64_t lr) {
     fprintf(stderr, "\n*** %s accessing %#llx\n    host pc %llx (%s+%llx)\n    host lr %llx (%s)\n", what,
             (unsigned long long)fa, (unsigned long long)pc, ps ? ps : "?", (unsigned long long)po,
             (unsigned long long)lr, ls ? ls : "?");
+    if (fa >= GUEST_LO && fa < GUEST_HI) {  // (what the guest and the host think is there)
+        char m[160];
+        plat_mem_describe(fa, m, sizeof m);
+        extern int kernel_phys_state(uint64_t addr);
+        int ph = kernel_phys_state(fa);
+        fprintf(stderr, "    guest memory: %s%s\n", m, ph < 0 ? "" : ph ? ", physical memory mapped there" :
+                ", no physical memory mapped there");
+    }
     rt_fatal_trace();
 }
 

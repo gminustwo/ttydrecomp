@@ -37,6 +37,8 @@ int plat_guest_dmabuf(uint64_t addr, uint64_t size);
 void plat_guest_untrack(void);
 enum { PLAT_PROT_NONE = 0, PLAT_PROT_READ = 1, PLAT_PROT_RW = 3 };
 int plat_protect(uint64_t addr, uint64_t size, int prot);  // 0 on success
+// (crash reports) What the host's memory map says about addr, as text ("" where it can't say)
+void plat_mem_describe(uint64_t addr, char *buf, size_t n);
 #define PLAT_PAGE 0x4000ull  // largest page size we deal with (macOS 16K; multiple of Windows' 4K)
 
 // ---- time

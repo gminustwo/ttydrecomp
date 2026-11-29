@@ -9,8 +9,8 @@
 //  - global memory (LDG/STG) -> binding GMEM_BUFFER_INDEX (17):
 //    `layout(std430, set=S, binding=17) [readonly] buffer GMem { uint w[]; } gmem_;`, 32-bit words relative to
 //    maxwell_gmem_base - or, with maxwell_gmem_window, to the start of the renderer's window onto the heap:
-//    `uniform GBase { uvec4 gbase; };` at binding GBASE_BUFFER_INDEX (22) holds its offset from maxwell_gmem_base (.x)
-//    and its size (.y); accesses outside it read 0 and store nothing.
+//    `uniform GBase { uvec4 gbase; };` at binding GBASE_BUFFER_INDEX (22) holds its offset from maxwell_gmem_base (.x
+//    low, .z high) and its size (.y low, .w high); accesses outside it read 0 and store nothing.
 //    `readonly` unless the shader stores (needs vertexPipeline/fragmentStoresAndAtomics then);
 //    byte / short stores are atomicAnd + atomicOr on the containing word.
 //  - rscale table -> binding 18: `uniform RScale { vec4 rscale[65]; };` (std140, the MSL buffer 18 contents).
@@ -119,8 +119,8 @@ typedef struct {
 // (GLSL compute, Vulkan) the fast copy of a dispatch's storage buffers: its address table and its data
 #define GMAP_BUFFER_INDEX 20
 #define GFAST_BUFFER_INDEX 21
-// (GLSL, maxwell_gmem_window) where the global memory buffer sits in the heap: gbase.x = its offset from
-// maxwell_gmem_base, .y = its size (exec.c gmem_info: on macOS only the part holding the game's memory pools; where
+// (GLSL, maxwell_gmem_window) where the global memory buffer sits in the heap: gbase.x / .z = its offset from
+// maxwell_gmem_base (low / high 32 bits), .y / .w = its size (exec.c gmem_info: on macOS only the part holding the game's memory pools; where
 // the heap is larger than the device's largest allocation, its top - exec.c gmem_windowed)
 #define GBASE_BUFFER_INDEX 22
 // (GLSL geometry, ShaderKey.xfb) transform feedback: XfbCount { uint prims, written, bytes; } (storage: primitives
@@ -134,6 +134,7 @@ typedef struct {
                      // [GMAP_MAX].x = count)
 extern uint64_t maxwell_gmem_base, maxwell_gmem_size;
 extern bool maxwell_gmem_window;  // (GLSL) global memory is a window onto the heap: GBase says where (set by the renderer)
+extern uint32_t maxwell_smem_size;  // (GLSL compute) the program's shared memory in bytes, 0 unknown (set by the renderer)
 // (GLSL vertex, not before a geometry shader) the clip distances a shader writes (attributes 0x2c0 - 0x2dc) as
 // gl_ClipDistance: the renderer sets it where the device has them (shaderClipDistance); else they're left out as before
 extern bool maxwell_clip_distances;

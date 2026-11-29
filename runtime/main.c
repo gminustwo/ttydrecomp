@@ -158,10 +158,12 @@ static void boot(const char *root) {
         if (fread(meta, 1, sizeof meta, f) == sizeof meta && !memcmp(meta, "META", 4)) {
             prio = meta[0xE];
             stack_size = *(uint32_t *)(meta + 0x1C);
+            g_system_resource_size = *(uint32_t *)(meta + 0x14);  // (runtime/kernel.c: GetInfo 16)
         }
         fclose(f);
     }
-    LOG("main thread: prio %d, stack 0x%x\n", prio, stack_size);
+    LOG("main thread: prio %d, stack 0x%x, system resource size 0x%llx\n", prio, stack_size,
+        (unsigned long long)g_system_resource_size);
 
     uint64_t start = loader_find_symbol("_ZN2nn4init5StartEmmPFvvES2_S2_");
     if (!start) FATAL("nn::init::Start not found\n");

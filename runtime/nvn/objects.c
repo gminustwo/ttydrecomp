@@ -795,10 +795,22 @@ static void set_shaders(Cpu *c, int stride) {
         default: stage = 5; break; // compute (no SPH)
         }
         if (*(uint32_t *)(uintptr_t)code != 0x12345678) stage = 5;
+        uint32_t const_offset = *(const uint32_t *)(control + 0x700);
+        // Compute code with an NVN header of its own (magic 0x12345679, the rest zero: TTYD's are 0x100 bytes): the
+        // code starts where the control section's word 0x708 says, and the constants (0x700) are counted from the
+        // blob. Read from the blob's start, the header was the first instruction (TTYD's title: three compute shaders
+        // failed, "unknown instruction 0 at 0x8").
+        if (stage == 5 && *(uint32_t *)(uintptr_t)code == 0x12345679) {
+            uint32_t at = *(const uint32_t *)(control + 0x708);
+            if (at && at <= 0x1000 && !(at & 0x7F) && (!const_offset || const_offset > at)) {
+                code += at;
+                if (const_offset) const_offset -= at;
+            }
+        }
         p->stages[stage].stage = stage;
         p->stages[stage].code_addr = code;
         p->stages[stage].control = control;
-        p->stages[stage].const_offset = *(const uint32_t *)(control + 0x700);
+        p->stages[stage].const_offset = const_offset;
         p->stages[stage].const_size = *(const uint32_t *)(control + 0x6FC);
         p->stages[stage].code_hash = code_hash(code, stage, p->stages[stage].const_offset, p->stages[stage].const_size);
         p->stage_mask |= 1u << stage;

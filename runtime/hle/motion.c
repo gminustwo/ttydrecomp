@@ -616,7 +616,8 @@ void motion_init(bool direct) {
     started = true;
 #ifndef __ANDROID__  // (no Steam Input there: SDL has the controllers themselves)
     const char *e = getenv("LARECOMP_DIRECT_GYRO"), *e2 = getenv("LARECOMP_DECK_GYRO");
-    if (!direct || (e && atoi(e) == 0) || (e2 && atoi(e2) == 0)) return;
+    extern bool input_leave_pads(void);  // (runtime/hle/input.c: a test run reads no controller)
+    if (!direct || (e && atoi(e) == 0) || (e2 && atoi(e2) == 0) || input_leave_pads()) return;
     if (!g_direct_gen) direct_want(NULL, false);  // (no controller opened yet: a Deck's own still counts)
     pthread_t t;
     if (pthread_create(&t, NULL, direct_thread, NULL) == 0) pthread_detach(t);

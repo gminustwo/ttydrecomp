@@ -67,3 +67,4 @@ void kernel_signal(KObject *o);  // caller holds g_klock
 KEvent *kernel_create_event_pair(uint32_t *writable, uint32_t *readable);
 KThread *kernel_current_thread(void);
 uint64_t kernel_heap_size(void);  // bytes from HEAP_BASE set by SetHeapSize
+extern uint64_t g_system_resource_size;  // main.npdm's (GetInfo 16; runtime/main.c sets it)

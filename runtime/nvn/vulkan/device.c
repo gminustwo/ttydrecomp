@@ -1290,7 +1290,8 @@ void ui_window_init(void) {
     // orientation, and a phone held upright rendered the game letterboxed in a 1080x2400 swapchain
     SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
 #endif
-    if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) FATAL("SDL_Init: %s\n", SDL_GetError());
+    extern bool input_leave_pads(void);  // (runtime/hle/input.c: test runs open no controller)
+    if (!SDL_Init(SDL_INIT_VIDEO | (input_leave_pads() ? 0 : SDL_INIT_GAMEPAD))) FATAL("SDL_Init: %s\n", SDL_GetError());
 #ifdef VKGL
     choose_api();
 #endif
