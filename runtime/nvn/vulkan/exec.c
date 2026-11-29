@@ -4812,7 +4812,7 @@ static VkDescriptorSet stage_set(Prog *p, VkDescriptorSetLayout layout, uint32_t
 }
 
 // ================================================================== compute
-typedef struct { Prog p; ShaderInfo *si; VkPipeline pipe; uint32_t local[3]; } CsProg;
+typedef struct { Prog p; ShaderInfo *si; VkPipeline pipe; uint32_t local[3]; bool said_skip; int waits; } CsProg;
 
 static void build_compute(void *arg) {
     CsProg *cp = arg;
@@ -4830,10 +4830,13 @@ static void build_compute(void *arg) {
                                                 .stage = VK_SHADER_STAGE_COMPUTE_BIT, .module = m, .pName = "main",
                                                 .pSpecializationInfo = &spec},
                                       .layout = cp->p.layout};
+    uint64_t t0 = SDL_GetTicksNS();
     VkResult r = vkCreateComputePipelines(g_vk.dev, g_vk.pcache, 1, &ci, NULL, &cp->pipe);
     atomic_fetch_add(&stat_compiles, 1);
     atomic_store(&cp->p.state, r == VK_SUCCESS ? 1 : 2);
     if (r != VK_SUCCESS) LOG("[compute] pipeline failed: %d\n", r);
+    double ms = (SDL_GetTicksNS() - t0) / 1e6;
+    if (ms > 200) LOG("[compute] slow pipeline build: %.2f s\n", ms / 1e3);
 }
 
 // compute programs by their code's address and contents (as get_program's: issue #26); full, the oldest goes
@@ -4853,13 +4856,16 @@ static CsProg *compute_program(NvnProgram *np) {
     maxwell_gmem_base = HEAP_BASE;
     maxwell_gmem_size = HEAP_MAX;
     maxwell_gmem_window = gmem_windowed();
-    ShaderKey k = {0};
+    ShaderKey k = {0}, kj;
     k.glsl = 1;
+    // its BRX jump tables read as a graphics stage's are (with_jump_tables): TTYD's light culling (Glitz Pit) has one,
+    // and with every instruction a case (850 of them, two barriers among them) the driver took 25 s to build it -
+    // its dispatches skipped meanwhile, and the room nearly black
+    const ShaderKey *kp = with_jump_tables(&kj, &k, np, 5, STAGE_COMPUTE);
     pthread_mutex_lock(&translate_lock);
-    // the workgroup's shared memory in bytes (NVN control section word 0x754: 1 KB in TTYD's one shader that uses it,
-    // 0 in the others)
+    // the workgroup's shared memory in bytes (NVN control section word 0x754)
     maxwell_smem_size = ss->control ? *(const uint32_t *)(ss->control + 0x754) : 0;
-    cp->si = maxwell_translate((const uint8_t *)(uintptr_t)ss->code_addr, ss->const_offset ? ss->const_offset : 0x10000, STAGE_COMPUTE, &k);
+    cp->si = maxwell_translate((const uint8_t *)(uintptr_t)ss->code_addr, ss->const_offset ? ss->const_offset : 0x10000, STAGE_COMPUTE, kp);
     pthread_mutex_unlock(&translate_lock);
     cp->p.vi = cp->si;
     if (!cp->si->msl) {
@@ -4890,6 +4896,13 @@ static void dispatch_compute(uint32_t gx, uint32_t gy, uint32_t gz) {
     snap_reason = "compute"; snapshots_invalidate(NULL);
     if (!st.program || !gx || !gy || !gz) return;
     CsProg *cp = compute_program(st.program);
+    if (cp && atomic_load(&cp->p.state) != 1 && !cp->said_skip &&
+        (atomic_load(&cp->p.state) == 2 || ++cp->waits == 300)) {  // (once: why its dispatches don't run)
+        cp->said_skip = true;
+        LOG("[compute] dispatches of %llx skipped: %s\n", (unsigned long long)st.program->stages[5].code_addr,
+            !cp->si || !cp->si->msl ? "it didn't translate" : atomic_load(&cp->p.state) == 2 ? "its pipeline wasn't built"
+                                                                                         : "its pipeline is still being built");
+    }
     if (!cp || atomic_load(&cp->p.state) != 1) SKIP(SKIP_CS);
     {   // LARECOMP_SKIP_CS=<code address hex> (debug): skip that compute shader's dispatches, to see what it does
         static uint64_t skip = ~0ull;
@@ -6406,6 +6419,19 @@ static void copy_buffer_to_texture(uint64_t src, const TexRefRec *dst) {
     uint32_t hb = ((uint32_t)rg[4] + fi->bh - 1) / fi->bh, wb = ((uint32_t)rg[3] + fi->bw - 1) / fi->bw;
     uint32_t out_bpb = fi->bpb == 3 ? 4 : fi->bpb;
     uint32_t nz = (uint32_t)rg[5];
+    {   // (debug) LARECOMP_LOG_BUF2TEX=<n>: the first n copies - size, source and a sum of the middle row's bytes
+        static int left = -1;
+        if (left < 0) left = getenv("LARECOMP_LOG_BUF2TEX") ? atoi(getenv("LARECOMP_LOG_BUF2TEX")) : 0;
+        if (left > 0) {
+            left--;
+            uint64_t sum = 0;
+            const uint8_t *mid = (const uint8_t *)(uintptr_t)(src + (uint64_t)(hb / 2) * row);
+            for (uint64_t x = 0; x < (uint64_t)wb * fi->bpb; x++) sum += mid[x];
+            LOG("[buf2tex] %ux%u format %#x region %dx%d at %d,%d from %llx (row %llu): middle row sum %llu\n", t->width,
+                t->height, t->format, rg[3], rg[4], rg[0], rg[1], (unsigned long long)src, (unsigned long long)row,
+                (unsigned long long)sum);
+        }
+    }
     VkCommandBuffer cb = vk_cmd();
     vk_full_barrier(cb);
     uint64_t out_row = (uint64_t)wb * out_bpb;

@@ -399,6 +399,7 @@ typedef struct {
     OutReady ready[NOUT];
     int nready;
     int width, height, stride, sample_rate, channels;
+    bool packed_out;  // (video) frames go into the game's own buffers, NV12 packed (dec_get_output_buffer)
     struct SwsContext *sws;
     uint8_t *rgba;
     AVFrame *pending[NPENDING];
@@ -496,9 +497,9 @@ static void dec_output_format(Decoder *d, MediaData *m) {
         md_set_str(m, "mime", "video/raw");
         md_set_int(m, "width", d->width);
         md_set_int(m, "height", d->height);
-        md_set_int(m, "nv12-y-stride", d->stride);
+        md_set_int(m, "nv12-y-stride", d->packed_out ? d->width : d->stride);
         md_set_int(m, "nv12-y-offset", 0);
-        md_set_int(m, "nv12-uv-offset", d->stride * ((d->height + 15) & ~15));
+        md_set_int(m, "nv12-uv-offset", d->packed_out ? d->width * d->height : d->stride * ((d->height + 15) & ~15));
         md_set_int(m, "nv12-colorspace", 0);
     } else {
         md_set_str(m, "mime", "audio/raw");
@@ -783,6 +784,13 @@ static void dec_get_output_buffer(Cpu *c) {
     int i = (int)c->x[1];
     MBuffer *b = BUF(c->x[2]);
     if (i < 0 || i >= NOUT) { c->x[0] = 1; return; }
+    {   // (debug) LARECOMP_MOVIE_TIMING: what the game's Buffer holds when it asks
+        static int on = -1, n;
+        if (on < 0) on = getenv("LARECOMP_MOVIE_TIMING") != NULL;
+        if (on && d->video && n++ < 6)
+            LOG("[movie] GetOutputBuffer %d: the game's Buffer base %llx capacity %d size %d offset %d\n", i,
+                (unsigned long long)b->base, (int)b->capacity, (int)b->size, (int)b->offset);  // (capacity: 64-bit)
+    }
     if (d->video && b->base && b->capacity == 8) {
         // texture output mode: the buffer points at the game's NVNtexture; write RGBA into it
         NvnTexture *t = *(NvnTexture **)(uintptr_t)b->base;
@@ -805,6 +813,21 @@ static void dec_get_output_buffer(Cpu *c) {
                 LOG("[movie] frame %llu: video frame (buffer %d) to texture %p\n", (unsigned long long)renderer_present_count(), i, (void *)t);
             }
         }
+        c->x[0] = 0;
+        return;
+    }
+    uint64_t w = (uint64_t)d->width, h = (uint64_t)d->height, uv_rows = (h + 1) / 2;
+    if (d->video && b->base && b->capacity >= w * (h + uv_rows) && w && h) {
+        // TTYD: a buffer of the game's own for the frame (1600x900: 2160000 bytes), NV12 packed - each row the
+        // picture's width, the UV rows right after the Y rows - which it then copies into its two plane textures.
+        // Handing it ours instead left its buffer empty: the movies were solid green.
+        uint8_t *dst = (uint8_t *)(uintptr_t)b->base;
+        const uint8_t *y = d->out_mem[i], *uv = d->out_mem[i] + (uint64_t)d->stride * ((h + 15) & ~15ull);
+        for (uint64_t r = 0; r < h; r++) memcpy(dst + r * w, y + r * (uint64_t)d->stride, w);
+        for (uint64_t r = 0; r < uv_rows; r++) memcpy(dst + (h + r) * w, uv + r * (uint64_t)d->stride, w);
+        b->offset = 0;
+        b->size = (int32_t)(w * (h + uv_rows));
+        d->packed_out = true;  // (dec_output_format: the strides of this layout)
         c->x[0] = 0;
         return;
     }
