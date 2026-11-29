@@ -3351,6 +3351,13 @@ static uint64_t bindless_handle(int stage, uint32_t cb, uint32_t off) {
 // bindless (TEX.B: the character gallery's lighting, issue #61), from a constant buffer word. The low 20 bits index
 // the texture pool, the next 12 the sampler pool.
 static uint64_t shader_tex_handle(int stage, const ShaderTexture *st_) {
+    if (st_->bindless && st_->ind) {  // a table's entry (translate.c handle_trace): storage buffer + (cbuf word << shift) + add
+        uint64_t idx = bindless_handle(stage, st_->bindless_cbuf, st_->bindless_offset);
+        Range sb = st_->ind_sbuf < 16 ? st.sbuf[stage][st_->ind_sbuf] : (Range){0, 0};
+        int64_t at = (int64_t)(idx << st_->ind_shift) + st_->ind_add;
+        if (!sb.addr || at < 0 || (uint64_t)at + 4 > sb.size || sb.addr + (uint64_t)at < HEAP_BASE) return 0;
+        return *(const uint32_t *)(uintptr_t)(sb.addr + (uint64_t)at);
+    }
     if (st_->bindless) return bindless_handle(stage, st_->bindless_cbuf, st_->bindless_offset);
     int slot = ((int)st_->handle_offset - 0x20) / 8;
     return slot >= 0 && slot < 32 ? st.tex[stage][slot] : 0;
@@ -4695,8 +4702,9 @@ static void texture_info(int stage, ShaderInfo *si, int i, VkDescriptorImageInfo
 
 // A storage image (SUST): its handle from the image bindings or (bindless) from a constant buffer word; the handle's
 // low 20 bits index the texture pool, as for textures. Written by the GPU from now on (no uploads over it).
-static VkImageView image_view(int stage, const ShaderTexture *im) {
+static VkImageView image_view(int stage, const ShaderTexture *im, float sc[2]) {
     uint64_t h = 0;
+    sc[0] = sc[1] = 1;
     if (im->bindless) {
         h = bindless_handle(stage, im->bindless_cbuf, im->bindless_offset);
     } else {
@@ -4717,6 +4725,7 @@ static VkImageView image_view(int stage, const ShaderTexture *im) {
         LOG("[draw]   image (stage %d): %p %ux%ux%u f%#x target %u addr %llx type %d\n", stage, (void *)e->tex, e->tex->width,
             e->tex->height, e->tex->depth, e->tex->format, e->tex->target, (unsigned long long)e->tex->addr, im->type);
     renderer_mark_gpu_owned(e->tex);
+    renderer_texture_scale(e->tex, &sc[0], &sc[1]);  // (a render target at the output scale: translate.c emit_sust)
     return vk_view(e->tex, &e->view, e->has_view, true, im->type);
 }
 
@@ -4737,6 +4746,7 @@ static VkDescriptorSet stage_set(Prog *p, VkDescriptorSetLayout layout, uint32_t
     int sg = stage == 1 ? 1 : 0;
     float rs[66][4] = {{1, 1, 0, 0}};  // ([65]: mirror mode)
     if (rscale_row0) memcpy(rs[0], rscale_row0, 16);
+    for (int k = 0; k < 8; k++) rs[40 + k][0] = rs[40 + k][1] = 1;  // (storage images' scales: set below)
     rs[65][0] = g_mirror_w;
     // (the patched tonemapper: hdr.c hdr_patch_tonemap)
     rs[64][1] = vk_hdr_scene_gain(), rs[64][2] = vk_hdr_shoulder(), rs[64][3] = vk_hdr_wide();
@@ -4748,7 +4758,9 @@ static VkDescriptorSet stage_set(Prog *p, VkDescriptorSetLayout layout, uint32_t
         if (b->type == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE && b->binding >= IMAGE_BINDING) {
             int ii_ = (int)b->binding - IMAGE_BINDING;
             if (g_debug_frame) LOG("[draw]   storage binding %u set %u (stage %d): shader images %d\n", b->binding, set, stage, si->nimg);
-            VkImageView v = ii_ < si->nimg ? image_view(stage, &si->img[ii_]) : VK_NULL_HANDLE;
+            float isc[2] = {1, 1};
+            VkImageView v = ii_ < si->nimg ? image_view(stage, &si->img[ii_], isc) : VK_NULL_HANDLE;
+            if (ii_ < 8) rs[40 + ii_][0] = isc[0], rs[40 + ii_][1] = isc[1];  // (its scale: translate.c emit_sust)
             if (!v) continue;  // (no image found: the binding stays unwritten)
             ii[n] = (VkDescriptorImageInfo){VK_NULL_HANDLE, v, VK_IMAGE_LAYOUT_GENERAL};
             w[n].pImageInfo = &ii[n];

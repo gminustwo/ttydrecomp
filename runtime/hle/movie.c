@@ -1035,6 +1035,10 @@ static void ex_set_memory_source(Cpu *c) {
         return;
     }
     if (e->fmt || e->avio) ex_close_reader(e);  // (a source set again)
+    if (getenv("LARECOMP_SKIP_MOVIES")) {  // (test) a movie of no tracks: the opening's 108 s go by at once
+        c->x[0] = 0;
+        return;
+    }
     e->mem = data, e->size = size, e->pos = 0;
     enum { AVIO_BUF = 64 << 10 };
     e->avio = avio_alloc_context(av_malloc(AVIO_BUF), AVIO_BUF, 0, e, mem_read, NULL, gs_seek);
