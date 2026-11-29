@@ -1,7 +1,8 @@
 // movie:: (nnMedia) implemented with FFmpeg: an Android MediaExtractor/MediaCodec-style API.
 // The game owns the objects (vtable at +0); we keep host state at +8.
 //
-// Extractor slots: 4 GetTrackCount(int*), 5 GetTrackConfiguration(int, MediaData*), 6 SelectTrack(int),
+// Extractor slots: 2 SetDataSource(const char *path), 3 SetDataSource(const void *data, int size) (TTYD's movies),
+//   4 GetTrackCount(int*), 5 GetTrackConfiguration(int, MediaData*), 6 SelectTrack(int),
 //   9 GetSampleTrackIndex(size_t*), 10 Read(Buffer*), 11 Advance(), 12 GetSampleTime(int64*),
 //   15 SetDataSource(DataSource*, const char* path).
 // Decoder slots: 2 Configure(MediaData*), 3 RegisterClientEvents(EventType*[4]), 4 GetOutputFormat(MediaData*),
@@ -181,6 +182,7 @@ typedef struct {
     int64_t pos, size;
     AVIOContext *avio;
     uint8_t *bounce;  // reads land here first: guest-visible memory (see gs_read)
+    const uint8_t *mem;  // a source in the game's memory (TTYD: SetDataSource(const void *, int) - ex_set_memory_source)
 } Extractor;
 
 static void ex_fill(Extractor *e) {
@@ -238,7 +240,8 @@ static void ex_get_track_config(Cpu *c) {
         static int nlog;
         if (nlog++ < 8) LOG("[movie] video track %dx%d, %d/%d fps\n", p->width, p->height, s->avg_frame_rate.num, s->avg_frame_rate.den);
     } else {
-        md_set_str(m, "mime", p->codec_id == AV_CODEC_ID_VORBIS ? "audio/vorbis" : "audio/mp4a-latm");
+        md_set_str(m, "mime", p->codec_id == AV_CODEC_ID_VORBIS ? "audio/vorbis" :
+                              p->codec_id == AV_CODEC_ID_OPUS ? "audio/opus" : "audio/mp4a-latm");  // (TTYD: Opus)
         md_set_int(m, "sample-rate", p->sample_rate);
         md_set_int(m, "channel-count", p->ch_layout.nb_channels);
     }
@@ -349,11 +352,15 @@ EX_LOCKED(ex_advance)
 EX_LOCKED(ex_get_sample_time)
 EX_LOCKED(ex_cached_duration)
 EX_LOCKED(ex_set_data_source)
+static void ex_set_path_source_l(Cpu *c);    // slot 2: SetDataSource(const char *path)
+static void ex_set_memory_source_l(Cpu *c);  // slot 3: SetDataSource(const void *data, int size)
 
+// (the slots as subsdk0, the SDK's own movie library, lays out _ZTVN5movie9ExtractorE: 7 UnselectTrack, 13
+// GetSampleMetaData unused so far)
 HLE_FUNC("_ZN5movie9ExtractorC1ENS_13ContainerTypeE", movie_extractor_ctor) {
     uint64_t vt = g_ex_vt;
     if (!vt) {
-        HostFn f[16] = {ex_dtor_l, ex_dtor_l, movie_log_slot, movie_log_slot, ex_get_track_count_l,
+        HostFn f[16] = {ex_dtor_l, ex_dtor_l, ex_set_path_source_l, ex_set_memory_source_l, ex_get_track_count_l,
                         ex_get_track_config_l, ex_select_track_l, movie_log_slot, ex_seek_l, ex_get_sample_track_l,
                         ex_read_l, ex_advance_l, ex_get_sample_time_l, movie_log_slot, ex_cached_duration_l,
                         ex_set_data_source_l};
@@ -982,6 +989,60 @@ static void ex_close_reader(Extractor *e) {
     e->reader = e->handle = 0;
     if (e->bounce) buf_put(e->bounce, BOUNCE_SIZE), e->bounce = NULL;
 }
+
+// ------------------------------------------------------------------ TTYD
+// Its movies (romfs movie/*.webm: VP9 and Opus) are read into memory whole and handed over with
+// SetDataSource(const void *data, int size), through the vtable (slot 3): FFmpeg reads that buffer in place.
+static int mem_read(void *opaque, uint8_t *buf, int n) {
+    Extractor *e = opaque;
+    if (e->pos >= e->size) return AVERROR_EOF;
+    if ((int64_t)n > e->size - e->pos) n = (int)(e->size - e->pos);
+    memcpy(buf, e->mem + e->pos, (size_t)n);
+    e->pos += n;
+    return n;
+}
+
+static void ex_set_memory_source(Cpu *c) {
+    Extractor *e = self_state(c);
+    const uint8_t *data = (const uint8_t *)(uintptr_t)c->x[1];
+    int32_t size = (int32_t)c->x[2];
+    if (!e || !data || size <= 0) {
+        LOG("[movie] SetDataSource from memory: no data (%d bytes)\n", size);
+        c->x[0] = 1;
+        return;
+    }
+    if (e->fmt || e->avio) ex_close_reader(e);  // (a source set again)
+    e->mem = data, e->size = size, e->pos = 0;
+    enum { AVIO_BUF = 64 << 10 };
+    e->avio = avio_alloc_context(av_malloc(AVIO_BUF), AVIO_BUF, 0, e, mem_read, NULL, gs_seek);
+    e->fmt = avformat_alloc_context();
+    e->fmt->pb = e->avio;
+    e->fmt->flags |= AVFMT_FLAG_CUSTOM_IO;
+    if (avformat_open_input(&e->fmt, NULL, NULL, NULL) < 0 || avformat_find_stream_info(e->fmt, NULL) < 0) {
+        LOG("[movie] cannot read the game's movie (%d bytes in memory)\n", size);
+        c->x[0] = 1;
+        return;
+    }
+    if (!e->pkt) e->pkt = av_packet_alloc();
+    e->ntracks = 0;
+    for (unsigned i = 0; i < e->fmt->nb_streams && e->ntracks < 16; i++) {
+        enum AVMediaType t = e->fmt->streams[i]->codecpar->codec_type;
+        if (t == AVMEDIA_TYPE_VIDEO ||
+            (t == AVMEDIA_TYPE_AUDIO && g_settings.movie_audio && !getenv("LARECOMP_NO_MOVIE_AUDIO")))
+            e->map[e->ntracks++] = (int)i;
+    }
+    LOG("[movie] source in memory: %d bytes, %s, %d tracks, %.1f s\n", size, e->fmt->iformat->name, e->ntracks,
+        e->fmt->duration > 0 ? e->fmt->duration / 1e6 : 0.0);
+    c->x[0] = 0;
+}
+
+static void ex_set_path_source(Cpu *c) {  // (the path in x1; ex_set_data_source takes it from x2)
+    c->x[2] = c->x[1];
+    ex_set_data_source(c);
+}
+
+EX_LOCKED(ex_set_memory_source)
+EX_LOCKED(ex_set_path_source)
 
 EX_LOCKED(ex_set_reader_source)
 HLE_FUNC("_ZN5movie9ExtractorC1ENS_13ContainerTypeENS_9CacheSizeE", mpr_extractor_ctor) { movie_extractor_ctor(c); }
