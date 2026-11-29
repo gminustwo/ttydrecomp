@@ -1,48 +1,43 @@
-// The recomp's own UI colours - start screen (launcher.mm), in-game menu (menu.mm, option_rows.mm, controls_ui.mm):
-// Metroid Prime's. The visor's cyan marks what's selected, Samus's orange the headings, on the deep blue of the
-// game's pause screens.
+// The recomp's own UI colors - start screen (launcher.mm), in-game menu (menu.mm, option_rows.mm, controls_ui.mm):
+// Paper Mario: The Thousand-Year Door's stage. Its curtain's deep red for panels, the gold of its trim for frames,
+// the star's yellow for what's selected, the logo's orange for headings, cream paper for text.
 #pragma once
 #include "imgui.h"
 
 namespace theme {
-static const ImVec4 accent(0.40f, 0.87f, 1.00f, 1);       // visor cyan: selection, focus, progress
-static const ImVec4 accent_dim(0.22f, 0.55f, 0.70f, 1);
-static const ImVec4 heading(1.00f, 0.64f, 0.27f, 1);      // Samus orange: titles, section headings
-static const ImVec4 text(0.92f, 0.96f, 1.00f, 1);
-static const ImVec4 text_dim(0.56f, 0.66f, 0.74f, 1);
-static const ImVec4 panel(0.03f, 0.06f, 0.09f, 0.95f);    // windows
-static const ImVec4 panel_inner(0.05f, 0.09f, 0.13f, 0.88f);
-static const ImVec4 frame(0.08f, 0.15f, 0.21f, 1);        // buttons, fields, tabs
-static const ImVec4 frame_hot(0.11f, 0.29f, 0.38f, 1);
-static const ImVec4 frame_on(0.13f, 0.38f, 0.50f, 1);
-static const ImVec4 line(0.18f, 0.32f, 0.40f, 1);         // separators
-static const ImVec4 good(0.45f, 0.95f, 0.62f, 1);         // "ready", done
-static const ImVec4 bad(1.00f, 0.50f, 0.40f, 1);          // failures
-static const ImVec4 warn(1.00f, 0.74f, 0.40f, 1);
+static const ImVec4 accent(1.00f, 0.84f, 0.26f, 1);       // star yellow: selection, focus, progress
+static const ImVec4 accent_dim(0.76f, 0.58f, 0.17f, 1);
+static const ImVec4 heading(1.00f, 0.58f, 0.22f, 1);      // the logo's orange: titles, section headings
+static const ImVec4 text(1.00f, 0.97f, 0.90f, 1);         // cream paper
+static const ImVec4 text_dim(0.82f, 0.71f, 0.60f, 1);
+static const ImVec4 panel(0.15f, 0.035f, 0.045f, 0.95f);  // windows: the curtain in shadow
+static const ImVec4 panel_inner(0.21f, 0.055f, 0.065f, 0.88f);
+static const ImVec4 frame(0.34f, 0.085f, 0.095f, 1);      // buttons, fields, tabs
+static const ImVec4 frame_hot(0.52f, 0.13f, 0.13f, 1);
+static const ImVec4 frame_on(0.68f, 0.17f, 0.16f, 1);
+static const ImVec4 line(0.60f, 0.44f, 0.20f, 1);         // separators: gold trim
+static const ImVec4 good(0.56f, 0.92f, 0.45f, 1);         // "ready", done
+static const ImVec4 bad(1.00f, 0.46f, 0.40f, 1);          // failures
+static const ImVec4 warn(1.00f, 0.78f, 0.36f, 1);
 
 inline ImU32 u32(const ImVec4 &c, float alpha = -1) {
     return ImGui::ColorConvertFloat4ToU32(ImVec4(c.x, c.y, c.z, alpha < 0 ? c.w : alpha));
 }
 
-// The in-game menu (menu.mm, option_rows.mm, controls_ui.mm) as the game's own pause screens: orange frames with cut
-// corners, faintly glowing, over a dark panel with a dot grid; buttons a dim orange-brown, the selected one lit with a
-// bright outline; text a warm white.
-static const ImVec4 mp_line(1.00f, 0.50f, 0.14f, 1);        // frames
-static const ImVec4 mp_bright(1.00f, 0.80f, 0.42f, 1);      // the selected button's outline, the title
-static const ImVec4 mp_fill(0.30f, 0.11f, 0.03f, 0.80f);    // a button
-static const ImVec4 mp_fill_hot(0.60f, 0.24f, 0.05f, 0.92f);
-static const ImVec4 mp_bg(0.014f, 0.016f, 0.022f, 0.94f);   // panels
-static const ImVec4 mp_text(1.00f, 0.95f, 0.84f, 1);
-static const ImVec4 mp_text_dim(0.88f, 0.62f, 0.40f, 1);    // section headings, hints
+// The in-game menu (menu.mm, option_rows.mm, controls_ui.mm) as the game's stage: gold-trimmed cards with rounded
+// corners over the curtain's dark red; buttons a deep red, the selected one lit with a bright gold outline; text cream.
+static const ImVec4 mp_line(0.96f, 0.72f, 0.26f, 1);        // frames
+static const ImVec4 mp_bright(1.00f, 0.90f, 0.52f, 1);      // the selected button's outline, the title
+static const ImVec4 mp_fill(0.36f, 0.07f, 0.08f, 0.82f);    // a button
+static const ImVec4 mp_fill_hot(0.60f, 0.13f, 0.13f, 0.92f);
+static const ImVec4 mp_bg(0.10f, 0.025f, 0.03f, 0.94f);     // panels
+static const ImVec4 mp_text(1.00f, 0.96f, 0.88f, 1);
+static const ImVec4 mp_text_dim(0.95f, 0.72f, 0.45f, 1);    // section headings, hints
 
-// A rectangle with its top-left and bottom-right corners cut off at 45 degrees (cut: how far)
+// A card's outline: a rectangle with rounded corners (cut: their radius). (PrimeRecomp cut two corners off at 45
+// degrees, as Metroid Prime's pause screens do; TTYD's menus are rounded paper.)
 inline void chamfer_path(ImDrawList *dl, ImVec2 a, ImVec2 b, float cut) {
-    dl->PathLineTo(ImVec2(a.x + cut, a.y));
-    dl->PathLineTo(ImVec2(b.x, a.y));
-    dl->PathLineTo(ImVec2(b.x, b.y - cut));
-    dl->PathLineTo(ImVec2(b.x - cut, b.y));
-    dl->PathLineTo(ImVec2(a.x, b.y));
-    dl->PathLineTo(ImVec2(a.x, a.y + cut));
+    dl->PathRect(a, b, cut, ImDrawFlags_RoundCornersAll);
 }
 inline void chamfer_fill(ImDrawList *dl, ImVec2 a, ImVec2 b, float cut, ImU32 col) {
     chamfer_path(dl, a, b, cut);
@@ -68,7 +63,7 @@ inline void dot_grid(ImDrawList *dl, ImVec2 a, ImVec2 b, float step, ImU32 col) 
     for (float y = a.y + step * 0.5f; y < b.y; y += step)
         for (float x = a.x + step * 0.5f; x < b.x; x += step) dl->AddRectFilled(ImVec2(x - r, y - r), ImVec2(x + r, y + r), col);
 }
-// a check box (s: its side): a cut-corner box, filled and ticked when on; lit: selected; off: greyed out
+// a check box (s: its side): a cut-corner box, filled and ticked when on; lit: selected; off: grayed out
 inline void check_box(ImDrawList *dl, ImVec2 c, float s, bool on, bool lit, bool off, float k) {
     ImVec2 a(c.x - s * 0.5f, c.y - s * 0.5f), b(c.x + s * 0.5f, c.y + s * 0.5f);
     float cut = s * 0.22f;
@@ -84,7 +79,7 @@ inline void check_box(ImDrawList *dl, ImVec2 c, float s, bool on, bool lit, bool
     dl->AddPolyline(t, 3, IM_COL32(30, 12, 2, 255), ImDrawFlags_None, 2.6f * k);
 }
 
-// ImGui's colours in this palette (the in-game menu's style, the start screen's buttons and popups)
+// ImGui's colors in this palette (the in-game menu's style, the start screen's buttons and popups)
 inline void apply(ImGuiStyle &s) {
     ImVec4 *c = s.Colors;
     c[ImGuiCol_WindowBg] = panel;
@@ -113,7 +108,7 @@ inline void apply(ImGuiStyle &s) {
     c[ImGuiCol_Border] = ImVec4(line.x, line.y, line.z, 0.6f);
     c[ImGuiCol_TableHeaderBg] = frame;
     c[ImGuiCol_TableRowBgAlt] = ImVec4(1, 1, 1, 0.03f);
-    c[ImGuiCol_ModalWindowDimBg] = ImVec4(0, 0.02f, 0.05f, 0.62f);  // (ImGui's own: a light grey veil)
+    c[ImGuiCol_ModalWindowDimBg] = ImVec4(0.05f, 0.01f, 0.01f, 0.62f);  // (ImGui's own: a light gray veil)
     c[ImGuiCol_TitleBg] = c[ImGuiCol_TitleBgActive] = c[ImGuiCol_WindowBg];
 }
 }  // namespace theme

@@ -20,6 +20,7 @@
 #include "../fsr.h"
 #include "../renderer.h"
 #include "../inflate.h"
+#include "../../../third_party/zstd/zstd.h"  // (the shipped shader list: TTYD's .bfsha.zst archives)
 #include "../../settings.h"
 
 // Global memory as a window onto the heap, placed by gbase (exec.c gmem_info, translate.c maxwell_gmem_window): on
@@ -2962,7 +2963,8 @@ static int preload_count(void) {
 
 // ---- the shipped shader list (runtime/nvn/shader_list.inc, made by tools/shader_list.py)
 // The programs and pipelines of shader records from earlier runs, without the game's code: for each stage, where its
-// code is in the game's own files instead. Metroid Prime Remastered's shader binaries are in its materials - zlib
+// code is in the game's own files instead. TTYD's shader binaries are in its shader archives, romfs shaders/*.bfsha.zst
+// (kind 2: zstd, the binaries right in the data); Metroid Prime Remastered's (kinds 0 and 1) in its materials - zlib
 // streams inside the zlib-packed MTRL assets of its .pak files, and in MaterialArchive.arc. At the pre-load's start the
 // ones this player's record doesn't have are added to it, their code inflated from the player's files (the romfs
 // folder) and checked against the program's hash, so the pre-load builds them too: a first visit
@@ -3042,6 +3044,18 @@ static int list_ref_cmp(const void *a, const void *b) {
     if (x->file != y->file) return x->file < y->file ? -1 : 1;
     if (x->outer_off != y->outer_off) return x->outer_off < y->outer_off ? -1 : 1;
     return x->inner_off < y->inner_off ? -1 : x->inner_off > y->inner_off;
+}
+
+// a zstd frame's data, whole (TTYD's shader archives: kind 2); NULL if it can't be read
+static uint8_t *zstd_whole(const uint8_t *src, size_t n, size_t *out_n) {
+    unsigned long long size = ZSTD_getFrameContentSize(src, n);
+    *out_n = 0;
+    if (size == ZSTD_CONTENTSIZE_UNKNOWN || size == ZSTD_CONTENTSIZE_ERROR || size > (512ull << 20)) return NULL;
+    uint8_t *d = malloc(size ? (size_t)size : 1);
+    size_t got = d ? ZSTD_decompress(d, (size_t)size, src, n) : 0;
+    if (!d || ZSTD_isError(got) || got != size) { free(d); return NULL; }
+    *out_n = (size_t)size;
+    return d;
 }
 
 static void shader_list_seed(void) {
@@ -3132,11 +3146,21 @@ static void shader_list_seed(void) {
             uint8_t *raw = fsz > 0x20 ? malloc((size_t)fsz) : NULL;
             if (raw && game_files_read(gf, files[L->file], L->kind == 1 ? L->outer_off : 0, raw, (uint64_t)fsz)) {
                 if (L->kind == 1) outer = rt_inflate(raw + 0x20, (size_t)fsz - 0x20, &outer_n), free(raw);  // (RFRM > MTRL)
+                else if (L->kind == 2) outer = zstd_whole(raw, (size_t)fsz, &outer_n), free(raw);  // (TTYD's .bfsha.zst)
                 else outer = raw, outer_n = (size_t)fsz;
                 inflated += outer_n;
             } else free(raw);
         }
         if (!outer) continue;
+        if (L->kind == 2) {  // (the shader binaries right in the archive's data: no inner stream)
+            ListProg *p = &lp[refs[i].prog];
+            uint32_t len = p->r.len[refs[i].stage];
+            if (L->code_off <= outer_n && len <= outer_n - L->code_off && len > 0x80) {
+                p->code[refs[i].stage] = malloc(len);
+                memcpy(p->code[refs[i].stage], outer + L->code_off, len);
+            }
+            continue;
+        }
         if (!inner_of || inner_of->inner_off != L->inner_off) {
             free(inner);
             inner = L->inner_off < outer_n ? rt_inflate(outer + L->inner_off, outer_n - L->inner_off, &inner_n) : NULL;

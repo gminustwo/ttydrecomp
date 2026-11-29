@@ -5,10 +5,11 @@
 
 A shader record (cache/shaders.bin, runtime/nvn/vulkan/exec.c) holds the inputs of every program translated in a
 player's runs - each stage's code as the game had it, and the shader keys - and every pipeline built for one. The list
-keeps all of that but the code: for each stage, where its code is in the game's own files instead. Metroid Prime
-Remastered's shaders are in its materials: each MTRL asset in a .pak (RFRM > MTRL form, zlib from 0x20) holds zlib
-streams with the shader binaries in them (an NVN header, 78 56 34 12, before each), and MaterialArchive.arc holds such
-streams as they are. The runtime inflates the streams the list names from the player's files, takes the code, and
+keeps all of that but the code: for each stage, where its code is in the game's own files instead. TTYD's shaders are
+in its shader archives (romfs shaders/*.bfsha.zst: zstd, the binaries right in the data - an NVN header, 78 56 34 12,
+before each; decompressed with the zstd tool). Metroid Prime Remastered's were in its materials: each MTRL asset in a
+.pak (RFRM > MTRL form, zlib from 0x20) holds zlib streams with the binaries in them, and MaterialArchive.arc holds
+such streams as they are. The runtime unpacks what the list names from the player's files, takes the code, and
 checks it against the program's hash (its ckey: keys and code), so another version of the game file just finds
 nothing. No code of the game's is in the list: the program records (keys, lengths, ckey), the locations, and the
 pipeline records (render state: formats, vertex layout, blend).
@@ -17,9 +18,10 @@ List format (little-endian; zlib, then base64 in the .inc):
   u32 magic "PRSL", version, key_size, prog_size, pipe_size, nfiles, nprogs, npipes
   nfiles x { u16 length, the file's romfs path (UTF-8) }
   nprogs x { prog_size bytes: the program's record; for each of its stages a location:
-             u16 file, u16 kind (1: an MTRL asset at outer_off, outer_size bytes; 0: the stream right in the file),
-             u32 outer_size, u64 outer_off, u32 inner_off (the zlib stream: in the asset's data, or in the file),
-             u32 code_off (where the stage's code starts in that stream's data) }
+             u16 file, u16 kind (1: an MTRL asset at outer_off, outer_size bytes; 0: the stream right in the file;
+             2: the whole file zstd-compressed, the code in its data), u32 outer_size, u64 outer_off, u32 inner_off
+             (the zlib stream: in the asset's data, or in the file; kind 2: none), u32 code_off (where the stage's
+             code starts in that stream's data, or the file's) }
   npipes x { pipe_size bytes: the pipeline's record }
 """
 import argparse, base64, collections, hashlib, os, struct, sys, zlib
@@ -65,6 +67,17 @@ def canon_pipe(p):
     for i in range(nc, 8):
         struct.pack_into("<I", p, 16 + 4 * i, 0)
     return bytes(p)
+
+
+def zstd_decompress(path):
+    """a .zst file's data (the zstd tool: MSYS2's, or one on PATH); b"" if it can't be read"""
+    import shutil, subprocess
+    exe = shutil.which("zstd") or next((p for p in ("C:/msys64/ucrt64/bin/zstd.exe", "C:/msys64/usr/bin/zstd.exe")
+                                        if os.path.exists(p)), None)
+    if not exe:
+        sys.exit("zstd not found (MSYS2: pacman -S zstd; macOS: brew install zstd)")
+    r = subprocess.run([exe, "-d", "-c", "-q", path], stdout=subprocess.PIPE)
+    return r.stdout if r.returncode == 0 else b""
 
 
 def inner_streams(buf):
@@ -135,6 +148,11 @@ def main():
             if f.endswith(".arc"):
                 files.append(rel)
                 index(len(files) - 1, 0, 0, 0, inner_streams(open(full, "rb").read()))
+            elif f.endswith(".bfsha.zst"):  # TTYD: shader archives, zstd whole (kind 2), the binaries right in them
+                data = zstd_decompress(full)
+                if data:
+                    files.append(rel)
+                    index(len(files) - 1, 2, 0, 0, [(0, data)])
             elif f.endswith(".pak"):
                 pd = open(full, "rb").read()
                 i = pd.find(b"ADIR")
