@@ -95,9 +95,15 @@ void game_hooks_init(void) {  // (each boot, after dispatch_init)
 }
 
 // The game's allocator reserves `want` bytes of address space for itself at startup (tools/patches.py, 62 GB): it
-// gets what fits in the alias region (runtime/rt.h ALIAS_SIZE) with 2 GB left for the SDK's own reservations there.
+// gets 4 GB. The Switch gives the game about 3.2 GB of memory in all, so that holds whatever it allocates; and the
+// allocator puts its fixed blocks at the bottom of the reservation and everything else top-down from the top, so the
+// memory the GPU addresses (the renderer's window onto the heap, exec.c gmem_want: the span of the game's memory
+// pools) is as large as the reservation - with 10 GB, the pools spanned 9.8 GB. (test) LARECOMP_VAMM_MB=<n>.
 uint64_t rt_vamm_reserve(uint64_t want) {
-    uint64_t fit = ALIAS_SIZE - (2ull << 30);
+    uint64_t fit = ALIAS_SIZE - (2ull << 30), cap = 4ull << 30;
+    const char *e = getenv("LARECOMP_VAMM_MB");
+    if (e && atoi(e) > 0) cap = (uint64_t)atoi(e) << 20;
+    if (cap < fit) fit = cap;
     uint64_t got = want < fit ? want : fit;
     LOG("[game] allocator reserves %llu MB of address space (asked for %llu MB)\n", (unsigned long long)(got >> 20),
         (unsigned long long)(want >> 20));

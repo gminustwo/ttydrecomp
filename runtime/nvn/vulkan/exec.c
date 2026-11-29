@@ -30,15 +30,16 @@
 #define GMEM_WINDOW false
 #endif
 
-// Shaders find global memory through gbase (a window placed anywhere in the heap): on macOS (GMEM_WINDOW), and where
-// the heap doesn't fit in one allocation (AMD's Windows driver: 2 GB of the 3.25 GB) - there the window ends at the top
-// of the game's memory pools (gmem_want). (test) LARECOMP_VK_GMEM_WINDOW=0 / 1: off / on whatever the device.
+// Shaders find global memory through gbase (a window placed anywhere in the heap), the span of the game's memory
+// pools (gmem_want). TTYD's memory lies gigabytes into a 16 GB heap window (runtime/rt.h), so always - Prime's
+// runtime did this only on macOS (GMEM_WINDOW) and where its 3.25 GB heap didn't fit in one allocation (AMD's Windows
+// driver). (test) LARECOMP_VK_GMEM_WINDOW=0: off (a window from the heap's start).
 static bool gmem_windowed(void) {
     static _Atomic int on = -1;  // (the shader translators' threads ask too; the device is made before them)
     int v = atomic_load(&on);
     if (v < 0) {
         const char *e = getenv("LARECOMP_VK_GMEM_WINDOW");
-        v = e ? atoi(e) != 0 : GMEM_WINDOW || (g_vk.max_alloc && (g_vk.max_alloc & ~0xFFFFull) < HEAP_MAX);
+        v = e ? atoi(e) != 0 : 1;
         atomic_store(&on, v);
     }
     return v;
@@ -3917,6 +3918,10 @@ static bool gmem_import(uint64_t base, uint64_t size) {
     bool mirror = false;
     void *host = (void *)(uintptr_t)(HEAP_BASE + base);
     uint64_t t0 = SDL_GetTicksNS();
+    // (Windows) the window committed first: the game's memory is committed page by page as it's touched (platform/
+    // windows.c lazy_commit), and the host-pointer import refuses a range with reserved pages in it - TTYD's window
+    // was mirrored instead (4 GB of video memory, ~600 MB/s of CPU writes copied in, 6 ms more per frame).
+    plat_commit(HEAP_BASE + base, size);
     if (mm == 1 || (!gmem_import_dmabuf(base, size, &buf, pieces, &npieces) && !gmem_import_host(host, size, &buf, &mem))) {
         if (mm < 0 || !gmem_mirror_make(base, size, &buf, &alloc)) return false;
         mirror = true;
@@ -3956,8 +3961,11 @@ static bool gmem_want(uint64_t *lo, uint64_t *hi) {
         uint64_t pl = atomic_load(&pool_lo), ph = atomic_load(&pool_hi);
         if (pl >= ph) return false;  // (no pools yet: nothing the GPU can address)
         uint64_t top = (ph + (GMEM_WINDOW ? 0 : 16ull << 20) + GMEM_PIECE - 1) / GMEM_PIECE * GMEM_PIECE;
-        if (top < h) h = top;
-        if (GMEM_WINDOW) l = pl & ~(GMEM_PIECE - 1);
+        // TTYD: the game's memory is the SDK's virtual address memory, high in the heap window and touched without
+        // SetHeapSize or MapPhysicalMemory (kernel_heap_size 0) - the pools say where it is. The window is their span,
+        // which the game's reservation (game.c rt_vamm_reserve) keeps to a few GB.
+        h = top > HEAP_MAX ? HEAP_MAX : top;
+        l = pl & ~(GMEM_PIECE - 1);
     }
     if (h <= l) return false;  // (no heap yet, or pools past it)
     uint64_t cap = g_vk.max_alloc & ~0xFFFFull;
@@ -3985,6 +3993,20 @@ static VkDescriptorBufferInfo gmem_info(void) {
     gmem_touched = true;
     if (gmem_ndead) gmem_free_dead(false);
     uint64_t lo, hi;
+    {   // (said once) why there's no window yet, when a shader first wants one
+        static bool said;
+        if (!said && !gmem_buf) {
+            said = true;
+            uint64_t l2 = 0, h2 = 0;
+            bool want = gmem_want(&l2, &h2);
+            LOG("[vk] shader global memory first wanted: import %s, heap %llu MB, pools heap +%llu MB to +%llu MB, device's "
+                "largest allocation %llu MB, windowed %d -> window %s +%llu MB to +%llu MB\n",
+                off ? "off" : g_vk.host_import ? "host" : g_vk.dmabuf_import ? "dma-buf" : "mirror",
+                (unsigned long long)(kernel_heap_size() >> 20), (unsigned long long)(atomic_load(&pool_lo) >> 20),
+                (unsigned long long)(atomic_load(&pool_hi) >> 20), (unsigned long long)(g_vk.max_alloc >> 20), gmem_windowed(),
+                want ? "wanted" : "not possible", (unsigned long long)(l2 >> 20), (unsigned long long)(h2 >> 20));
+        }
+    }
     // (macOS: only the first window is made here, with draws recorded - gmem_grow grows it, between command lists)
     if (!off && !(GMEM_WINDOW && gmem_buf) && gmem_want(&lo, &hi) && (!gmem_buf || lo < gmem_base || hi > gmem_base + gmem_size)) {
         if (gmem_buf) {  // (a window only grows: what it covered stays covered)
@@ -4773,7 +4795,8 @@ static VkDescriptorSet stage_set(Prog *p, VkDescriptorSetLayout layout, uint32_t
         if (b->binding == GMAP_BUFFER_INDEX) {  // (compute) this dispatch's fast-copy table: gfast_prepare
             bi[n] = ubo_span(vk_transient_copy(gmap_tab, sizeof gmap_tab, 256), sizeof gmap_tab);
         } else if (b->binding == GBASE_BUFFER_INDEX) {  // the heap window binding 17 holds (gmem_info, above): where, how big
-            uint32_t gb[4] = {(uint32_t)gmem_base, gmem_buf ? (uint32_t)gmem_size : 0, 0, 0};
+            uint64_t gsz = gmem_buf ? gmem_size : 0;  // (64-bit: offset .x/.z, size .y/.w - translate.c)
+            uint32_t gb[4] = {(uint32_t)gmem_base, (uint32_t)gsz, (uint32_t)(gmem_base >> 32), (uint32_t)(gsz >> 32)};
             bi[n] = ubo_span(vk_transient_copy(gb, sizeof gb, 256), sizeof gb);
         } else if (b->binding == XFB_MAP_INDEX) {  // (transform feedback) the capture's layout: xfb_layout
             bi[n] = ubo_span(vk_transient_copy(xfb_cur, sizeof xfb_cur, 256), sizeof xfb_cur);
@@ -4833,11 +4856,24 @@ static CsProg *compute_program(NvnProgram *np) {
     ShaderKey k = {0};
     k.glsl = 1;
     pthread_mutex_lock(&translate_lock);
+    // the workgroup's shared memory in bytes (NVN control section word 0x754: 1 KB in TTYD's one shader that uses it,
+    // 0 in the others)
+    maxwell_smem_size = ss->control ? *(const uint32_t *)(ss->control + 0x754) : 0;
     cp->si = maxwell_translate((const uint8_t *)(uintptr_t)ss->code_addr, ss->const_offset ? ss->const_offset : 0x10000, STAGE_COMPUTE, &k);
     pthread_mutex_unlock(&translate_lock);
     cp->p.vi = cp->si;
     if (!cp->si->msl) {
         LOG("[compute] translate failed: %s (code %llx)\n", cp->si->error, (unsigned long long)ss->code_addr);
+        if (getenv("LARECOMP_DUMP_CS")) {  // (debug) the code and control section as the game gave them
+            mkdir("build/glsl", 0755);
+            char path[256];
+            snprintf(path, sizeof path, "build/glsl/%llx_cs.bin", (unsigned long long)ss->code_addr);
+            FILE *f = fopen(path, "wb");
+            if (f) { fwrite((const void *)(uintptr_t)ss->code_addr, 1, 0x1000, f); fclose(f); }
+            snprintf(path, sizeof path, "build/glsl/%llx_cs.ctl", (unsigned long long)ss->code_addr);
+            f = ss->control ? fopen(path, "wb") : NULL;
+            if (f) { fwrite(ss->control, 1, 0x800, f); fclose(f); }
+        }
         atomic_store(&cp->p.state, 2);
         return cp;
     }
@@ -7221,8 +7257,13 @@ static void exec_list(uint64_t handle, int depth) {
                 memcpy(&st.ubuf[r->x[0]][r->x[1] + i], (uint8_t *)x + i * 16, 16);
             break;
         case CMD_BIND_STORAGE_BUFFERS:
-            for (uint64_t i = 0; i < r->x[2] && r->x[1] + i < 16 && r->x[0] < 6; i++)
+            for (uint64_t i = 0; i < r->x[2] && r->x[1] + i < 16 && r->x[0] < 6; i++) {
                 memcpy(&st.sbuf[r->x[0]][r->x[1] + i], (uint8_t *)x + i * 16, 16);
+                if (g_debug_frame)
+                    LOG("[bind] storage buffer stage %llu slot %llu: %llx+%llu\n", (unsigned long long)r->x[0],
+                        (unsigned long long)(r->x[1] + i), (unsigned long long)st.sbuf[r->x[0]][r->x[1] + i].addr,
+                        (unsigned long long)st.sbuf[r->x[0]][r->x[1] + i].size);
+            }
             break;
         case CMD_BIND_TEXTURES:
             for (uint64_t i = 0; i < r->x[2] && r->x[1] + i < 32 && r->x[0] < 6; i++)

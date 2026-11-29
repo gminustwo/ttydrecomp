@@ -10,8 +10,8 @@ PATCHES = {}
 
 # The game's allocator (nninitStartup -> 0x70003136b8: nn::mem::StandardAllocator::Initialize(nullptr, size), on the
 # SDK's virtual address memory) reserves 62 GB of address space (`mov x2, #0xf80000000`) in the alias region (64 GB on
-# a 39-bit console) and backs pages as it uses them. The guest's window has room for less (runtime/rt.h ALIAS_SIZE):
-# runtime/hle/game.c rt_vamm_reserve gives it what fits - far more than the console's 4 GB of memory.
+# a 39-bit console) and backs pages as it uses them. runtime/hle/game.c rt_vamm_reserve gives it 4 GB: more than the
+# console's memory, and small enough for the renderer's window onto the game's memory pools.
 PATCHES[0x70003136e8] = lambda gen, a: '{ extern uint64_t rt_vamm_reserve(uint64_t); c->x[2] = rt_vamm_reserve(0xf80000000ull); }'
 
 # The game's allocator (0x7000313828), its block from nn::mem::StandardAllocator::Allocate in x0: `mov x20, x0`, then

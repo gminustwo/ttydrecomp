@@ -23,6 +23,14 @@
 #include "shader.h"
 
 uint64_t maxwell_gmem_base, maxwell_gmem_size;
+uint32_t maxwell_smem_size;
+// (compute) shared memory in words: the program's size (maxwell_smem_size, set by the renderer), or 16 KB when it
+// doesn't say; at most 48 KB (Vulkan's guaranteed minimum is 16 KB, desktop GPUs give 48 KB or more)
+static uint32_t smem_words(void) {
+    uint32_t n = maxwell_smem_size ? maxwell_smem_size : 0x4000;
+    if (n > 0xC000) n = 0xC000;
+    return (n + 3) / 4;
+}
 bool maxwell_gmem_window;
 bool maxwell_clip_distances;
 const uint8_t *maxwell_dbg_code;
@@ -65,6 +73,7 @@ typedef struct {
     uint8_t pred_used[8];
     uint32_t in_attr_mask, out_attr_mask;
     uint32_t vs_in_comp[32];
+    bool uses_shared;  // (GLSL compute) LDS / STS: smem, smem_words() words
     bool uses_branches, uses_cc, uses_local, uses_vid, uses_iid, uses_frag_coord, uses_front_facing, uses_lane;
     bool uses_rscale;  // resolution-scale table (fragment/compute only)
     uint32_t flat_mask;           // fragment inputs using constant (flat) interpolation
@@ -1049,7 +1058,11 @@ static void emit_tex(Ctx *c, uint64_t w, bool bindless) {
 
 // TLD4 (full form): gather one channel of the four texels around the coordinate. Registers as TEX: coordinates at
 // gpr8 (the layer first for arrays), at gpr20 the offset (.AOFFI: 6-bit signed x, y) then the depth reference (.DC);
-// the results in mask order from d. Component in bits 56-57; per-texel offsets (.PTP) are not supported.
+// the results in mask order from d. Component in bits 56-57.
+// Per-texel offsets (.PTP): two registers at gpr20 (before the reference), four 6-bit signed x, y pairs at bits 0, 8,
+// 16, 24 - texels 0 and 1 in the first, 2 and 3 in the second. Each result is texel (i0, j0) of the footprint its own
+// offset picks (GLSL textureGatherOffsets), which needs constant offsets: four gathers, one per offset, each giving its
+// .w (the (i0, j0) texel of a gather).
 static void emit_tld4(Ctx *c, uint64_t w) {
     int d = (int)bits(w, 0, 8), a = (int)bits(w, 8, 8), b = (int)bits(w, 20, 8);
     uint32_t index = (uint32_t)bits(w, 36, 13);
@@ -1057,10 +1070,48 @@ static void emit_tld4(Ctx *c, uint64_t w) {
     bool array = bits(w, 28, 1), dc = bits(w, 50, 1);
     uint32_t mask = (uint32_t)bits(w, 31, 4);
     if (target != 1) { fail(c, "tld4 target %d", target); return; }
-    if (offmode == 2) { fail(c, "tld4 ptp"); return; }
     int slot = tex_slot(c, index, array ? TEXTYPE_2D_ARRAY : TEXTYPE_2D, dc, array);
     int ar = a, p = b;
     char lay[96] = "", off[160] = "", dref[48] = "", x[48], y[48], call[1024];
+    if (offmode == 2) {
+        int p0 = p, p1 = p + 1;
+        c->reg_used[p0] = c->reg_used[p1] = 1;
+        p += 2;
+        if (array) {
+            c->reg_used[a] = 1;
+            snprintf(lay, sizeof lay, c->glsl ? "min(uint(r%d), uint(tsize%d(0).z) - 1u)" : "min(uint(r%d), t%d.get_array_size() - 1u)",
+                     a, slot);
+            ar = a + 1;
+        }
+        c->reg_used[ar] = c->reg_used[ar + 1] = 1;
+        if (dc) { c->reg_used[p] = 1; snprintf(dref, sizeof dref, "as_type<float>(r%d)", p); }
+        char g[4][400];
+        for (int i = 0; i < 4; i++) {
+            int r = i < 2 ? p0 : p1, sh = (i & 1) * 16;
+            char o[120];
+            if (c->glsl) {
+                snprintf(o, sizeof o, "ivec2(int(r%d << %d) >> 26, int(r%d << %d) >> 26)", r, 26 - sh, r, 18 - sh);
+                char P[200];
+                if (array) snprintf(P, sizeof P, "vec3(as_type<float>(r%d), as_type<float>(r%d), float(%s))", ar, ar + 1, lay);
+                else snprintf(P, sizeof P, "vec2(as_type<float>(r%d), as_type<float>(r%d))", ar, ar + 1);
+                if (dc) snprintf(g[i], sizeof g[i], "textureGatherOffset(t%d, %s, %s, %s).w", slot, P, dref, o);
+                else snprintf(g[i], sizeof g[i], "textureGatherOffset(t%d, %s, %s, %d).w", slot, P, o, comp);
+            } else {
+                static const char *const comps[] = {"x", "y", "z", "w"};
+                snprintf(o, sizeof o, "int2(int(r%d << %d) >> 26, int(r%d << %d) >> 26)", r, 26 - sh, r, 18 - sh);
+                char lp[110] = "";
+                if (array) snprintf(lp, sizeof lp, ", %s", lay);
+                if (dc) snprintf(g[i], sizeof g[i], "t%d.gather_compare(s%d, float2(as_type<float>(r%d), as_type<float>(r%d))%s, %s, %s).w",
+                                 slot, slot, ar, ar + 1, lp, dref, o);
+                else snprintf(g[i], sizeof g[i], "t%d.gather(s%d, float2(as_type<float>(r%d), as_type<float>(r%d))%s, %s, component::%s).w",
+                              slot, slot, ar, ar + 1, lp, o, comps[comp]);
+            }
+        }
+        char big[2048];
+        snprintf(big, sizeof big, "%s(%s, %s, %s, %s)", c->glsl ? "vec4" : "float4", g[0], g[1], g[2], g[3]);
+        write_tex_result(c, slot, big, mask, d, RZ, false, false);
+        return;
+    }
     if (array) {
         c->reg_used[a] = 1;
         snprintf(lay, sizeof lay, c->glsl ? "min(uint(r%d), uint(tsize%d(0).z) - 1u)" : "min(uint(r%d), t%d.get_array_size() - 1u)",
@@ -1098,6 +1149,53 @@ static void emit_tld4(Ctx *c, uint64_t w) {
         else snprintf(call, sizeof call, "t%d.gather(s%d, float2(%s, %s)%s, %s, component::%s)", slot, slot, x, y, lp, o, comps[comp]);
     }
     write_tex_result(c, slot, call, mask, d, RZ, false, false);
+}
+
+// TMML: the level of detail a sample at the coordinates would use (textureQueryLod), in 8.8 fixed point. Results in
+// mask order from d: x the computed LOD (signed, may be negative), y the level that would be read - GLSL's y and x the
+// other way around (as nouveau's TXLQ lowering and Ryujinx read it). Coordinates as TEX's: an array's layer comes
+// first and isn't needed. Fragment shaders only (implicit derivatives).
+static void emit_tmml(Ctx *c, uint64_t w) {
+    int d = (int)bits(w, 0, 8), a = (int)bits(w, 8, 8);
+    uint32_t index = (uint32_t)bits(w, 36, 13);
+    int target = (int)bits(w, 29, 2);
+    bool array = bits(w, 28, 1);
+    uint32_t mask = (uint32_t)bits(w, 31, 4);
+    if (c->stage != STAGE_FRAGMENT) { fail(c, "tmml outside a fragment shader"); return; }
+    int type = target == 0 ? (array ? TEXTYPE_1D_ARRAY : TEXTYPE_1D)
+             : target == 1 ? (array ? TEXTYPE_2D_ARRAY : TEXTYPE_2D)
+             : target == 2 ? TEXTYPE_3D
+                           : (array ? TEXTYPE_CUBE_ARRAY : TEXTYPE_CUBE);
+    int ncoord = target == 0 ? 1 : target == 1 ? 2 : 3;
+    int slot = tex_slot(c, index, type, false, array);
+    int ar = array ? a + 1 : a;
+    char co[200] = "", tmp[48];
+    for (int i = 0; i < ncoord; i++) {
+        c->reg_used[ar + i] = 1;
+        snprintf(tmp, sizeof tmp, "%sas_type<float>(r%d)", i ? ", " : "", ar + i);
+        strcat(co, tmp);
+    }
+    if (c->glsl) {
+        const char *vec = ncoord == 1 ? "float" : ncoord == 2 ? "vec2" : "vec3";
+        sp(&c->body, "    { vec2 tmq_ = textureQueryLod(t%d, %s(%s)) * 256.0;\n"
+                     "      uint tmv_[4] = uint[4](uint(int(tmq_.y)), uint(max(tmq_.x, 0.0)), 0u, 0u);\n", slot, vec, co);
+    } else {
+        const char *vec = ncoord == 1 ? "float" : ncoord == 2 ? "float2" : "float3";
+        sp(&c->body, "    { float2 tmq_ = float2(t%d.calculate_clamped_lod(s%d, %s(%s)), t%d.calculate_unclamped_lod(s%d, %s(%s))) * 256.0f;\n"
+                     "      uint tmv_[4] = {uint(int(tmq_.y)), uint(max(tmq_.x, 0.0f)), 0u, 0u};\n",
+           slot, slot, vec, co, slot, slot, vec, co);
+    }
+    int n = 0;
+    for (int comp = 0; comp < 4; comp++) {
+        if (!(mask & (1u << comp))) continue;
+        int r = d == RZ ? RZ : d + n;
+        n++;
+        if (r == RZ) continue;
+        c->reg_cbuf[r] = c->reg_cbuf_dyn[r] = c->reg_scale[r] = 0;
+        c->reg_used[r] = 1;
+        sp(&c->body, "      r%d = tmv_[%d];\n", r, comp);
+    }
+    sp(&c->body, "    }\n");
 }
 
 // SUST: typed store to an image (GLSL imageStore). Data in the masked components from gpr0, coordinates from gpr8
@@ -1352,6 +1450,8 @@ static void emit_insn(Ctx *c, uint64_t w, uint32_t pc) {
         emit_tex(c, w, false);
     } else if (OPM(0xdeb8000000000000ull, 0xfff8000000000000ull)) {  // TEX.B (bindless)
         emit_tex(c, w, true);
+    } else if (OPM(0xdf58000000000000ull, 0xfff8000000000000ull)) {  // TMML
+        emit_tmml(c, w);
     } else if (OPM(0xdf48000000000000ull, 0xfff8000000000000ull)) {  // TXQ
         uint32_t index = (uint32_t)bits(w, 36, 13);
         int qt = (int)bits(w, 22, 6);
@@ -1880,9 +1980,11 @@ static void emit_insn(Ctx *c, uint64_t w, uint32_t pc) {
         // renderer's window onto the heap with maxwell_gmem_window (exec.c gmem_info: on macOS only the part holding
         // the game's memory pools, where the heap is too large for one allocation its top - gbase), else the heap from
         // maxwell_gmem_base
+        // (gbase: the window's heap offset in .x (low) / .z (high), its size in .y / .w - TTYD's memory sits more than
+        // 4 GB into the heap window; with 32 bits, its offset wrapped and every read of the game's buffers missed it)
         if (c->glsl && maxwell_gmem_window)
-            sp(&c->body, "    { ulong ga = %s - 0x%llxul; ulong gi = ga - ulong(gbase.x); bool ok = gi < ulong(gbase.y);\n", addr,
-               (unsigned long long)maxwell_gmem_base);
+            sp(&c->body, "    { ulong ga = %s - 0x%llxul; ulong gi = ga - (ulong(gbase.x) | ulong(gbase.z) << 32); "
+                         "bool ok = gi < (ulong(gbase.y) | ulong(gbase.w) << 32);\n", addr, (unsigned long long)maxwell_gmem_base);
         else if (c->glsl)
             sp(&c->body, "    { ulong ga = %s - 0x%llxul; ulong gi = ga; bool ok = ga < 0x%llxul;\n", addr,
                (unsigned long long)maxwell_gmem_base, (unsigned long long)maxwell_gmem_size);
@@ -2001,36 +2103,47 @@ static void emit_insn(Ctx *c, uint64_t w, uint32_t pc) {
         icmp_expr(cmp, (int)bits(w, 49, 3), cv, "0u", bits(w, 48, 1));
         sprintf(t, "(%s ? %s : %s)", cmp, R(a), bv);
         set_reg(c, d, t);
-    } else if (OPM(0xef40000000000000ull, 0xfff8000000000000ull) || OPM(0xef50000000000000ull, 0xfff8000000000000ull)) {  // LDL / STL
-        // thread-private local memory, modelled as a word array (byte/short accesses within a word)
-        bool store = bits(w, 52, 1);
+    } else if (OPM(0xef40000000000000ull, 0xfff0000000000000ull) || OPM(0xef50000000000000ull, 0xfff0000000000000ull)) {  // LDL / STL / LDS / STS
+        // thread-private local memory, modeled as a word array (byte/short accesses within a word). LDS / STS (bit 51):
+        // the workgroup's shared memory (compute), the same way - its size from the program (maxwell_smem_size).
+        bool store = bits(w, 52, 1), shared = bits(w, 51, 1);
         int size = (int)bits(w, 48, 3);
         int32_t off = (int32_t)sbits(w, 20, 24);
-        c->uses_local = true;
-        char addr[128];
+        if (shared && (c->stage != STAGE_COMPUTE || !c->glsl)) { fail(c, "lds/sts outside a GLSL compute shader"); return; }
+        if (shared) c->uses_shared = true;
+        else c->uses_local = true;
+        char addr[128], ix[96];
         if (a == RZ) sprintf(addr, "%du", off);
         else sprintf(addr, "(%s + %du)", R(a), (uint32_t)off);
         int nw = size == 5 ? 2 : size >= 6 ? 4 : 1;
         sp(&c->body, "    { uint la = %s;\n", addr);
+        const char *mem = shared ? "smem" : "lmem";
+#define MIDX(k) (shared ? (sprintf(ix, "min((la >> 2) + %du, %uu)", (k), smem_words() - 1), ix) \
+                        : (sprintf(ix, "((la >> 2) + %du) & %du", (k), LMEM_WORDS - 1), ix))
         if (!store) {
             if (size < 4) {
                 static const char *const ext[] = {"(v >> sh) & 0xFFu", "uint(int(char((v >> sh) & 0xFFu)))", "(v >> sh) & 0xFFFFu",
                                                   "uint(int(short((v >> sh) & 0xFFFFu)))"};
-                if (d != RZ) { c->reg_used[d] = 1; sp(&c->body, "      uint v = lmem[(la >> 2) & %du]; uint sh = (la & 3u) * 8u; r%d = %s;\n", LMEM_WORDS - 1, d, ext[size]); }
+                if (d != RZ) { c->reg_used[d] = 1; sp(&c->body, "      uint v = %s[%s]; uint sh = (la & 3u) * 8u; r%d = %s;\n", mem, MIDX(0), d, ext[size]); }
             } else {
                 for (int k = 0; k < nw; k++)
-                    if (d != RZ && d + k < RZ) { c->reg_used[d + k] = 1; sp(&c->body, "      r%d = lmem[((la >> 2) + %du) & %du];\n", d + k, k, LMEM_WORDS - 1); }
+                    if (d != RZ && d + k < RZ) { c->reg_used[d + k] = 1; sp(&c->body, "      r%d = %s[%s];\n", d + k, mem, MIDX(k)); }
             }
         } else {
             if (size < 4) {
                 uint32_t m = size < 2 ? 0xFFu : 0xFFFFu;
-                sp(&c->body, "      uint sh = (la & 3u) * 8u; uint i = (la >> 2) & %du; lmem[i] = (lmem[i] & ~(0x%xu << sh)) | ((%s & 0x%xu) << sh);\n",
-                   LMEM_WORDS - 1, m, R(d), m);
+                if (shared)  // (other invocations may write the word's other bytes: atomically)
+                    sp(&c->body, "      uint sh = (la & 3u) * 8u; uint i = %s; atomicAnd(smem[i], ~(0x%xu << sh)); atomicOr(smem[i], (%s & 0x%xu) << sh);\n",
+                       MIDX(0), m, R(d), m);
+                else
+                    sp(&c->body, "      uint sh = (la & 3u) * 8u; uint i = %s; lmem[i] = (lmem[i] & ~(0x%xu << sh)) | ((%s & 0x%xu) << sh);\n",
+                       MIDX(0), m, R(d), m);
             } else {
                 for (int k = 0; k < nw; k++)
-                    sp(&c->body, "      lmem[((la >> 2) + %du) & %du] = %s;\n", k, LMEM_WORDS - 1, R(d == RZ ? RZ : d + k));
+                    sp(&c->body, "      %s[%s] = %s;\n", mem, MIDX(k), R(d == RZ ? RZ : d + k));
             }
         }
+#undef MIDX
         sp(&c->body, "    }\n");
     } else if (OPM(0xef10000000000000ull, 0xfff8000000000000ull)) {  // SHFL
         int mode = (int)bits(w, 30, 2);
@@ -2481,6 +2594,7 @@ static ShaderInfo *glsl_finish(Ctx *c, bool any_branch, bool dbg) {
     gs_done:;
     } else {
         sp(&s, "layout(local_size_x_id = 0, local_size_y_id = 1, local_size_z_id = 2) in;\n");
+        if (c->uses_shared) sp(&s, "shared uint smem[%u];\n", smem_words());
     }
     sp(&s, "void %s() {\n", !lib ? "main" : stage == STAGE_GEOMETRY ? "gs_main" : "vs_main");
     if (stage == STAGE_VERTEX) {
