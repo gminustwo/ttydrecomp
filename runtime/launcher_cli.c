@@ -29,7 +29,7 @@ static bool path_arg(const char *value, char *out, size_t cap) {
 #endif
 }
 
-int prime_cli_parse(int argc, char **argv, PrimeLaunchOptions *o) {
+int app_cli_parse(int argc, char **argv, AppLaunchOptions *o) {
     memset(o, 0, sizeof *o);
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i], *value = NULL;
@@ -74,7 +74,7 @@ int prime_cli_parse(int argc, char **argv, PrimeLaunchOptions *o) {
     return 0;
 }
 
-bool prime_cli_mark_done(const char *path, bool ready, const char *version) {
+bool app_cli_mark_done(const char *path, bool ready, const char *version) {
     if (!path || !*path) return true;
     if (!ready) { remove(path); return true; }
     char dir[4096];
@@ -94,16 +94,16 @@ bool prime_cli_mark_done(const char *path, bool ready, const char *version) {
     }
     FILE *f = fopen(path, "wb");
     if (!f) return false;
-    bool ok = fprintf(f, "PrimeRecomp %s: Metroid Prime Remastered is set up.\n", version ? version : "") > 0;
+    bool ok = fprintf(f, "TTYDRecomp %s: Metroid Prime Remastered is set up.\n", version ? version : "") > 0;
     return fclose(f) == 0 && ok;
 }
 
-void prime_cli_help(void) {
-    puts("PrimeRecomp\n"
+void app_cli_help(void) {
+    puts("TTYDRecomp\n"
          "  --prepare --game=<folder or .nup>\n"
          "      Set up Metroid Prime Remastered v1.0.0 from its extracted exefs and romfs folders, or its .nup\n"
          "      package, without a window; exit 0 when ready. Prints progress <0..1> <message>. Details:\n"
-         "      primerecomp-setup.log in the data folder.\n"
+         "      ttydrecomp-setup.log in the data folder.\n"
          "  --play               Start the prepared game directly.\n"
          "  --preload-shaders    Preload shaders, then play.\n"
          "  --data-root=<path>    Use this data folder for setup, settings and saves.\n"

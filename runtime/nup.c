@@ -291,8 +291,8 @@ int nup_extract(const char *path, const uint8_t *want, size_t want_n, const char
         if (!p->err) {
             const uint8_t *tr = p->titles + 0x40 * found;
             uint32_t exefs = u32le(tr + 12), romfs = u32le(tr + 16);
-            if (child_named(p, romfs, "Worlds", true) == NONE)
-                fail(p, NUP_NO_GAME, "the package's romfs has no Worlds folder: not this game's data");
+            if (child_named(p, romfs, "mobj", true) == NONE)
+                fail(p, NUP_NO_GAME, "the package's romfs has no mobj folder: not this game's data");
             if (!p->err && !tree_bytes(p, exefs, 0, &p->total) && !tree_bytes(p, romfs, 0, &p->total) &&
                 !extract_tree(p, exefs, exefs_dir, 0))
                 extract_tree(p, romfs, romfs_dir, 0);

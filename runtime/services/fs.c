@@ -113,7 +113,7 @@ static void log_odd_file(void *ctx, const char *path, long long have, unsigned l
 static void base_open(void) {
     if (g_base_open) return;
     char path[1100], why[256] = "";
-    snprintf(path, sizeof path, "%s/Worlds", g_romfs_dir);
+    snprintf(path, sizeof path, "%s/mobj", g_romfs_dir);
     struct stat sb;
     if (stat(path, &sb) == 0 && romfs_layout(g_romfs_dir, &g_base, why, sizeof why)) {
         LOG("[fs] romfs: %d files served from %s\n", g_base.nfiles, g_romfs_dir);
@@ -122,7 +122,7 @@ static void base_open(void) {
             LOG("[fs] romfs: %d of the game's %d files missing - the game can't start without them: set the game "
                 "files up again on the start screen (from a new extract of the game's romfs)\n",
                 missing, romfs_game_file_count());
-        if (wrong) LOG("[fs] romfs: %d of the game's files at another size than v1.0.0's (changed, or cut short)\n", wrong);
+        if (wrong) LOG("[fs] romfs: %d of the game's files at another size than v1.0.1's (changed, or cut short)\n", wrong);
         if (getenv("LARECOMP_ROMFS_VERIFY")) {  // (debug) the served image against a romfs.bin built before, byte for byte
             snprintf(path, sizeof path, "%s.bin", g_romfs_dir);
             int fd = open(path, O_RDONLY);
@@ -937,7 +937,7 @@ static Service *open_host_fs(const char *sub) {
 }
 
 // ------------------------------------------------------------------ the game's files, apart from the game's reads
-// A game file's bytes by its romfs path ("Worlds/..."), from the romfs folder - through handles of their own: the game
+// A game file's bytes by its romfs path ("map/..."), from the romfs folder - through handles of their own: the game
 // may be reading at the same time, and its base image is opened only when it starts (runtime/nvn/vulkan/exec.c: the
 // shipped shader list, on the start screen). An older version's romfs.bin isn't read here.
 typedef struct GameFiles { char dir[1100]; } GameFiles;
@@ -946,7 +946,7 @@ GameFiles *game_files_open(void) {
     if (!g_romfs_dir) return NULL;
     char p[1100];
     struct stat sb;
-    snprintf(p, sizeof p, "%s/Worlds", g_romfs_dir);
+    snprintf(p, sizeof p, "%s/mobj", g_romfs_dir);
     if (stat(p, &sb) != 0) return NULL;
     GameFiles *g = calloc(1, sizeof *g);
     if (g) snprintf(g->dir, sizeof g->dir, "%s", g_romfs_dir);  // (each file opened as it's read)
