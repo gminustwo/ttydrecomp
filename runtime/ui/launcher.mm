@@ -60,7 +60,7 @@ static const uint8_t BUILD_ID[8] = {0x0e, 0xff, 0xe4, 0xaf, 0x1d, 0xec, 0x3a, 0x
 // The release tag this build is (also names the release files; Makefile / tools/bundle_macos.sh / make_dmg.sh read
 // it): v<major>.<minor>.<patch>. (LAS Recomp's start screen asked its GitHub releases for updates; TTYDRecomp has none yet,
 // so nothing is asked.)
-#define LARECOMP_VERSION "v0.0.1b"
+#define LARECOMP_VERSION "v0.0.1d"
 extern "C" const char *rt_version(void) { return LARECOMP_VERSION; }  // (the log's first line: runtime/main.c)
 extern "C" void input_gamecube_update(void);  // runtime/hle/input.c
 // The project's Discord server (the README's invite): the start screen's DISCORD. Chat and news only - bug reports go
@@ -515,7 +515,7 @@ extern "C" int prime_prepare(const char *source) {
         (!is_dir(g_root + "/romfs") || missing_game_data(g_root + "/romfs").empty())) {
         if (prime_game_ready(g_root.c_str())) {
             const char *ini = getenv("LARECOMP_SETTINGS");
-            if (!ini || !*ini) ini = "ttydrecomp.ini";
+            if (!ini || !*ini) ini = "user/ttydrecomp.ini";
             if (!file_exists(ini)) { settings_load(); settings_save(); }
             if (!file_exists(ini)) return 1;
             return printf("progress 1.0000 Game files ready.\n") < 0 || fflush(stdout) ? 1 : 0;
@@ -548,7 +548,7 @@ extern "C" int prime_prepare(const char *source) {
             if (failed) fprintf(stderr, "[setup] %s: %s\n", job.c_str(), hint.c_str());
             if (failed || !prime_game_ready(g_root.c_str()) || !note_setup_source()) return 1;
             const char *ini = getenv("LARECOMP_SETTINGS");
-            if (!ini || !*ini) ini = "ttydrecomp.ini";
+            if (!ini || !*ini) ini = "user/ttydrecomp.ini";
             if (!file_exists(ini)) { settings_load(); settings_save(); }
             if (!file_exists(ini)) return 1;
             return printf("progress 1.0000 Game files ready.\n") < 0 || fflush(stdout) ? 1 : 0;

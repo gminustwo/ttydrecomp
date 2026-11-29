@@ -18,47 +18,40 @@
 
 #include "../platform.h"
 #include "../launcher_cli.h"
+#include "../log.h"
 #include "posix.h"
 
 // ---- log
-// Started without a terminal (Finder, a desktop, Steam) stdout / stderr go to ttydrecomp.log in the data folder. The
-// folder is chosen as runtime/paths.c does (rt_paths_init runs later): LARECOMP_DATA_ROOT, the starting folder in dev
-// mode (it has extracted/: stderr stays where it goes), else data_dir. The run before stays readable as
-// ttydrecomp.previous.log; processes started by this one (the start screen re-executing itself) append to the same log.
-static char g_log_path[1024];
-const char *plat_log_path(void) { return g_log_path; }
+// The session log (runtime/log.c): user/logs/ttydrecomp_<date>_<time>.log in the data folder, the newest 10 kept,
+// whether TTYDRecomp was started from a desktop, Steam or a terminal (which still gets every line). The folder is
+// chosen as runtime/paths.c does (rt_paths_init runs later): LARECOMP_DATA_ROOT, the program's own folder in dev mode
+// (the starting folder has extracted/), else data_dir. (Until 2026-11-29: ttydrecomp.log there, written only without
+// a terminal, and ttydrecomp.previous.log the run before - both join the others at the first start.)
+const char *plat_log_path(void) { return log_path(); }
 
 void posix_log_to_file(const char *data_dir) {
     if (prime_headless) return;  // keep the setup progress pipe on every POSIX host
-    if (isatty(STDERR_FILENO)) return;
-    char dir[900];
+    char dir[1000], exe[900];
     const char *env = getenv("LARECOMP_DATA_ROOT");
     struct stat st;
-    if (env && *env) snprintf(dir, sizeof dir, "%s", env);
-    else if (stat("extracted", &st) == 0 && S_ISDIR(st.st_mode)) return;
-    else snprintf(dir, sizeof dir, "%s", data_dir);
-    for (char *c = dir + 1; *c; c++)
-        if (*c == '/') { *c = 0; mkdir(dir, 0755); *c = '/'; }
-    mkdir(dir, 0755);
-    snprintf(g_log_path, sizeof g_log_path, "%s/ttydrecomp.log", dir);
-    bool append = getenv("LASRECOMP_LOG_APPEND") != NULL;
-    if (!append) {
-        char prev[1024];
-        snprintf(prev, sizeof prev, "%s/ttydrecomp.previous.log", dir);
-        rename(g_log_path, prev);
-    }
-    if (!freopen(g_log_path, append ? "a" : "w", stderr)) { g_log_path[0] = 0; return; }
-    dup2(STDERR_FILENO, STDOUT_FILENO);
-    setenv("LASRECOMP_LOG_APPEND", "1", 1);
+    if (env && *env) snprintf(dir, sizeof dir, "%s/user/logs", env);
+    else if (stat("extracted", &st) == 0 && S_ISDIR(st.st_mode) && plat_exe_path(exe, sizeof exe) && strrchr(exe, '/') &&
+             !strstr(exe, ".app/")) {
+        *strrchr(exe, '/') = 0;
+        snprintf(dir, sizeof dir, "%s/user/logs", exe);
+    } else if (data_dir && *data_dir) snprintf(dir, sizeof dir, "%s/user/logs", data_dir);
+    else return;
+    log_start(dir);
 }
 
 // Fatal error without a terminal: the last FATAL / signal line of the log in a message box rather than vanishing
 // (as on Windows).
 void plat_fatal_notice(void) {
-    if (!g_log_path[0]) return;  // (a terminal shows it)
+    const char *path = log_path();
+    if (!path[0] || log_stderr_elsewhere()) return;  // (a terminal shows it)
     fflush(stderr);
     char text[1200] = "TTYDRecomp stopped because of an error.";
-    FILE *f = fopen(g_log_path, "rb");
+    FILE *f = fopen(path, "rb");
     if (f) {
         static char tail[16384];
         fseek(f, 0, SEEK_END);
@@ -84,7 +77,7 @@ void plat_fatal_notice(void) {
         }
     }
     size_t l = strlen(text);
-    snprintf(text + l, sizeof text - l, "\n\nDetails: %s", g_log_path);
+    snprintf(text + l, sizeof text - l, "\n\nDetails: %s", path);
     SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "TTYDRecomp", text, NULL);
 }
 

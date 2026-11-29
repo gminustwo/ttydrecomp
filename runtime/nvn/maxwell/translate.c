@@ -74,6 +74,7 @@ typedef struct {
     uint32_t in_attr_mask, out_attr_mask;
     uint32_t vs_in_comp[32];
     bool uses_shared;  // (GLSL compute) LDS / STS: smem, smem_words() words
+    bool uses_vote;    // (GLSL) VOTE: the subgroup vote and ballot extensions
     bool uses_branches, uses_cc, uses_local, uses_vid, uses_iid, uses_frag_coord, uses_front_facing, uses_lane;
     bool uses_rscale;  // resolution-scale table (fragment/compute only)
     uint32_t flat_mask;           // fragment inputs using constant (flat) interpolation
@@ -1687,9 +1688,14 @@ static void emit_insn(Ctx *c, uint64_t w, uint32_t pc) {
         }
         // a register copied from one that holds a cbuf word: the same word (TTYD's TEX.B handles moved between
         // registers before the lookup)
+        static int guess = -1;  // (debug) LARECOMP_TEXB_GUESS=1: an untraced copy under a predicate keeps the word the
+        if (guess < 0) guess = getenv("LARECOMP_TEXB_GUESS") != NULL;  // register held (to see what such draws are)
+        if (guess && !copied && copy && guarded && before) c->reg_cbuf[d] = before;
         if (copied) {
             c->reg_cbuf[d] = copied;
             if (copied_alt) c->reg_cbuf_alt[d] = copied_alt, c->reg_cbuf_alt_of[d] = copied;
+            else if (guarded && before && before != copied)  // (copied under a predicate over another word: either)
+                c->reg_cbuf_alt[d] = before, c->reg_cbuf_alt_of[d] = copied;
         }
     } else if (OPM(0x0100000000000000ull, 0xfff0000000000000ull)) {  // MOV32I
         sprintf(t, "0x%08xu", (uint32_t)bits(w, 20, 32));
@@ -2028,14 +2034,47 @@ static void emit_insn(Ctx *c, uint64_t w, uint32_t pc) {
         case 0x25: set_reg(c, d, "ctaid.x"); break;
         case 0x26: set_reg(c, d, "ctaid.y"); break;
         case 0x27: set_reg(c, d, "ctaid.z"); break;
-        case 0x00: set_reg(c, d, "0u"); break;
+        case 0x00:  // the lane in the warp (GLSL: the subgroup's; MSL: 0)
+            if (c->glsl) c->uses_lane = true;
+            set_reg(c, d, c->glsl ? "lane" : "0u");
+            break;
+        // lane masks (GLSL): equal, below, at or below, above, at or above this lane - with VOTE's ballots, the
+        // lanes' places among the active ones (TTYD's compute shaders, one atomic per warp)
+        case 0x38: if (!c->glsl) goto unknown_sr; c->uses_lane = true; set_reg(c, d, "(1u << lane)"); break;
+        case 0x39: if (!c->glsl) goto unknown_sr; c->uses_lane = true; set_reg(c, d, "((1u << lane) - 1u)"); break;
+        case 0x3a: if (!c->glsl) goto unknown_sr; c->uses_lane = true; set_reg(c, d, "((2u << lane) - 1u)"); break;
+        case 0x3b: if (!c->glsl) goto unknown_sr; c->uses_lane = true; set_reg(c, d, "(~((2u << lane) - 1u))"); break;
+        case 0x3c: if (!c->glsl) goto unknown_sr; c->uses_lane = true; set_reg(c, d, "(~((1u << lane) - 1u))"); break;
         case 0x1d:  // invocation info: geometry - the vertices per primitive << 16 | the invocation
             if (c->stage == STAGE_GEOMETRY && c->key && c->key->gs_lib) sprintf(t, "(%uu << 16)", (unsigned)c->gs_nverts);
             else if (c->stage == STAGE_GEOMETRY) sprintf(t, "((%uu << 16) | uint(gl_InvocationID))", (unsigned)c->gs_nverts);
             else strcpy(t, "0u");
             set_reg(c, d, t);
             break;
-        default: sprintf(t, "0u /* sr %#x */", sr); set_reg(c, d, t);
+        default:
+        unknown_sr:
+            sprintf(t, "0u /* sr %#x */", sr);
+            set_reg(c, d, t);
+        }
+    } else if (OPM(0x50d8000000000000ull, 0xfff8000000000000ull)) {  // VOTE
+        // .ALL / .ANY / .EQ (bits 48-49) of a predicate (39-41, .NOT 42) over the warp: the outcome to the predicate
+        // at 45-47, the ballot (the lanes where it holds) to d - as Ryujinx's decoder reads them
+        int op = (int)bits(w, 48, 2), pd = (int)bits(w, 45, 3);
+        if (op == 3) { fail(c, "vote op 3"); return; }
+        const char *pv = P((int)bits(w, 39, 3), bits(w, 42, 1));
+        if (c->glsl) {
+            static const char *const fn[] = {"subgroupAll", "subgroupAny", "subgroupAllEqual"};
+            c->uses_vote = true;
+            sp(&c->body, "    { bool vp = %s;\n", pv);
+            if (d != RZ) set_reg(c, d, "subgroupBallot(vp).x");
+            if (pd != PT) { c->pred_used[pd] = 1; sp(&c->body, "      p%d = %s(vp);\n", pd, fn[op]); }
+            sp(&c->body, "    }\n");
+        } else {
+            static const char *const fn[] = {"simd_all(vp)", "simd_any(vp)", "(simd_all(vp) || !simd_any(vp))"};
+            sp(&c->body, "    { bool vp = %s;\n", pv);
+            if (d != RZ) set_reg(c, d, "uint(uint64_t(simd_ballot(vp)))");
+            if (pd != PT) { c->pred_used[pd] = 1; sp(&c->body, "      p%d = %s;\n", pd, fn[op]); }
+            sp(&c->body, "    }\n");
         }
     } else if (OPM(0xefa0000000000000ull, 0xfff8000000000000ull)) {  // AL2P: attribute address = register + offset
         int64_t off = (int64_t)bits(w, 20, 11);
@@ -2288,6 +2327,31 @@ static void emit_insn(Ctx *c, uint64_t w, uint32_t pc) {
             }
         }
 #undef MIDX
+        sp(&c->body, "    }\n");
+    } else if (OPM(0xec00000000000000ull, 0xff00000000000000ull)) {  // ATOMS
+        // an atomic on the workgroup's shared memory (GLSL compute): the word (a >> 2) + imm (22 bits signed at 30, in
+        // words), op at 52-55 (0 add, 1 min, 2 max, 3 inc, 4 dec, 5 and, 6 or, 7 xor, 8 exchange), size at 28-29 (0
+        // u32, 1 s32; 64-bit isn't handled), the value at gpr20, the old value to d - as Ryujinx's decoder reads them
+        int op = (int)bits(w, 52, 4), sz = (int)bits(w, 28, 2);
+        if (c->stage != STAGE_COMPUTE || !c->glsl) { fail(c, "atoms outside a GLSL compute shader"); return; }
+        if (sz > 1 || op > 8) { fail(c, "atoms op %d size %d", op, sz); return; }
+        int32_t imm = (int32_t)((uint32_t)bits(w, 30, 22) << 10) >> 10;
+        c->uses_shared = true;
+        sp(&c->body, "    { uint ai = min(uint(int(%s >> 2) + %d), %uu); uint av = %s; uint ao;\n", R(a), imm,
+           smem_words() - 1, R((int)bits(w, 20, 8)));
+        static const char *const direct[] = {"atomicAdd", NULL, NULL, NULL, NULL, "atomicAnd", "atomicOr", "atomicXor",
+                                             "atomicExchange"};
+        const char *next = NULL;  // (the others: a compare-and-swap loop on the new value)
+        if (op == 1) next = sz ? "uint(min(int(ao), int(av)))" : "min(ao, av)";
+        else if (op == 2) next = sz ? "uint(max(int(ao), int(av)))" : "max(ao, av)";
+        else if (op == 3) next = "(ao >= av ? 0u : ao + 1u)";
+        else if (op == 4) next = "((ao == 0u || ao > av) ? av : ao - 1u)";
+        if (next)
+            sp(&c->body, "      ao = smem[ai]; for (;;) { uint pr = atomicCompSwap(smem[ai], ao, %s); if (pr == ao) break; "
+                         "ao = pr; }\n", next);
+        else
+            sp(&c->body, "      ao = %s(smem[ai], av);\n", direct[op]);
+        if (d != RZ) set_reg(c, d, "ao");
         sp(&c->body, "    }\n");
     } else if (OPM(0xef10000000000000ull, 0xfff8000000000000ull)) {  // SHFL
         int mode = (int)bits(w, 30, 2);
@@ -2593,9 +2657,12 @@ static ShaderInfo *glsl_finish(Ctx *c, bool any_branch, bool dbg) {
         layer_out = key->layer_attr - 0x80;
     bool tex_arrays = false;  // (bindless texture arrays, indexed per pixel)
     for (int i = 0; i < info->ntex; i++) tex_arrays |= info->tex[i].count > 1;
-    if (layer_out >= 0 || tex_arrays)  // (#extension before the prelude's functions)
-        sp(&s, "#version 460\n%s%s%s", layer_out >= 0 ? "#extension GL_ARB_shader_viewport_layer_array : require\n" : "",
-           tex_arrays ? "#extension GL_EXT_nonuniform_qualifier : require\n" : "", glsl_prelude + strlen("#version 460\n"));
+    if (layer_out >= 0 || tex_arrays || c->uses_vote)  // (#extension before the prelude's functions)
+        sp(&s, "#version 460\n%s%s%s%s", layer_out >= 0 ? "#extension GL_ARB_shader_viewport_layer_array : require\n" : "",
+           tex_arrays ? "#extension GL_EXT_nonuniform_qualifier : require\n" : "",
+           c->uses_vote ? "#extension GL_KHR_shader_subgroup_vote : require\n"
+                          "#extension GL_KHR_shader_subgroup_ballot : require\n" : "",
+           glsl_prelude + strlen("#version 460\n"));
     else if (!(lib && stage == STAGE_GEOMETRY))  // (gs_lib: inside the host's source, after its prelude)
         sp(&s, "%s", glsl_prelude);
     for (int i = 0; i < 18; i++) {

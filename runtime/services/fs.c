@@ -20,7 +20,7 @@
 #define FS_TARGET_LOCKED MAKE_RESULT(2, 7)
 #define FS_NOT_EMPTY MAKE_RESULT(2, 8)
 
-const char *g_save_dir = "save";
+const char *g_save_dir = "user/save";  // (runtime/paths.c: the player's files in user/)
 
 // ------------------------------------------------------------------ the base RomFS image
 // The game reads its data as one raw RomFS image. It's served from the player's romfs/ folder: the header and tables
@@ -183,7 +183,7 @@ RT_ON_RESET(fs_reset) {
     npatches = 0;
     rom_files = NULL, rom_nfiles = 0, rom_data_off = 0;
     base_close();
-    g_save_dir = "save";
+    g_save_dir = "user/save";
 }
 
 static int rom_cmp(const void *a, const void *b) {

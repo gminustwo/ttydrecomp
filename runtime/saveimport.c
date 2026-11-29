@@ -9,7 +9,7 @@
 //    "IMEN" key-size value-size key value: the attribute, then the save id). Names: system/Profiles.json.
 // Paper Mario: The Thousand-Year Door's save: cf.bin (its settings, 250 bytes) and a dataNN_N.bin per file slot used
 // (data00_0.bin: File 1), all scrambled - a folder the player picks is checked by those names. The game reads them
-// from the save mount's root, save/save_0 (runtime/services/fs.c), as the emulators keep them.
+// from the save mount's root, user/save/save_0 (runtime/services/fs.c), as the emulators keep them.
 #include "saveimport.h"
 
 #include <ctype.h>
@@ -32,7 +32,7 @@
 
 static const char *save_root(void) {  // (as services/fs.c: test runs use a scratch folder)
     const char *d = getenv("LARECOMP_SAVE_DIR");
-    return d && *d ? d : "save";
+    return d && *d ? d : "user/save";
 }
 
 const char *saves_dir(void) {

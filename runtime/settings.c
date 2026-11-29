@@ -14,7 +14,7 @@
 // LARECOMP_SETTINGS=<path>: another settings file (test runs never touch the player's ttydrecomp.ini)
 static const char *settings_file(void) {
     const char *e = getenv("LARECOMP_SETTINGS");
-    return e && *e ? e : "ttydrecomp.ini";
+    return e && *e ? e : "user/ttydrecomp.ini";  // (runtime/paths.c: the player's files in user/)
 }
 
 Settings g_settings = {

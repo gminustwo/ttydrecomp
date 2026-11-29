@@ -117,6 +117,13 @@ void rt_paths_init(void) {
     }
     if (!getcwd(g_root, sizeof g_root)) snprintf(g_root, sizeof g_root, "%s", root);
     fprintf(stderr, "[paths] data: %s\n", g_root);
+    // The player's own files in user/ (2026-11-29): saves (user/save), settings (user/ttydrecomp.ini) and the session
+    // logs (user/logs: runtime/log.c). An earlier version's save/ and ttydrecomp.ini next to the program move in.
+    mkdir("user", 0755);
+    static const char *const moved[][2] = {{"save", "user" SEP "save"}, {"ttydrecomp.ini", "user" SEP "ttydrecomp.ini"}};
+    for (size_t i = 0; i < sizeof moved / sizeof *moved; i++)
+        if (exists(moved[i][0]) && !exists(moved[i][1]))
+            fprintf(stderr, "[paths] %s moved into user%s\n", moved[i][0], rename(moved[i][0], moved[i][1]) ? ": FAILED" : "");
 #ifdef __ANDROID__
     // the APK's assets (tools/android/apk.sh), where rt_resource looks for what ships next to the program: the data
     // root (runtime/platform/linux.c plat_exe_path). SDL opens a relative path from the APK's assets on Android.
@@ -354,9 +361,11 @@ static bool copy_plain(const char *src, const char *dst) {  // a file or folder 
 
 void rt_copy_saves(const char *from, bool settings) {
     char p[1100];
-    snprintf(p, sizeof p, "%s" SEP "save", from);
-    if (is_dir(p) && !empty_dir(p) && empty_dir("save"))
-        fprintf(stderr, "[paths] saves from %s: %s\n", from, copy_plain(p, "save") ? "copied" : "not all copied");
+    const char *save = "user" SEP "save";  // (an earlier copy's: in its user/, or before 2026-11-29 next to it)
+    snprintf(p, sizeof p, "%s" SEP "user" SEP "save", from);
+    if (!is_dir(p)) snprintf(p, sizeof p, "%s" SEP "save", from);
+    if (is_dir(p) && !empty_dir(p) && empty_dir(save))
+        fprintf(stderr, "[paths] saves from %s: %s\n", from, copy_plain(p, save) ? "copied" : "not all copied");
     // the shaders it has seen (an update: Video > Pre-load shaders replays them from the record; the SPIR-V and the
     // driver's pipeline cache keep what this version translates the same way from being built again)
     static const char *const caches[] = {"cache/shaders.bin", "cache/spirv", "cache/vk_pipelines.bin"};
@@ -366,13 +375,13 @@ void rt_copy_saves(const char *from, bool settings) {
         mkdir("cache", 0755);
         fprintf(stderr, "[paths] %s from %s: %s\n", caches[i], from, copy_plain(p, caches[i]) ? "copied" : "not all copied");
     }
-    // (larecomp.ini: a copy from before 2026-10-25, renamed by settings_load)
-    const char *ini[] = {"ttydrecomp.ini", "larecomp.ini"};
-    if (!settings || getenv("LARECOMP_SETTINGS") || exists(ini[0]) || exists(ini[1])) return;
+    // (the settings: the earlier copy's user/ttydrecomp.ini, or its ttydrecomp.ini from before 2026-11-29)
+    const char *ini = "user" SEP "ttydrecomp.ini", *from_ini[] = {"user" SEP "ttydrecomp.ini", "ttydrecomp.ini"};
+    if (!settings || getenv("LARECOMP_SETTINGS") || exists(ini)) return;
     for (int i = 0; i < 2; i++) {
-        snprintf(p, sizeof p, "%s" SEP "%s", from, ini[i]);
+        snprintf(p, sizeof p, "%s" SEP "%s", from, from_ini[i]);
         if (!exists(p)) continue;
-        fprintf(stderr, "[paths] settings from %s: %s\n", p, copy_plain(p, ini[i]) ? "copied" : "not copied");
+        fprintf(stderr, "[paths] settings from %s: %s\n", p, copy_plain(p, ini) ? "copied" : "not copied");
         break;
     }
 }

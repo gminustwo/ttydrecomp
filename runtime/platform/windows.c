@@ -11,6 +11,7 @@
 
 #include "../platform.h"
 #include "../launcher_cli.h"
+#include "../log.h"
 
 // ---- guest address space
 // The window is reserved up front and committed per region (plat_commit from the loader / kernel). Anything
@@ -235,43 +236,27 @@ void plat_thread_perf_core(int role) {
 }
 
 // ---- process
-// Release builds are GUI-subsystem executables (no console window): stdout / stderr go to ttydrecomp.log next to the
-// exe, and a fatal error shows a message box (plat_fatal_notice) instead of vanishing. Processes started by this one
-// (the start screen re-executing itself for the game) append to the same log.
-// Started from RecompLauncher it writes the log too, although the launcher hands it a file for what it prints
-// (issues #93 / #94): the launcher's crash report takes the newest .log in the game's folder, which was then one of
-// the code build's (empty) logs, and its "Log folder" says ttydrecomp.log holds the latest run. A console, a pipe
-// or a file of anyone else's (scripts, tests: `2> file`) keeps what it prints, as before. (A process this one starts
-// again, after an update, inherits the launcher's handle, not the log's: it appends to the log by its name.)
-static char g_log_path[MAX_PATH];
-const char *plat_log_path(void) { return g_log_path; }
+// The session log (runtime/log.c): every start writes user\logs\ttydrecomp_<date>_<time>.log next to the exe
+// (LARECOMP_DATA_ROOT: in that folder instead), the newest 10 kept, whether TTYDRecomp was started from Steam,
+// RecompLauncher, a console or with its output redirected - those still get every line, as before. (Until 2026-11-29:
+// ttydrecomp.log next to the exe and ttydrecomp.previous.log the run before - both join the others at the first start.)
+// Release builds are GUI-subsystem executables (no console window): a fatal error shows a message box
+// (plat_fatal_notice) instead of vanishing.
+const char *plat_log_path(void) { return log_path(); }
 
-static void log_to_file_without_console(void) {
-    HANDLE err = GetStdHandle(STD_ERROR_HANDLE);
-    if (err && err != INVALID_HANDLE_VALUE && (!getenv("RECOMPLAUNCHER") || GetFileType(err) == FILE_TYPE_CHAR))
-        return;  // console / pipe / redirected
-    char exe[MAX_PATH];
-    DWORD n = GetModuleFileNameA(NULL, exe, sizeof exe);
-    if (!n || n >= sizeof exe) return;
-    char *slash = strrchr(exe, '\\');
-    if (slash) slash[1] = 0;
-    snprintf(g_log_path, sizeof g_log_path, "%sttydrecomp.log", exe);
-    bool append = getenv("LASRECOMP_LOG_APPEND") != NULL;
-    if (!append) {  // the run before this one stays readable (started straight from Steam: no .bat rotates it)
-        char prev[MAX_PATH], old[MAX_PATH];
-        snprintf(prev, sizeof prev, "%sttydrecomp.previous.log", exe);
-        MoveFileExA(g_log_path, prev, MOVEFILE_REPLACE_EXISTING);
-        // (the log was lasrecomp.log until 2026-10-25: the last one of those becomes the previous log once)
-        snprintf(old, sizeof old, "%slasrecomp.log", exe);
-        if (MoveFileExA(old, prev, MOVEFILE_REPLACE_EXISTING)) {
-            snprintf(old, sizeof old, "%slasrecomp.previous.log", exe);
-            DeleteFileA(old);
-        }
+static void log_to_file(void) {
+    char dir[MAX_PATH + 16];
+    const char *root = getenv("LARECOMP_DATA_ROOT");
+    if (root && *root) snprintf(dir, sizeof dir, "%s\\user\\logs", root);
+    else {
+        char exe[MAX_PATH];
+        DWORD n = GetModuleFileNameA(NULL, exe, sizeof exe);
+        if (!n || n >= sizeof exe) return;
+        char *slash = strrchr(exe, '\\');
+        if (slash) *slash = 0;
+        snprintf(dir, sizeof dir, "%s\\user\\logs", exe);
     }
-    if (!freopen(g_log_path, append ? "ab" : "wb", stderr)) { g_log_path[0] = 0; return; }
-    setvbuf(stderr, NULL, _IONBF, 0);
-    _dup2(_fileno(stderr), _fileno(stdout));
-    _putenv("LASRECOMP_LOG_APPEND=1");
+    log_start(dir);
 }
 
 // The recompiled game code is built for x86-64-v3 (Makefile GENARCH: AVX2, FMA, BMI2), or for x86-64-v2 on a CPU
@@ -287,10 +272,12 @@ static void require_cpu(void) {
 
 // Fatal error (rt_fatal_trace): the last FATAL / exception line of the log in a message box, when there is no console.
 void plat_fatal_notice(void) {
-    if (!g_log_path[0]) return;
+    const char *path = log_path();
+    if (!path[0]) return;
+    if (log_stderr_elsewhere() && !getenv("RECOMPLAUNCHER")) return;  // (a console, a script's file: they show it)
     fflush(stderr);
     char text[1024] = "TTYDRecomp stopped because of an error.";
-    FILE *f = fopen(g_log_path, "rb");
+    FILE *f = fopen(path, "rb");
     if (f) {
         static char tail[16384];
         fseek(f, 0, SEEK_END);
@@ -320,7 +307,7 @@ void plat_fatal_notice(void) {
         }
     }
     size_t l = strlen(text);
-    snprintf(text + l, sizeof text - l, "\n\nDetails: %s", g_log_path);
+    snprintf(text + l, sizeof text - l, "\n\nDetails: %s", path);
     MessageBoxA(NULL, text, "TTYDRecomp", MB_ICONERROR | MB_OK);
 }
 
@@ -376,7 +363,7 @@ static void access_keys_off(void) {
 
 void plat_init(void) {
     if (prime_headless) return;  // stdout must remain the launcher's progress pipe; no dialogs
-    log_to_file_without_console();
+    log_to_file();
     require_cpu();
     access_keys_off();
     _fmode = _O_BINARY;  // fopen/open default to binary (the runtime's "r"/"w" files are binary or LF text)
@@ -423,6 +410,16 @@ void plat_exec(char *const argv[]) {
     BOOL ok;
     fflush(stdout);
     fflush(stderr);
+    // (the session log goes on in the new process; what stderr was before the log took it - a console, a test's
+    // file - is the new one's too)
+    intptr_t was = log_before_exec(argv ? "an update was installed" : "the same program");
+    if (log_active()) {
+        HANDLE h = NULL;
+        if (was != -1 && DuplicateHandle(GetCurrentProcess(), (HANDLE)was, GetCurrentProcess(), &h, 0, TRUE,
+                                         DUPLICATE_SAME_ACCESS)) {}
+        si.dwFlags = STARTF_USESTDHANDLES;
+        si.hStdInput = NULL, si.hStdOutput = h, si.hStdError = h;
+    }
     if (!argv) {
         ok = CreateProcessW(NULL, GetCommandLineW(), NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi);
     } else {
