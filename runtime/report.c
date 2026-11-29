@@ -627,7 +627,7 @@ static void *send_thread(void *arg) {
                (double)((sent_bytes + 1023) / 1024), gist_url);
     str_cat(&body, f->setup[0] ? f->setup : "_No response_");
     str_printf(&body, "\n\n### Screenshots, video or a capture\n\n_No response_\n\n### Before you send it\n\n"
-               "- [X] I'm playing my own copy of Metroid Prime Remastered for Nintendo Switch, version 1.0.0 (no updates)\n"
+               "- [X] I'm playing my own copy of Paper Mario: The Thousand-Year Door for Nintendo Switch, version 1.0.1\n"
                "- [X] The log I attached is from the run where the problem happened, not from a later start of "
                "TTYDRecomp (if I started it again since, I attached ttydrecomp.previous.log)\n"
                "- [%c] I looked at the open issues, and this one isn't there yet\n\n"
