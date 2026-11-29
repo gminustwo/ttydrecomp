@@ -94,6 +94,8 @@ typedef struct {
     // ...or from either of two: "@P MOV r, c[a]; @!P MOV r, c[b]" leaves reg_cbuf = b and reg_cbuf_alt = a (valid while
     // reg_cbuf still is reg_cbuf_alt_of: writes that change reg_cbuf leave a stale one behind)
     uint32_t reg_cbuf_alt[256], reg_cbuf_alt_of[256];
+    const uint64_t *insn;  // the instruction words (handle_trace looks back through them)
+    size_t insn_n;
     int cc_write;           // the instruction being translated writes CC from its result (set_reg): 1 integer, 2 float
     // geometry stage (GLSL only)
     int gs_nverts;           // input vertices per primitive (key->gs_in)
@@ -633,7 +635,7 @@ static int tex_slot_bindless(Ctx *c, uint32_t src, int type, bool shadow, bool a
     if (count < 1) count = 1;
     for (int s = 0; s < c->info->ntex; s++) {
         ShaderTexture *t = &c->info->tex[s];
-        if (!t->bindless || t->bindless_cbuf != cb || t->bindless_offset != off || t->count != count ||
+        if (!t->bindless || t->ind || t->bindless_cbuf != cb || t->bindless_offset != off || t->count != count ||
             (count > 1 && (t->bindless_stride != stride || c->tex_hix[s] != r)))
             continue;
         if (c->glsl && (t->type != type || t->shadow != shadow)) fail(c, "bindless texture c%u[%#x] used as two types", cb, off);
@@ -976,6 +978,146 @@ static void emit_texs(Ctx *c, uint64_t w, bool fetch) {
     write_tex_result(c, slot, call, mask, d0, d1, true, !bits(w, 59, 1));  // 0xd0/0xd2: .F16 results
 }
 
+// ---- bindless handles the code computes (handle_trace)
+// What a handle register held at a texture lookup, found by looking back through the code (in its order, as the rest
+// of the translation reads it): a constant buffer word, or (ind) the word a load takes from a storage buffer at an
+// index from one - TTYD's Save Block: handle = LDG [storage buffer 3 + (c[6][0x1c] << s) + k], a material table's
+// entry. Only these shapes; anything else stays untraced.
+typedef struct { bool ind; uint32_t cb, off; uint8_t sbuf, shift; int32_t add; } HandleSrc;
+
+static bool writes_reg(uint64_t w, int r) {
+    uint32_t top = (uint32_t)(w >> 48);
+    int d = (int)(w & 0xff);
+    if ((top >> 8) == 0xe2 || (top >> 8) == 0xe3) return false;  // flow control
+    if ((top & 0xfff8) == 0xeed8 || (top & 0xfff8) == 0xeff0 || (top & 0xfff0) == 0xef50 || (top & 0xffe0) == 0xeb20 ||
+        (top & 0xfff8) == 0xebf8)  // STG, ST, STL / STS, SUST, RED
+        return false;
+    if ((top & 0xfff0) == 0x5b60 || (top & 0xfff0) == 0x4b60 || (top & 0xfef0) == 0x3660 ||  // ISETP
+        (top & 0xfff8) == 0x5090 || (top & 0xfff8) == 0xf0a8 || (top & 0xfff8) == 0xef98)    // PSETP, BAR, MEMBAR
+        return false;
+    // texture ops may write up to four registers (the short forms a second pair from bits 28-35): counted as writes,
+    // so a handle passing near one isn't traced through it
+    if ((top >> 12) == 0xc || (top >> 12) == 0xd) {
+        int d1 = (int)bits(w, 28, 8);
+        return (r >= d && r < d + 4) || (r >= d1 && r < d1 + 2);
+    }
+    int n = 1;  // loads of 64 / 128 bits: two / four registers (LDG, LDL / LDS, LDC by their size; ALD by its count)
+    if ((top & 0xfff8) == 0xeed0 || (top & 0xfff0) == 0xef40 || (top & 0xfff8) == 0xef90) {
+        int size = (int)bits(w, 48, 3);
+        n = size == 5 ? 2 : size >= 6 ? 4 : 1;
+    } else if ((top & 0xfff8) == 0xefd8) {
+        n = (int)bits(w, 47, 2) + 1;
+    }
+    return r >= d && r < d + n;
+}
+
+static long last_def(const Ctx *c, int r, long before) {  // the last instruction before `before` writing r; -1: none
+    for (long i = before - 1; i >= 1; i--)
+        if (i % 4 && writes_reg(c->insn[i], r)) return i;
+    return -1;
+}
+
+static bool unguarded(uint64_t w) { return ((w >> 16) & 0xF) == 7; }
+static int32_t imm20(uint64_t w) { return (int32_t)(((uint32_t)bits(w, 20, 19) | ((uint32_t)bits(w, 56, 1) << 19)) << 12) >> 12; }
+
+// a table index: a constant buffer word, shifted, plus a constant
+static bool trace_index(const Ctx *c, int r, long at, HandleSrc *o, int depth) {
+    long i = r != RZ && depth < 8 ? last_def(c, r, at) : -1;
+    if (i < 0 || !unguarded(c->insn[i])) return false;
+    uint64_t w = c->insn[i];
+    int a = (int)bits(w, 8, 8);
+    if ((w & 0xfff8000000000000ull) == 0x4c98000000000000ull) {  // MOV c[cb][off]
+        o->cb = (uint32_t)bits(w, 34, 5), o->off = (uint32_t)bits(w, 20, 14) * 4, o->shift = 0, o->add = 0;
+        return true;
+    }
+    if ((w & 0xfef8000000000000ull) == 0x3818000000000000ull && !bits(w, 48, 2)) {  // ISCADD (a << s) + imm
+        if (!trace_index(c, a, i, o, depth + 1) || o->shift || o->add) return false;
+        o->shift = (uint8_t)bits(w, 39, 5), o->add = imm20(w);
+        return true;
+    }
+    if ((w & 0xfef8000000000000ull) == 0x3810000000000000ull && !bits(w, 48, 2) && !bits(w, 43, 1)) {  // IADD a + imm
+        if (!trace_index(c, a, i, o, depth + 1)) return false;
+        o->add += imm20(w);
+        return true;
+    }
+    return false;
+}
+
+// a storage buffer's address (its low word): the buffer's base from the driver's table in c0 (exec.c cbuf_info:
+// 0x110 + 16 * slot, fragment 0x510, compute 0x310) plus an index
+static bool trace_address(const Ctx *c, int r, long at, HandleSrc *o) {
+    long i = r != RZ ? last_def(c, r, at) : -1;
+    if (i < 0) return false;
+    uint64_t w = c->insn[i];
+    if (!unguarded(w) || (w & 0xfff8000000000000ull) != 0x4c10000000000000ull || bits(w, 48, 2) || bits(w, 43, 1))
+        return false;  // IADD a + c[0][...]
+    uint32_t cb = (uint32_t)bits(w, 34, 5), off = (uint32_t)bits(w, 20, 14) * 4;
+    uint32_t table = c->stage == STAGE_FRAGMENT ? 0x510 : c->stage == STAGE_COMPUTE ? 0x310 : 0x110;
+    if (cb || off < table || off >= table + 16 * 16 || (off - table) % 16) return false;
+    if (!trace_index(c, (int)bits(w, 8, 8), i, o, 0)) return false;
+    o->sbuf = (uint8_t)((off - table) / 16);
+    return true;
+}
+
+// what instruction w (at index i) put into register r: a constant buffer word, a copy of a register, or a word
+// loaded from a table
+static bool trace_insn(const Ctx *c, uint64_t w, long i, int r, HandleSrc *o, int depth) {
+    int d = (int)(w & 0xff), a = (int)bits(w, 8, 8);
+    if ((w & 0xfff8000000000000ull) == 0x4c98000000000000ull && d == r) {  // MOV c[cb][off]
+        *o = (HandleSrc){.cb = (uint32_t)bits(w, 34, 5), .off = (uint32_t)bits(w, 20, 14) * 4};
+        return true;
+    }
+    if ((w & 0xfff8000000000000ull) == 0x5c98000000000000ull && d == r && depth < 4) {  // MOV of a register
+        int s = (int)bits(w, 20, 8);
+        long j = s == RZ ? -1 : last_def(c, s, i);
+        return j >= 0 && unguarded(c->insn[j]) && trace_insn(c, c->insn[j], j, s, o, depth + 1);
+    }
+    if ((w & 0xfff8000000000000ull) == 0xeed0000000000000ull) {  // LDG, 32 bits or more
+        int size = (int)bits(w, 48, 3), nw = size == 5 ? 2 : size >= 6 ? 4 : 1;
+        if (size < 4 || r < d || r >= d + nw || !trace_address(c, a, i, o)) return false;
+        o->ind = true;
+        o->add += (int32_t)sbits(w, 20, 24) + 4 * (r - d);
+        return true;
+    }
+    return false;
+}
+
+// The handle register b of the lookup at instruction index `at`: 1 source, or 2 when the register was written under
+// a predicate over the complementary predicate's write (src: the last write, alt: the one before); 0: untraced
+static int handle_trace(const Ctx *c, int b, long at, HandleSrc *src, HandleSrc *alt) {
+    long i = c->insn && b != RZ ? last_def(c, b, at) : -1;
+    if (i < 0) return 0;
+    uint64_t w = c->insn[i];
+    if (unguarded(w)) return trace_insn(c, w, i, b, src, 0) ? 1 : 0;
+    long j = last_def(c, b, i);
+    if (j < 0) return 0;
+    uint64_t v = c->insn[j];
+    uint32_t g = (uint32_t)(w >> 16) & 0xF, h = (uint32_t)(v >> 16) & 0xF;
+    if (!unguarded(v) && ((g & 7) != (h & 7) || !((g ^ h) & 8))) return 0;
+    return trace_insn(c, w, i, b, src, 0) && trace_insn(c, v, j, b, alt, 0) ? 2 : 0;
+}
+
+// a texture whose handle comes from a table (HandleSrc ind): its slot
+static int tex_slot_indirect(Ctx *c, const HandleSrc *h, int type, bool shadow, bool array) {
+    for (int s = 0; s < c->info->ntex; s++) {
+        ShaderTexture *t = &c->info->tex[s];
+        if (!t->ind || t->bindless_cbuf != h->cb || t->bindless_offset != h->off || t->ind_sbuf != h->sbuf ||
+            t->ind_shift != h->shift || t->ind_add != h->add)
+            continue;
+        if (c->glsl && (t->type != type || t->shadow != shadow)) fail(c, "table texture used as two types");
+        return s;
+    }
+    int s = c->info->ntex++;
+    if (s >= 31) { fail(c, "too many textures"); return 0; }
+    c->tex_weak[s] = false;
+    c->info->tex[s] = (ShaderTexture){.type = (uint8_t)type, .shadow = shadow, .is_array = array, .bindless = true,
+                                      .bindless_cbuf = h->cb, .bindless_offset = h->off, .count = 1, .ind = true,
+                                      .ind_sbuf = h->sbuf, .ind_shift = h->shift, .ind_add = h->add};
+    c->tex_hix[s] = 0;
+    c->info->cbuf_mask |= 1u << h->cb;
+    return s;
+}
+
 // A bindless texture's slot (TEX.B, TLD.B), from the register holding its handle: a constant buffer word, or (GLSL)
 // an element of a handle array in one. A register that holds either of two words (handle_alt) gets a second slot,
 // *alt (else -1), read when the register holds that word's handle: cond, the test. false: the translation failed.
@@ -995,8 +1137,25 @@ static bool tex_slot_from_handle(Ctx *c, int b, int type, bool dc, bool array, i
         hix_insert(c, b);
         *slot = tex_slot_bindless(c, dsrc, type, dc, array, n, stride, b);
     } else {
-        fail(c, "bindless tex: handle r%d not from a cbuf (pc %#x)", b, c->pc);
-        return false;
+        // not followed as the registers were written: look back through the code (handle_trace) - a table's entry,
+        // with a constant buffer word as the other choice if there are two (the shader compares the handle with it)
+        HandleSrc hs[2];
+        int n = handle_trace(c, b, (long)(c->pc / 8), &hs[0], &hs[1]);
+        if (n == 2 && !hs[0].ind) { HandleSrc t = hs[0]; hs[0] = hs[1]; hs[1] = t; }
+        if (n == 2 && hs[1].ind) n = 0;  // (two tables: not handled)
+        if (n >= 1 && hs[0].ind) {
+            *slot = tex_slot_indirect(c, &hs[0], type, dc, array);
+            if (n == 2) {
+                char cb[128];
+                *alt = tex_slot_bindless(c, 1 + (hs[1].cb << 16 | hs[1].off), type, dc, array, 1, 0, 0);
+                sprintf(cond, "r%d == %s", b, cbuf_ref(c, (int)hs[1].cb, hs[1].off, NULL, cb));
+            }
+        } else if (n == 1) {
+            *slot = tex_slot_bindless(c, 1 + (hs[0].cb << 16 | hs[0].off), type, dc, array, 1, 0, 0);
+        } else {
+            fail(c, "bindless tex: handle r%d not from a cbuf (pc %#x)", b, c->pc);
+            return false;
+        }
     }
     c->reg_used[b] = 1;
     return true;
@@ -1337,6 +1496,24 @@ static void emit_sust(Ctx *c, uint64_t w) {
     for (int i = 0; i < 4; i++) {
         if (mask & (1u << i)) { snprintf(v[i], sizeof v[i], "uintBitsToFloat(r%d)", data + k); c->reg_used[data + k] = 1; k++; }
         else strcpy(v[i], i == 3 ? "1.0f" : "0.0f");
+    }
+    if (im.type == TEXTYPE_2D || im.type == TEXTYPE_2D_ARRAY) {
+        // A render target the renderer draws at the output scale (rscale[40 + slot]: its size over the game's, exec.c
+        // stage_set): the game's pixel is the block of real pixels it covers. TTYD's tiled lighting (a compute shader)
+        // writes the lit picture this way; stored at the game's coordinates it filled only a corner of the image, and
+        // the rooms looked zoomed in (or shrunk into a corner at a scale above 1).
+        c->uses_rscale = true;
+        char lay[48] = "";
+        if (im.type == TEXTYPE_2D_ARRAY) snprintf(lay, sizeof lay, ", int(r%d)", coord + 2);
+        sp(&c->body, "    { ivec2 g_ = ivec2(int(r%d), int(r%d)); vec4 v_ = vec4(%s, %s, %s, %s); vec2 s_ = rscale[%d].xy;\n",
+           coord, coord + 1, v[0], v[1], v[2], v[3], 40 + slot);
+        sp(&c->body, "      if (s_.x == 1.0f && s_.y == 1.0f) imageStore(img%d, %s(g_%s), v_);\n", slot,
+           lay[0] ? "ivec3" : "ivec2", lay);
+        sp(&c->body, "      else { ivec2 a_ = ivec2(floor(vec2(g_) * s_)), b_ = min(max(ivec2(floor(vec2(g_ + 1) * s_)), a_ + 1), "
+                     "imageSize(img%d).xy);\n", slot);
+        sp(&c->body, "        for (int y_ = a_.y; y_ < b_.y; y_++) for (int x_ = a_.x; x_ < b_.x; x_++) "
+                     "imageStore(img%d, %s(ivec2(x_, y_)%s), v_); } }\n", slot, lay[0] ? "ivec3" : "ivec2", lay);
+        return;
     }
     sp(&c->body, "    imageStore(img%d, %s, vec4(%s, %s, %s, %s));\n", slot, co, v[0], v[1], v[2], v[3]);
 }
@@ -3077,6 +3254,7 @@ ShaderInfo *maxwell_translate(const uint8_t *blob, size_t max_size, int stage, c
     }
     size_t read;
     size_t end = code_end(blob, code_limit(max_size, key), stage, &read);
+    c->insn = (const uint64_t *)code, c->insn_n = end;
     (void)read;
     // collect branch targets (labels)
     uint8_t *label = calloc(end + 4, 1);

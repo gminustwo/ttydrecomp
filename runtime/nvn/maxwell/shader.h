@@ -81,6 +81,11 @@ typedef struct {
     // (GLSL) count > 1: an array of bindless textures (`ta<i>[count]`, indexed per pixel: nonuniformEXT), element k's
     // handle at bindless_offset + k * bindless_stride - a TEX.B handle from a record array (one per light)
     uint32_t count, bindless_stride;
+    // bindless, ind: the handle is the 32-bit word at storage buffer ind_sbuf's base + (the cbuf word at bindless_cbuf /
+    // bindless_offset << ind_shift) + ind_add - a material table's entry (TTYD: translate.c handle_trace)
+    bool ind;
+    uint8_t ind_sbuf, ind_shift;
+    int32_t ind_add;
 } ShaderTexture;
 
 typedef struct {
