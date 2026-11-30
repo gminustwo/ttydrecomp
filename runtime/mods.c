@@ -6,8 +6,11 @@
 //   (and all that one folder further down, when the archive held a folder with the mod in it)
 // romfs/: game files - each served in place of the game's own file of that path, or added to the game's RomFS when
 // it has none (services/fs.c rom_index, as the game opens its RomFS). cheats/: Atmosphere cheat files
-// (runtime/hle/cheatvm.c). exefs/: code patches (.ips / .pchtxt) - listed, not used: the game's code is compiled
-// ahead of time, from the game files as they are.
+// (runtime/hle/cheatvm.c). exefs/: code patches (.ips / .pchtxt) for v1.0.1: the game's code is compiled ahead of
+// time, so they can't be applied as such - but a mod whose patches are all ones TTYDRecomp has built in (Fl4sh's
+// mods: runtime/hle/game.c rt_known_patch) turns those on (rt_mod), so a mod folder brought over from an emulator
+// works as it did there. Other patches are logged and not used (the resolution and aspect ratio ones: TTYDRecomp
+// renders at any resolution and shape itself).
 // The order decides when two mods have the same file: the higher one's is used. Order and switches are kept by
 // folder name in the settings (mods_order, mods_disabled); a new folder goes on, below the named ones. Changes are
 // used from the game's next start (a reboot to the title screen does).
@@ -19,6 +22,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
+#include <stdatomic.h>
 #include <sys/stat.h>
 
 #include "rt.h"
@@ -29,6 +34,112 @@
 
 static ModInfo g_mods[MODS_MAX];
 static int g_n;
+static _Atomic uint32_t g_code_mods;  // rt_mod ids the mods' code patches turn on (code_patches)
+uint32_t mods_code_mask(void) { return g_code_mods; }
+
+#define BUILD_ID "0EFFE4AF1DEC3A79"  // (v1.0.1's main; a patch file names or states the build it's for)
+
+// One word a patch file writes: a built-in mod's id (rt_known_patch), or 0 - counted in *unknown
+static uint32_t patch_word(uint64_t image_off, uint32_t w, int *unknown) {
+    extern int rt_known_patch(uint64_t addr, uint32_t word);
+    int id = rt_known_patch(0x7000000000ull + image_off, w);
+    if (!id) (*unknown)++;
+    return id > 0 ? 1u << id : 0;
+}
+
+// A .pchtxt: "@nsobid-<build id>", "@flag offset_shift 0x100" (offsets from the image, not the file's header),
+// patches between "@enabled" and "@stop" as "<offset> <bytes>"
+static uint32_t pchtxt_mask(const char *path, int *words, int *unknown) {
+    FILE *f = fopen(path, "r");
+    if (!f) return 0;
+    char line[512];
+    uint32_t mask = 0;
+    bool ours = false, on = false;
+    long shift = 0;
+    while (fgets(line, sizeof line, f)) {
+        if (!strncasecmp(line, "@nsobid-", 8)) ours = !strncasecmp(line + 8, BUILD_ID, 16);
+        else if (!strncmp(line, "@flag offset_shift", 18)) shift = strtol(line + 18, NULL, 0);
+        else if (!strncmp(line, "@enabled", 8)) on = true;
+        else if (!strncmp(line, "@stop", 5)) on = false;
+        else if (on && ours && isxdigit((unsigned char)line[0])) {
+            char *e;
+            unsigned long long off = strtoull(line, &e, 16);
+            while (*e == ' ' || *e == '\t') e++;
+            uint8_t b[64];
+            int n = 0;
+            while (n < 64 && isxdigit((unsigned char)e[0]) && isxdigit((unsigned char)e[1])) {
+                char h[3] = {e[0], e[1], 0};
+                b[n++] = (uint8_t)strtoul(h, NULL, 16);
+                e += 2;
+            }
+            uint64_t img = off + (uint64_t)shift - 0x100;  // (offset_shift 0x100: already from the image)
+            for (int k = 0; k + 4 <= n; k += 4) {
+                uint32_t w = b[k] | b[k + 1] << 8 | b[k + 2] << 16 | (uint32_t)b[k + 3] << 24;
+                mask |= patch_word(img + (uint64_t)k, w, unknown);
+                (*words)++;
+            }
+        }
+    }
+    fclose(f);
+    return mask;
+}
+
+// An .ips (IPS32 or IPS) named for the build: records of offset (from the NSO's header), size, bytes
+static uint32_t ips_mask(const char *path, int *words, int *unknown) {
+    FILE *f = fopen(path, "rb");
+    if (!f) return 0;
+    uint8_t h[5];
+    uint32_t mask = 0;
+    bool ips32 = fread(h, 1, 5, f) == 5 && !memcmp(h, "IPS32", 5);
+    if (!ips32 && memcmp(h, "PATCH", 5)) { fclose(f); return 0; }
+    for (;;) {
+        uint8_t r[6];
+        int ol = ips32 ? 4 : 3;
+        if (fread(r, 1, (size_t)ol, f) != (size_t)ol) break;
+        if (!memcmp(r, ips32 ? "EEOF" : "EOF", (size_t)ol)) break;
+        uint32_t off = 0;
+        for (int i = 0; i < ol; i++) off = off << 8 | r[i];
+        uint8_t s[2];
+        if (fread(s, 1, 2, f) != 2) break;
+        uint32_t size = (uint32_t)s[0] << 8 | s[1];
+        if (!size) {  // (a run of one byte: no code patch of Fl4sh's - counted as unknown)
+            uint8_t rle[3];
+            if (fread(rle, 1, 3, f) != 3) break;
+            (*unknown)++;
+            continue;
+        }
+        uint8_t b[0x10000];
+        if (fread(b, 1, size, f) != size) break;
+        for (uint32_t k = 0; k + 4 <= size; k += 4) {
+            uint32_t w = b[k] | b[k + 1] << 8 | b[k + 2] << 16 | (uint32_t)b[k + 3] << 24;
+            mask |= patch_word((uint64_t)off - 0x100 + k, w, unknown);
+            (*words)++;
+        }
+    }
+    fclose(f);
+    return mask;
+}
+
+// The built-in mods a mod's code patches turn on (0 unless all its patches for v1.0.1 are built in)
+static uint32_t code_patches(const ModInfo *m, bool log) {
+    DIR *d = m->exefs[0] ? opendir(m->exefs) : NULL;
+    struct dirent *e;
+    uint32_t mask = 0;
+    int words = 0, unknown = 0;
+    while (d && (e = readdir(d))) {
+        size_t l = strlen(e->d_name);
+        char p[1400];
+        snprintf(p, sizeof p, "%s/%s", m->exefs, e->d_name);
+        if (l > 7 && !strcasecmp(e->d_name + l - 7, ".pchtxt")) mask |= pchtxt_mask(p, &words, &unknown);
+        else if (l > 4 && !strcasecmp(e->d_name + l - 4, ".ips") && !strncasecmp(e->d_name, BUILD_ID, 16))
+            mask |= ips_mask(p, &words, &unknown);
+    }
+    if (d) closedir(d);
+    if (log && words)
+        LOG("[mods] %s: %d code patch words for v1.0.1, %s\n", m->name, words,
+            unknown ? "some not built into TTYDRecomp - its code changes aren't used" : "all built in - on with it");
+    return unknown ? 0 : mask;
+}
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 // what the game's last RomFS open counted, by name (kept across scans)
 static struct { char name[256]; int replaced, added, covered; } g_counts[MODS_MAX];
@@ -197,6 +308,10 @@ static void scan(void) {
     if (g_n) save_lists();  // (the order as it is now, new mods in it)
     pthread_mutex_unlock(&g_lock);
     static bool logged;
+    uint32_t code = 0;
+    for (int i = 0; i < n; i++)
+        if (r[i].m.on && r[i].m.exefs[0]) code |= code_patches(&r[i].m, !logged);
+    g_code_mods = code;
     for (int i = 0; i < n && !logged; i++)
         LOG("[mods] %d. %s (%s): %s%s%s%d game files, %d code patches, %d cheat files\n", i + 1, g_mods[i].name,
             g_mods[i].on ? "on" : "off", g_mods[i].romfs[0] ? "romfs, " : "", g_mods[i].exefs[0] ? "exefs, " : "",

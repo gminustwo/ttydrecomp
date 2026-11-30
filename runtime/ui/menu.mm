@@ -539,18 +539,15 @@ static void tab_display(void) {
                "GAME the game's world update, RENDER the game's drawing and TTYDRecomp's translation of it (the "
                "CPU), GPU the graphics card's work. The largest is what holds the frame rate back - a frame at 60 "
                "fps has 16.7 ms.");
-    {
-        static const char *const rates[] = {"30 (original)", "60", "90", "120"};
-        static const int values[] = {30, 60, 90, 120};
-        int i = 1;
-        for (int k = 0; k < 4; k++) if (g_settings.frame_rate == values[k]) i = k;
-        if (opt_choice("Frame rate", &i, rates, 4, 1,
-                       "Frames per second on the screen. The game runs its world at 30 a second, its own rate, "
-                       "whichever you pick: 60, 90 and 120 show each of its frames two, three or four times - no "
-                       "smoother yet, but steady on screens of those refresh rates. Game speed stays the same.\n\n"
-                       "Pick one your screen's refresh rate is a multiple of (with V-Sync on, 90 on a 60 or 144 Hz "
-                       "screen judders).", false))
-            g_settings.frame_rate = values[i];
+    {   // (runtime/hle/game.c game_frame_rate, rt_mod: the 60 FPS mod's code; services/fs.c its battle file)
+        static const char *const rates[] = {"30 (original)", "60"};
+        int i = g_settings.frame_rate == 60 ? 1 : 0;
+        if (opt_choice("Frame rate", &i, rates, 2, 0,
+                       "30: the game's own frame rate.\n\n60: Fl4sh's 60 FPS mod, built in - the game itself runs at "
+                       "60 frames a second, at its normal speed: smoother movement, camera and animations. Text "
+                       "prints at its usual pace (the mod's text fix comes with it). The battle moves' timings for 60 "
+                       "change from the next start of the game.", false))
+            g_settings.frame_rate = i ? 60 : 30;
     }
     // (runtime/nvn/vulkan/device.c present_mode; the swapchain is remade on a change)
     opt_toggle("V-Sync", &g_settings.vsync, true,
@@ -606,6 +603,17 @@ static void tab_display(void) {
         }
 
     }
+    // Fl4sh's mods for this game (GameBanana 515215), built in: runtime/hle/game.c rt_mod, tools/patches.py VARIANTS
+    opt_section("Fl4sh's mods");
+    opt_toggle("Level of detail", &g_settings.mod_lod, false,
+               "Fl4sh's Level of Detail mod: everything is drawn at its most detailed, however far away - no "
+               "simpler models or pop-in at a distance.");
+    opt_toggle("Color filter", &g_settings.color_filter, true,
+               "The game's own color filter over the picture. Off: Fl4sh's Disabled Color Filter - the colors as "
+               "drawn, without the filter's tint.");
+    opt_toggle("Sharpening filter", &g_settings.sharpening, true,
+               "The game's own sharpening of the picture. Off: Fl4sh's Disabled Sharpening Filter - softer, without "
+               "the sharpening's halos.");
     opt_section("Rendering");
 #ifdef VKGL
     {   // the graphics API (runtime/nvn/vulkan/device.c choose_api), from the next start
@@ -776,7 +784,33 @@ extern "C" bool motion_available(void);  // runtime/hle/motion.c
 extern "C" const char *motion_direct(void);
 
 // Gameplay: Metroid Prime's own options (runtime/hle/game.c, motion.c), live
+// The Gameplay and Cheats tabs for TTYD (the ones below are Metroid Prime's: PRIME_OPTIONS)
+static void tab_gameplay_ttyd(void) {
+    opt_begin("##gameplay", ImGui::GetFontSize() / 34);
+    opt_section("Text");
+    if (opt_toggle("Faster text", &g_settings.fast_text, false,
+                   "Fl4sh's Faster Text Speed: text prints faster and can be skipped. At 60 FPS (Video tab) its "
+                   "speed fix is on by itself."))
+        settings_save();
+    opt_section("Battles");
+    if (opt_toggle("Easy Superguard", &g_settings.easy_superguard, false,
+                   "Fl4sh's Easy Superguard: a guard (A) counts as a Superguard (B)."))
+        settings_save();
+    opt_end();
+}
+
+static void tab_cheats_ttyd(void) {
+    opt_begin("##cheats", ImGui::GetFontSize() / 34);
+    opt_section("Mario");
+    if (opt_toggle("999 of everything", &g_settings.cheat_999, false,
+                   "Fl4sh's 999+ Everything: 999 coins, BP, Star Pieces and Pianta coins, and 99 Star Points and "
+                   "Shine Sprites, kept full while it's on. They stay in your save once saved."))
+        settings_save();
+    opt_end();
+}
+
 static void tab_gameplay(void) {
+    if (!PRIME_OPTIONS) { tab_gameplay_ttyd(); return; }
     opt_begin("##gameplay", ImGui::GetFontSize() / 34);
     opt_section("Camera");
     {
@@ -1090,6 +1124,7 @@ static void cheat_files_section(void) {
 }
 
 static void tab_cheats(void) {
+    if (!PRIME_OPTIONS) { tab_cheats_ttyd(); return; }
     opt_begin("##cheats", ImGui::GetFontSize() / 34);
     opt_section("Hints");
     {   // (settings.c g_hint_waits: the game's own, 1 s, 30 s, 1..30 min)
@@ -1780,7 +1815,7 @@ static void tabs_body(float scale, bool in_game, void (*prelaunch)(float)) {
     // Gameplay, Video, Audio, Controls, Mods, Cheats, Achievements, Completion, Report a bug, Quit
     static const int order[] = {6, 0, 1, 8, 2, 5, 11, 12, 10, 9};
     for (int i : order)  // (Quit: in game only - the start screen has its own QUIT)
-        if ((i != 9 || !prelaunch) && (PRIME_OPTIONS || (i != 5 && i != 6 && i != 11 && i != 12)))
+        if ((i != 9 || !prelaunch) && (PRIME_OPTIONS || (i != 11 && i != 12)))  // (TTYD's own Gameplay, Cheats)
             tabs[ntabs++] = {names[i], i, true};
     int cur = 0;  // g_tab / g_tab_request hold ids
     for (int i = 0; i < ntabs; i++) if (tabs[i].id == g_tab) cur = i;

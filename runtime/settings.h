@@ -95,9 +95,19 @@ typedef struct {
                          // 0 off): walking straight in the Classic scheme, where sideways turns (issue #59)
     bool movie_audio;
     bool show_fps;
-    int frame_rate;      // frames per second: 60 (the Switch's), 90 or 120 (the simulation too) or 30 (two 60 Hz steps a
-                         // frame)
-                         // (runtime/hle/game.c); LARECOMP_FPS overrides it
+    int frame_rate;      // the game's frames per second: 30, its own, or 60 - Fl4sh's 60 FPS mod, built in (the game
+                         // presents every vsync and steps its world for it: tools/patches.py VARIANTS, runtime/hle/game.c
+                         // rt_mod). Saved as game_fps (frame_rate was the presenting rate: 60 meant the game's 30);
+                         // LARECOMP_FPS overrides it
+    // Fl4sh's other mods for TTYD, built in (GameBanana 515215; tools/patches.py VARIANTS, runtime/hle/game.c rt_mod)
+    bool mod_lod;            // Video: Level of detail - objects drawn at their most detailed at any distance
+    bool mod_light_fix;      // (settings file only) Lighting Fix V3's code without its files: comes on with the mod's
+                             // folder in mods/ instead (runtime/hle/game.c known_patches)
+    bool color_filter;       // Video: the game's color filter (off: Disabled Color Filter)
+    bool sharpening;         // Video: the game's sharpening filter (off: Disabled Sharpening Filter)
+    bool fast_text;          // Gameplay: Faster text, skippable (Faster Text Speed; on by itself at 60 FPS)
+    bool easy_superguard;    // Gameplay: a guard counts as a Superguard (Easy Superguard)
+    bool cheat_999;          // Cheats: 999 coins, BP, Star Pieces and Pianta coins, 99 Star Points and Shine Sprites
     bool vsync;          // no tearing (runtime/nvn/vulkan/device.c present_mode)
     int renderer;        // RENDERER_*: the graphics API, from the next start (device.c choose_api; Auto: Vulkan where it
                          // works, else OpenGL through runtime/nvn/gl)

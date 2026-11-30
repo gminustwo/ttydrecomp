@@ -45,3 +45,8 @@ typedef void (*ResetFn)(void);
 
 #define RES_OK 0u
 #define MAKE_RESULT(module, desc) ((uint32_t)(module) | ((uint32_t)(desc) << 9))
+
+// A built-in change to one of the game's files (runtime/hle/game.c rt_file_changes, applied by services/fs.c as the
+// game opens its RomFS): the 32-bit word at `off` of the file's contents (decompressed), `was` made `now`.
+typedef struct { uint32_t off, was, now; } RtWordChange;
+int rt_file_changes(const char *romfs_path, const RtWordChange **out);

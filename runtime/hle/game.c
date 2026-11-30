@@ -1,7 +1,8 @@
 // What the runtime asks about the running game: the renderers' frame logs, frame pacing and the window's framing.
 // Paper Mario: The Thousand-Year Door's main has no symbols of its own (57 exports): its hooks are found by address
-// in v1.0.1 (build id 0EFFE4AF1DEC3A79) as they're worked out. Until then the answers here are the neutral ones -
-// no area name, never "in play", no widescreen projection - and nothing reads or writes the game's memory.
+// in v1.0.1 (build id 0EFFE4AF1DEC3A79) as they're worked out. Until then many answers here are the neutral ones -
+// no area name, never "in play". Fl4sh's mods are built in (rt_mod), and the Cheats tab's 999 writes Mario's
+// belongings each frame.
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -18,15 +19,87 @@ int g_start_screen;  // runtime/ui/launcher.mm: the start screen is up - before 
 // Current area, for the logs ("-": not known)
 const char *game_level_name(void) { return "-"; }
 
-// Frame rate (Video tab "Frame rate", LARECOMP_FPS): the frames presented per second. TTYD's simulation step
-// isn't hooked yet, so a rate other than the game's own changes its speed.
+// Frame rate (Video tab "Frame rate", LARECOMP_FPS): the game's frames per second - 30, its own, or 60 with Fl4sh's
+// 60 FPS mod built in (rt_mod MOD_FPS60: the game presents every vsync and steps its world for it).
 int game_frame_rate(void) {
     static int env = -2;
     if (env == -2) {
         int e = getenv("LARECOMP_FPS") ? atoi(getenv("LARECOMP_FPS")) : -1;
-        env = e == 30 || e == 60 || e == 90 || e == 120 ? e : -1;
+        env = e == 30 || e == 60 ? e : -1;
     }
-    return env > 0 ? env : g_settings.frame_rate;
+    return env > 0 ? env : g_settings.frame_rate == 60 ? 60 : 30;
+}
+
+// Fl4sh's mods for this game (Fl4sh9174, GameBanana 515215), built in: tools/patches.py VARIANTS puts each mod's
+// instructions in the game's code beside the game's own, and the game runs the mod's while this says so - checked
+// each time, so a setting applies at once. The ids are patches.py's MOD_*.
+enum { MOD_FPS60 = 1, MOD_LOD, MOD_LIGHT, MOD_TEXT, MOD_NO_COLOR_FILTER, MOD_NO_SHARPEN, MOD_SUPERGUARD, MOD_N };
+// The instructions those mods put in the game's code (as tools/patches.py VARIANTS has them): a mod folder in mods/
+// whose code patches are all among these turns their mods on (runtime/mods.c mods_code_mask) - Lighting Fix V3 only
+// that way, as it needs its own lamp files too (its code alone took the light off Glitz Pit's hallway walls).
+static const struct { uint64_t addr; uint32_t word; int id; } known_patches[] = {
+    {0x7000204740, 0x52800035, MOD_FPS60}, {0x70002e77d0, 0x1a88c108, MOD_FPS60}, {0x700059b864, 0x72a820a8, MOD_FPS60},
+    {0x700020451c, 0x1e35d000, MOD_LOD},
+    {0x700037ccd8, 0x52ad8388, MOD_LIGHT}, {0x700037cce8, 0xb9000308, MOD_LIGHT}, {0x7000375dc8, 0xaa1f03e9, MOD_LIGHT},
+    {0x70002967c8, 0x1e211000, MOD_TEXT}, {0x7000299ed4, 0x52800020, MOD_TEXT},
+    {0x700032d74c, 0xd503201f, MOD_NO_COLOR_FILTER}, {0x7000385084, 0x528000a3, MOD_NO_SHARPEN},
+    {0x700072472c, 0x528000b4, MOD_SUPERGUARD},
+};
+int rt_known_patch(uint64_t addr, uint32_t word) {
+    for (unsigned i = 0; i < sizeof known_patches / sizeof known_patches[0]; i++)
+        if (known_patches[i].addr == addr) return known_patches[i].word == word ? known_patches[i].id : 0;
+    return 0;
+}
+
+int rt_mod(int id) {
+    static _Atomic int seen;  // (each mod's first look, logged: the game reached that code)
+    int on;
+    extern uint32_t mods_code_mask(void);
+    switch (id) {
+    case MOD_FPS60: on = game_frame_rate() == 60; break;
+    case MOD_LOD: on = g_settings.mod_lod; break;
+    case MOD_LIGHT: on = g_settings.mod_light_fix; break;  // (settings file only: see known_patches)
+    case MOD_TEXT: on = g_settings.fast_text || game_frame_rate() == 60; break;  // (60 FPS alone halves the text speed)
+    case MOD_NO_COLOR_FILTER: on = !g_settings.color_filter; break;
+    case MOD_NO_SHARPEN: on = !g_settings.sharpening; break;
+    case MOD_SUPERGUARD: on = g_settings.easy_superguard; break;
+    default: return 0;
+    }
+    if (mods_code_mask() & (1u << id)) on = 1;  // (a mod folder's code patches)
+    if (!(seen & (1 << id))) {
+        static const char *const names[MOD_N] = {"", "60 FPS", "level of detail", "lighting fix", "faster text",
+                                                 "color filter off", "sharpening off", "easy Superguard"};
+        seen |= 1 << id;
+        LOG("[mods] built-in %s: the game's code reached, %s\n", names[id], on ? "on" : "off");
+    }
+    return on;
+}
+
+// The 60 FPS mod's game file change (services/fs.c builtin_file_changes, when the game opens its RomFS): the party's
+// battle moves' timings for 60 frames a second - ten counts of 3 frames made 1, one rate of 0.8 made 45.56 - words of
+// the game's own file (decompressed), each checked against what it was.
+static const RtWordChange fps60_party[] = {
+    {0x19d0, 3, 1}, {0x2678, 3, 1}, {0x35a8, 3, 1}, {0x46b4, 0x3f4ccccd, 0x423638e4}, {0x4760, 3, 1}, {0x6338, 3, 1},
+    {0x65c0, 3, 1}, {0x6848, 3, 1}, {0x6ad0, 3, 1}, {0x6d58, 3, 1}, {0x74f0, 3, 1},
+};
+int rt_file_changes(const char *path, const RtWordChange **out) {
+    while (*path == '/') path++;
+    if (game_frame_rate() == 60 && !strcmp(path, "data/battle/weapon/data_battle_weapon_party.elf.zst")) {
+        *out = fps60_party;
+        return (int)(sizeof fps60_party / sizeof fps60_party[0]);
+    }
+    return 0;
+}
+
+// Cheats tab "999 of everything" (Fl4sh's 999+ Everything): each frame, through the game's pointer to Mario's
+// belongings (main + 0x2525040), 999 coins, BP, Star Pieces and Pianta coins and 99 Star Points and Shine Sprites.
+static void cheat_999(void) {
+    if (!g_settings.cheat_999) return;
+    uint64_t p = *(volatile uint64_t *)(uintptr_t)(0x7000000000ull + 0x2525040);
+    if (p < HEAP_BASE || p >= HEAP_BASE + HEAP_MAX - 0x6000) return;  // (not made yet: the title screen)
+    static const struct { uint32_t off; uint16_t v; } w[] = {
+        {0x20, 999}, {0x3c, 999}, {0x3e, 99}, {0x42, 999}, {0x44, 99}, {0x54e0, 999}};
+    for (unsigned i = 0; i < sizeof w / sizeof w[0]; i++) *(volatile uint16_t *)(uintptr_t)(p + w[i].off) = w[i].v;
 }
 
 // The simulation's stats (runtime/nvn/vulkan/exec.c renderer_stats): not hooked yet, so presented frames stand in
@@ -49,9 +122,11 @@ void game_pace_present(int interval) {
         LOG("[pace] frames presented by thread %x\n", t ? t->handle : 0);
     }
     atmo_cheats_frame();
-    int fps = game_frame_rate();
+    cheat_999();
+    // (the Switch's display: 60 Hz; the game presents every second vsync, or every one with the 60 FPS mod. Before
+    // 2026-11-29 the vsync rate was the Frame rate setting, so 90 and 120 sped the whole game up.)
     static uint64_t next;
-    uint64_t period = (uint64_t)(1e9 * (interval > 0 ? interval : 1) / fps), now = plat_now_ns();
+    uint64_t period = (uint64_t)(1e9 * (interval > 0 ? interval : 1) / 60), now = plat_now_ns();
     if (!next || now > next + 4 * period) next = now;
     else plat_sleep_until_ns(next);
     // (idle, not work: the frame pacing's busy time - runtime/nvn/vulkan/exec.c vk_pace_frame - leaves it out)

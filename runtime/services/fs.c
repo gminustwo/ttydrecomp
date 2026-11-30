@@ -14,6 +14,7 @@
 #include "../ipc.h"
 #include "../romfs_build.h"
 #include "../mods.h"
+#include "../../third_party/zstd/zstd.h"  // (builtin_file_changes)
 
 #define FS_PATH_NOT_FOUND MAKE_RESULT(2, 1)
 #define FS_PATH_EXISTS MAKE_RESULT(2, 2)
@@ -168,6 +169,8 @@ typedef struct { uint64_t off, size; char *path; uint32_t meta; } RomFile;
 static RomFile *rom_files;
 static int rom_nfiles;
 static uint64_t rom_data_off;
+static uint8_t *builtin_blob[8];  // (builtin_file_changes: the files it serves)
+static int nbuiltin;
 
 // Reboot: the next seed builds its own index / overlay when the game opens the RomFS again.
 RT_ON_RESET(fs_reset) {
@@ -177,6 +180,8 @@ RT_ON_RESET(fs_reset) {
     }
     for (int i = 0; i < npatches; i++) free(patches[i].data);  // (ov_meta and the extended table are among these)
     for (int i = 0; i < rom_nfiles; i++) free(rom_files[i].path);
+    for (int i = 0; i < nbuiltin; i++) free(builtin_blob[i]);
+    nbuiltin = 0;
     free(ov), free(rom_files);
     ov = NULL, ov_n = ov_cap = 0;
     ov_meta = NULL, ov_meta_off = ov_meta_size = ov_end = 0;
@@ -388,6 +393,82 @@ static void add_new_files(const uint64_t *h, const uint8_t *dmeta, uint64_t dsz,
     free(nf);
 }
 
+// A zstd frame holding n bytes as they are - raw blocks of at most 128 KB, nothing compressed: the game's
+// decompressor reads it as it reads its own files (each a zstd frame)
+static uint8_t *zstd_stored(const uint8_t *src, size_t n, size_t *out_n) {
+    size_t nblocks = n ? (n + 131071) / 131072 : 1;
+    uint8_t *f = malloc(9 + nblocks * 3 + n), *p = f;
+    if (!f) return NULL;
+    uint32_t magic = 0xFD2FB528u, cs = (uint32_t)n;
+    memcpy(p, &magic, 4), p += 4;
+    *p++ = 0xA0;  // (frame header: one segment, a 4-byte content size; no checksum, no dictionary)
+    memcpy(p, &cs, 4), p += 4;
+    size_t done = 0;
+    do {
+        size_t b = n - done < 131072 ? n - done : 131072;
+        uint32_t h = (uint32_t)(b << 3) | (done + b == n ? 1u : 0u);  // (a raw block; the last one marked)
+        p[0] = (uint8_t)h, p[1] = (uint8_t)(h >> 8), p[2] = (uint8_t)(h >> 16), p += 3;
+        memcpy(p, src + done, b), p += b, done += b;
+    } while (done < n);
+    *out_n = (size_t)(p - f);
+    return f;
+}
+
+// Built-in changes to the game's files (runtime/hle/game.c rt_file_changes: the 60 FPS mod's battle timings), from
+// the game's own file: decompressed, each word checked against what it was and changed, served (zstd_stored) in its
+// place past the end of the image as a mod's file is. A mod that replaces the file has it its way; a file that isn't
+// as expected (another version) is left alone.
+static void builtin_file_changes(const uint8_t *fmeta, uint64_t fsz, uint64_t foff) {
+    for (int i = 0; i < rom_nfiles && nbuiltin < 8; i++) {
+        const RtWordChange *ch;
+        int nch = rt_file_changes(rom_files[i].path, &ch);
+        if (!nch) continue;
+        if (ov_meta && memcmp(ov_meta + rom_files[i].meta + 8, fmeta + rom_files[i].meta + 8, 16)) {
+            LOG("[fs] %s: a mod replaces it - its own changes kept, not the built-in ones\n", rom_files[i].path);
+            continue;
+        }
+        uint64_t zn = rom_files[i].size;
+        uint8_t *z = malloc(zn ? zn : 1), *d = NULL;
+        unsigned long long n = 0;
+        bool ok = z && base_pread(z, zn, rom_files[i].off) == (ssize_t)zn;
+        if (ok) n = ZSTD_getFrameContentSize(z, zn);
+        ok = ok && n != ZSTD_CONTENTSIZE_UNKNOWN && n != ZSTD_CONTENTSIZE_ERROR && n && n < (64ull << 20) &&
+             (d = malloc((size_t)n)) && ZSTD_decompress(d, (size_t)n, z, zn) == n;
+        for (int k = 0; ok && k < nch; k++) {
+            uint32_t w;
+            if (ch[k].off + 4 > n) { ok = false; break; }
+            memcpy(&w, d + ch[k].off, 4);
+            if (w != ch[k].was) ok = false;
+        }
+        free(z);
+        if (!ok) {
+            LOG("[fs] %s: not as the built-in change expects it - left as it is\n", rom_files[i].path);
+            free(d);
+            continue;
+        }
+        for (int k = 0; k < nch; k++) memcpy(d + ch[k].off, &ch[k].now, 4);
+        size_t fn = 0;
+        uint8_t *f = zstd_stored(d, (size_t)n, &fn);
+        free(d);
+        if (!f) continue;
+        if (!ov_meta) {
+            ov_meta = malloc(fsz);
+            memcpy(ov_meta, fmeta, fsz);
+            ov_meta_off = foff;
+            ov_meta_size = fsz;
+            ov_end = (base_size() + 0xF) & ~0xFull;
+        }
+        uint64_t rel = ov_end - rom_data_off, size = fn;
+        memcpy(ov_meta + rom_files[i].meta + 8, &rel, 8);
+        memcpy(ov_meta + rom_files[i].meta + 0x10, &size, 8);
+        if (ov_n == ov_cap) { ov_cap = ov_cap ? ov_cap * 2 : 256; ov = realloc(ov, sizeof *ov * ov_cap); }
+        ov[ov_n++] = (Overlay){ov_end, size, NULL, -1, f};
+        builtin_blob[nbuiltin++] = f;
+        ov_end = (ov_end + size + 0xF) & ~0xFull;
+        LOG("[fs] %s: %d built-in changes (%llu bytes)\n", rom_files[i].path, nch, (unsigned long long)n);
+    }
+}
+
 static void rom_index(void) {
     uint64_t h[10];
     if (base_pread(h, sizeof h, 0) != (ssize_t)sizeof h) return;
@@ -447,6 +528,7 @@ static void rom_index(void) {
         ov_end = (ov_end + size + 0xF) & ~0xFull;
     }
     if (ov_n) LOG("[fs] overlay: %d romfs files replaced\n", ov_n);
+    builtin_file_changes(fmeta, fsz, foff);
     if (ov_meta) { patches[npatches++] = (Patch){ov_meta_off, ov_meta_size, ov_meta}; }
     add_new_files(h, dmeta, dsz, fsz);
     for (int k = 0; k < ov_nroots; k++) mods_note_romfs(ov_name[k], ov_rep[k], ov_add[k], ov_cov[k]);

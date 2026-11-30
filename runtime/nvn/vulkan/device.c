@@ -557,6 +557,8 @@ static void create_device(void) {
     b->geometryShader = h->geometryShader;
     g_vk.geometry = h->geometryShader;
     b->shaderClipDistance = h->shaderClipDistance;
+    b->logicOp = h->logicOp;
+    g_vk.logic_op = h->logicOp;
     g_vk.clip_distance = h->shaderClipDistance;
     b->shaderStorageImageWriteWithoutFormat = h->shaderStorageImageWriteWithoutFormat;  // (SUST: images of any format)
     if (fsr_feat) {  // (AMD FSR 3 / 4)

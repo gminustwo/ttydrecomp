@@ -2684,7 +2684,7 @@ static void build_pipeline(void *arg) {
     VkPipelineDepthStencilStateCreateInfo ds = {.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
     VkPipelineColorBlendAttachmentState cba[8] = {0};
     for (uint32_t i = 0; i < k->ncolor; i++) {
-        cba[i].colorWriteMask = k->write_mask[i];
+        cba[i].colorWriteMask = k->write_mask[i] & 0xF;
         if ((k->blend_on >> i) & 1) {
             const uint8_t *b = k->blend[i];
             cba[i].blendEnable = VK_TRUE;
@@ -2698,6 +2698,8 @@ static void build_pipeline(void *arg) {
     }
     VkPipelineColorBlendStateCreateInfo cb = {.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
                                               .attachmentCount = k->ncolor, .pAttachments = cba};
+    uint32_t lop = (k->write_mask[0] >> 8) & 0x1F;  // (the color state's logic op + 1: draw_)
+    if (lop) cb.logicOpEnable = VK_TRUE, cb.logicOp = (VkLogicOp)(lop - 1);
     VkPipelineDynamicStateCreateInfo dy = {.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
                                            .dynamicStateCount = NDYN, .pDynamicStates = DYN};
     if (!g_vk.eds) {  // (the draw's state, baked in: DynKey. compat.c leaves those states out of dy)
@@ -2867,7 +2869,7 @@ void vk_shader_record_counts(int *progs, int *pipes) {
 static bool pipe_fits(const PipeKey *k, const Prog *p) {
     if (k->attr_mask != p->vi->attr_mask) return false;
     for (uint32_t i = 0; i < k->ncolor && i < 8; i++)
-        if (k->write_mask[i] && !((p->fi->out_mask >> (i * 4)) & 0xF)) return false;
+        if ((k->write_mask[i] & 0xF) && !((p->fi->out_mask >> (i * 4)) & 0xF)) return false;
     return true;
 }
 
@@ -4602,11 +4604,30 @@ void vc_flush(void) {
     }
     prof_vc_scan_ns += SDL_GetTicksNS() - t0;
     VkCommandBuffer cb = vk_upload_cmd();
+    // (debug) LARECOMP_VC_CHECK=1: each cached page's contents hashed when copied in; a page that changed although
+    // write tracking calls it clean is logged (a write the cache missed: the GPU's, or an untracked CPU one)
+    static int check = -1;
+    static uint64_t *page_hash;
+    static int nlog;
+    if (check < 0) {
+        check = getenv("LARECOMP_VC_CHECK") != NULL;
+        if (check) page_hash = calloc(HEAP_MAX / VC_PAGE, sizeof *page_hash);
+    }
     for (int i = 0; i < vc_npend; i++) {
         VcEnt *e = &vc_tab[vc_pend[i]];
         VkBufferCopy cp[64];
         int nc = 0;
         for (uint64_t p = e->lo / VC_PAGE; p < e->hi / VC_PAGE; p++) {
+            if (check && page_hash) {
+                uint64_t h = hash_words(0xcbf29ce484222325ull, (const void *)(uintptr_t)(HEAP_BASE + p * VC_PAGE), VC_PAGE);
+                if (e->gen && vc_page_gen[p] <= e->gen && page_hash[p] && h != page_hash[p] && nlog < 200) {
+                    nlog++;
+                    LOG("[vc] frame %llu: page %llx changed with no tracked write (cached range %llx+%llx)\n",
+                        (unsigned long long)renderer_present_count(), (unsigned long long)(HEAP_BASE + p * VC_PAGE),
+                        (unsigned long long)(HEAP_BASE + e->lo), (unsigned long long)(e->hi - e->lo));
+                }
+                page_hash[p] = h;
+            }
             if (e->gen && vc_page_gen[p] <= e->gen) continue;
             uint64_t o = p * VC_PAGE;
             if (nc && cp[nc - 1].srcOffset + cp[nc - 1].size == o - gmem_base) { cp[nc - 1].size += VC_PAGE; continue; }
@@ -5984,6 +6005,20 @@ static void draw_(CmdRec *r, bool indexed) {
         if (((st.color_state[0] >> i) & 1) && !rt_kind(st.rt.color[i]->format) && k.write_mask[i]) {
             k.blend_on |= (uint8_t)(1u << i);
             memcpy(k.blend[i], st.blend[i], 8);
+        }
+    }
+    // The color state's logic op (nvnColorStateSetLogicOp; NVN numbers them as Vulkan does, 3 = copy, the default):
+    // TTYD builds its per-tile light masks by OR-ing each light's bit into a small integer target (the lighting
+    // compute shader then skips a light in tiles without its bit). Drawn as copies, each light volume erased the bits
+    // of those under it, and lamps were cut off along stair-stepped tile edges (Glitz Pit's hallway). Kept in
+    // write_mask[0] bits 8-12 as op + 1, so pipelines recorded before it (0 there) stay as they were.
+    if (st.color_state[1] != 3 && st.color_state[1] < 16 && g_vk.logic_op && k.ncolor && st.rt.color[0]) {
+        k.write_mask[0] |= (uint32_t)(st.color_state[1] + 1) << 8;
+        static uint16_t seen;
+        if (!(seen & (1u << st.color_state[1]))) {
+            seen |= (uint16_t)(1u << st.color_state[1]);
+            LOG("[vk] logic op %u, first on a %ux%u target (format %#x)\n", st.color_state[1], st.rt.color[0]->width,
+                st.rt.color[0]->height, st.rt.color[0]->format);
         }
     }
     k.a2c = st.ms[0xC] != 0;

@@ -34,7 +34,9 @@ Settings g_settings = {
     .deadzone = {0.05f, 0.05f},
     .movie_audio = true,
     .show_fps = false,
-    .frame_rate = 60,
+    .frame_rate = 30,
+    .color_filter = true,
+    .sharpening = true,
     .vsync = true,
     .hint_on_l3 = true,
     .crosshair = true,
@@ -224,11 +226,22 @@ void settings_load(void) {
             g_settings.straight_deg = atoi(val) < 0 ? 0 : atoi(val) > STRAIGHT_MAX ? STRAIGHT_MAX : atoi(val);
         else if (!strcmp(key, "movie_audio")) g_settings.movie_audio = atoi(val) != 0;
         else if (!strcmp(key, "show_fps")) g_settings.show_fps = atoi(val) != 0;
+        else if (!strcmp(key, "game_fps")) g_settings.frame_rate = atoi(val) == 60 ? 60 : 30;
         else if (!strcmp(key, "frame_rate")) {
+            // (before 2026-11-29 the presenting rate, the game running at half of it: 30 and 60 kept the game's speed
+            // - 30 is its own now - and 90 or 120 sped it up, which the 60 FPS mod now does properly)
             int r = atoi(val);
-            g_settings.frame_rate = r == 120 || r == 90 || r == 30 ? r : r == 0 ? 120 : 60;  // (0: Uncapped, gone since 2026-10-27)
+            g_settings.frame_rate = r == 90 || r == 120 || r == 0 ? 60 : 30;
         }
+        else if (!strcmp(key, "mod_lod")) g_settings.mod_lod = atoi(val) != 0;
+        else if (!strcmp(key, "mod_light_fix")) g_settings.mod_light_fix = atoi(val) != 0;
+        else if (!strcmp(key, "color_filter")) g_settings.color_filter = atoi(val) != 0;
+        else if (!strcmp(key, "sharpening")) g_settings.sharpening = atoi(val) != 0;
+        else if (!strcmp(key, "fast_text")) g_settings.fast_text = atoi(val) != 0;
+        else if (!strcmp(key, "easy_superguard")) g_settings.easy_superguard = atoi(val) != 0;
+        else if (!strcmp(key, "cheat_999")) g_settings.cheat_999 = atoi(val) != 0;
         else if (!strcmp(key, "vsync")) g_settings.vsync = atoi(val) != 0;
+
         else if (!strcmp(key, "preload_shaders")) g_settings.preload_shaders = atoi(val) != 0;
         else if (!strcmp(key, "texture_mods")) g_settings.texture_mods = atoi(val) != 0;
         else if (!strcmp(key, "dump_textures")) g_settings.dump_textures = atoi(val) != 0;
@@ -393,7 +406,11 @@ static void write_settings(void *o) {
     put(o, "left_stick_straight = %d\n", g_settings.straight_deg);
     put(o, "movie_audio = %d\n", g_settings.movie_audio);
     put(o, "show_fps = %d\n", g_settings.show_fps);
-    put(o, "frame_rate = %d\n", g_settings.frame_rate);
+    put(o, "game_fps = %d\n", g_settings.frame_rate);
+    put(o, "mod_lod = %d\nmod_light_fix = %d\ncolor_filter = %d\nsharpening = %d\n", g_settings.mod_lod,
+        g_settings.mod_light_fix, g_settings.color_filter, g_settings.sharpening);
+    put(o, "fast_text = %d\neasy_superguard = %d\ncheat_999 = %d\n", g_settings.fast_text, g_settings.easy_superguard,
+        g_settings.cheat_999);
     put(o, "vsync = %d\n", g_settings.vsync);
     put(o, "preload_shaders = %d\n", g_settings.preload_shaders);
     put(o, "texture_mods = %d\ndump_textures = %d\n", g_settings.texture_mods, g_settings.dump_textures);
