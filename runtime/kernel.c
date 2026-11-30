@@ -860,6 +860,9 @@ static void svc_impl(Cpu *c, uint32_t imm, uint64_t pc) {
         case 4: v = HEAP_BASE; break;
         case 5: v = HEAP_REGION_SIZE; break;
         case 6: case 21: v = 0xCD500000ull; break;  // application memory (3.2 GB, as on hardware)
+        // (Eden's 6 / 8 GB Memory Layout tried 2026-11-29: the allocator then spreads the game's memory past 4 GB,
+        // further than shaders can reach - their global memory is one storage buffer binding, at most 4 GB on
+        // NVIDIA - and the characters' textures read as zero: black silhouettes. Needs 64-bit buffer addresses.)
         case 7: case 22: v = heap_size + 0x4000000; break;
         case 8: v = 0; break;
         case 9: v = 0; break;

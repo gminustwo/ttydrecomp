@@ -6889,8 +6889,8 @@ static VkPipelineLayout post_layout;
 static VkDescriptorSetLayout post_set_layout;
 
 static VkPipeline post_pipeline(const char *fs, VkFormat fmt) {
-    static struct { const char *fs; VkFormat f; VkPipeline p; } cache[16];
-    for (int i = 0; i < 16; i++) if (cache[i].p && cache[i].fs == fs && cache[i].f == fmt) return cache[i].p;
+    static struct { const char *fs; VkFormat f; VkPipeline p; } cache[32];
+    for (int i = 0; i < 32; i++) if (cache[i].p && cache[i].fs == fs && cache[i].f == fmt) return cache[i].p;
     if (!post_layout) {
         VkDescriptorSetLayoutBinding b[3];
         for (uint32_t i = 0; i < 3; i++)
@@ -6929,14 +6929,14 @@ static VkPipeline post_pipeline(const char *fs, VkFormat fmt) {
                                        .pColorBlendState = &cb, .pDynamicState = &dy, .layout = post_layout};
     VkPipeline p;
     VK_CHECK(vkCreateGraphicsPipelines(g_vk.dev, g_vk.pcache, 1, &pi, NULL, &p));
-    for (int i = 0; i < 16; i++) if (!cache[i].p) { cache[i].fs = fs; cache[i].f = fmt; cache[i].p = p; break; }
+    for (int i = 0; i < 32; i++) if (!cache[i].p) { cache[i].fs = fs; cache[i].f = fmt; cache[i].p = p; break; }
     return p;
 }
 
 // Post image `i` at w x h (RGBA8; an HDR frame's, RGBA16F; kept until the size changes). 0, 1: SMAA edges /
 // weights, 2: SMAA output, 3, 4: FSR EASU / RCAS, 5: the game's image as PQ (an HDR frame's, hdr_encode).
 static TexBackend *post_image(int i, uint32_t w, uint32_t h) {
-    static TexBackend img[6];
+    static TexBackend img[8];  // (6, 7: post_resample's two passes)
     TexBackend *d = &img[i];
     VkFormat fmt = vk_hdr_frame() ? VK_FORMAT_R16G16B16A16_SFLOAT : VK_FORMAT_R8G8B8A8_UNORM;
     if (d->image && (d->width != w || d->height != h || d->format != fmt)) {
@@ -7027,6 +7027,34 @@ static void post_pass_pc(VkCommandBuffer cb, const char *fs, const VkImageView *
 static void post_pass(VkCommandBuffer cb, const char *fs, const VkImageView *srcs, int n, TexBackend *dst, const float pc[8],
                       bool clear) {
     post_pass_pc(cb, fs, srcs, n, dst, pc, 8, clear);
+}
+
+// Video tab "Window filter" (Eden's Window Adapting Filters, but FSR): the image `v` (sw x sh) resampled to ow x oh in
+// two passes (resample.frag: across, then down), into post images 6 and 7. Downscaling (an internal resolution
+// above the window's: supersampling) widens the kernel, so each output pixel averages what it covers.
+static VkImageView post_resample(VkCommandBuffer cb, VkImageView v, uint32_t sw, uint32_t sh, uint32_t ow, uint32_t oh, int up) {
+    float f = 1, B = 0, C = 0, rad = 1;
+    switch (up) {
+    case UPSCALE_NEAREST: f = 0, rad = 1; break;
+    case UPSCALE_BICUBIC: f = 2, B = 0, C = 0.5f, rad = 2; break;          // (Catmull-Rom)
+    case UPSCALE_ZERO_TANGENT: f = 2, B = 0, C = 0, rad = 2; break;        // (Hermite, flat at the samples)
+    case UPSCALE_BSPLINE: f = 2, B = 1, C = 0, rad = 2; break;             // (smoothest, no overshoot)
+    case UPSCALE_MITCHELL: f = 2, B = 1.0f / 3, C = 1.0f / 3, rad = 2; break;
+    case UPSCALE_SPLINE16: f = 3, rad = 2; break;
+    case UPSCALE_GAUSSIAN: f = 4, rad = 2; break;
+    case UPSCALE_LANCZOS: f = 5, rad = 3; break;
+    case UPSCALE_AREA: f = 6, rad = 1; break;
+    default: f = 1, rad = 1; break;  // (bilinear: the tent)
+    }
+    float sx = (float)sw / ow, sy = (float)sh / oh;
+    TexBackend *h = post_image(6, ow, sh), *o = post_image(7, ow, oh);
+    float px[8] = {0, f, sx, f == 6 ? 0.5f * sx + 1 : rad * fmaxf(sx, 1), (float)sw, (float)sh, B, C};
+    VkImageView in[3] = {v};
+    post_pass(cb, "resample.frag", in, 1, h, px, false);
+    float py[8] = {1, f, sy, f == 6 ? 0.5f * sy + 1 : rad * fmaxf(sy, 1), (float)ow, (float)sh, B, C};
+    VkImageView in2[3] = {post_view(h)};
+    post_pass(cb, "resample.frag", in2, 1, o, py, false);
+    return post_view(o);
 }
 
 // What a game image's texels are, for an HDR frame (present_hdr.frag / hdr_encode.frag): linear light (floating
@@ -7248,11 +7276,17 @@ static VkImageView post_process(VkCommandBuffer cb, TexBackend *b, double ow_d, 
     TexBackend *dsrc = tk && b->samples == 1 && b->width >= 64 && b->height >= 64 && ow >= b->width && oh >= b->height
                            ? dlss_depth_for(b) : NULL;
     bool dlss = dsrc != NULL;  // (any temporal upscaler: tk says which)
-    bool smaa = g_settings.antialias == AA_SMAA && !dlss;
-    bool fsr = g_settings.upscaler != UPSCALE_BILINEAR && !dlss && (ow > b->width + 1 || oh > b->height + 1);  // (FSR 1: an upscale only)
+    bool smaa = g_settings.antialias == AA_SMAA && !dlss, fxaa = g_settings.antialias == AA_FXAA && !dlss;
+    // the Window filter: FSR 1 (also for FSR 3 / 4 where they don't take the frame) scales up only - down, Area; the
+    // others resample both ways; bilinear is the window's own draw
+    int up = g_settings.upscaler;
+    bool fsr_up = up == UPSCALE_FSR1 || up == UPSCALE_FSR3 || up == UPSCALE_FSR4;
+    bool bigger = ow > b->width + 1 || oh > b->height + 1, other = ow + 1 < b->width || oh + 1 < b->height || bigger;
+    bool fsr = fsr_up && !dlss && bigger;  // (FSR 1: an upscale only)
+    bool rs = !dlss && !fsr && other && up != UPSCALE_BILINEAR;
     *pq = false;
     if (dlss && dl.kind != tk) dl.had = false;  // (another upscaler's history)
-    if (!smaa && !fsr && !dlss) {
+    if (!smaa && !fxaa && !fsr && !rs && !dlss) {
         dl.had = false;
         dlss_frame_end(b, ow, oh);
         return v;
@@ -7295,9 +7329,10 @@ static VkImageView post_process(VkCommandBuffer cb, TexBackend *b, double ow_d, 
         bool ok = tk == 1 ? dlss_evaluate(&ev) : fsr_evaluate(tk, &ev, cs, re ? (void *)re->image : NULL, re ? (uint32_t)re->format : 0);
         dl.broken = !ok;  // (no jitter while it can't run: the upscaler tries again, the image stays still)
         if (ok) { v = post_view(o); dl.had = true; dl.kind = tk; }
-        else {  // (the game image goes on as without it: FSR 1 for an upscale)
+        else {  // (the game image goes on as without it: the Window filter)
             dl.had = false;
-            fsr = g_settings.upscaler != UPSCALE_BILINEAR && (ow > b->width + 1 || oh > b->height + 1);
+            fsr = fsr_up && bigger;
+            rs = !fsr && other && up != UPSCALE_BILINEAR;
         }
     } else dl.had = false;
     if (smaa) {  // SMAA 1x: luma edges -> blending weights -> neighbourhood blending
@@ -7313,13 +7348,23 @@ static VkImageView post_process(VkCommandBuffer cb, TexBackend *b, double ow_d, 
         post_pass(cb, "smaa_blend.frag", bi, 2, out, m, false);
         v = post_view(out);
     }
+    if (fxaa) {  // FXAA: one pass at the image's size
+        float m[8] = {1.0f / b->width, 1.0f / b->height};
+        TexBackend *out = post_image(2, b->width, b->height);
+        VkImageView in[3] = {v};
+        post_pass(cb, "fxaa.frag", in, 1, out, m, false);
+        v = post_view(out);
+    }
+    if (rs) v = post_resample(cb, v, b->width, b->height, ow, oh, fsr_up ? UPSCALE_AREA : up);
     if (fsr) {
         float iw = (float)b->width, ih = (float)b->height;
         TexBackend *e = post_image(3, ow, oh), *r = post_image(4, ow, oh);
         float pe[8] = {iw / ow, ih / oh, 0.5f * iw / ow - 0.5f, 0.5f * ih / oh - 0.5f, iw, ih};
         VkImageView ei[3] = {v};
         post_pass(cb, "easu.frag", ei, 1, e, pe, false);
-        float pr[8] = {exp2f(-0.2f), 0, 0, 0, (float)ow, (float)oh};  // (sharpness 0.2 stops: AMD's default)
+        // (Video tab "FSR sharpness": 100% = 0 stops, the most; 90% = 0.2, AMD's default; 0% = 2 stops)
+        float stops = 2.0f * (100 - g_settings.fsr_sharpness) / 100.0f;
+        float pr[8] = {exp2f(-stops), 0, 0, 0, (float)ow, (float)oh};
         VkImageView ri_[3] = {post_view(e)};
         post_pass(cb, "rcas.frag", ri_, 1, r, pr, false);
         v = post_view(r);
@@ -7328,12 +7373,14 @@ static VkImageView post_process(VkCommandBuffer cb, TexBackend *b, double ow_d, 
     vk_frame_resume();
     {
         static uint32_t piw, pih, pow_, poh;
-        static int psm = -1, pfs = -1, pdl = -1;
-        int udl = dlss ? tk : 0;
-        if (b->width != piw || b->height != pih || ow != pow_ || oh != poh || smaa != psm || fsr != pfs || udl != pdl)
-            LOG("[post] %ux%u%s%s%s -> %ux%u\n", b->width, b->height, smaa ? " smaa" : "", fsr ? " fsr1" : "",
-                udl == 1 ? " dlss" : udl == 3 ? " fsr3" : udl == 4 ? " fsr4" : "", ow, oh);
-        piw = b->width; pih = b->height; pow_ = ow; poh = oh; psm = smaa; pfs = fsr; pdl = udl;
+        static int psm = -1, pfs = -1, pdl = -1, pfx = -1, prs = -1;
+        int udl = dlss ? tk : 0, urs = rs ? (fsr_up ? UPSCALE_AREA : up) : -1;
+        if (b->width != piw || b->height != pih || ow != pow_ || oh != poh || smaa != psm || fsr != pfs || udl != pdl ||
+            fxaa != pfx || urs != prs)
+            LOG("[post] %ux%u%s%s%s%s -> %ux%u%s\n", b->width, b->height, smaa ? " smaa" : "", fxaa ? " fxaa" : "",
+                fsr ? " fsr1" : "", udl == 1 ? " dlss" : udl == 3 ? " fsr3" : udl == 4 ? " fsr4" : "", ow, oh,
+                urs >= 0 ? " (window filter resample)" : "");
+        piw = b->width; pih = b->height; pow_ = ow; poh = oh; psm = smaa; pfs = fsr; pdl = udl; pfx = fxaa; prs = urs;
     }
     dlss_frame_end(b, ow, oh);
     return v;

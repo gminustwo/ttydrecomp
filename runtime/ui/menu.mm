@@ -550,10 +550,6 @@ static void tab_display(void) {
             g_settings.frame_rate = i ? 60 : 30;
     }
     // (runtime/nvn/vulkan/device.c present_mode; the swapchain is remade on a change)
-    opt_toggle("V-Sync", &g_settings.vsync, true,
-               "On: no tearing - the screen only ever shows whole frames.\n\nOff: each frame goes to the screen "
-               "the moment it's done - a little less input lag, but tearing (a line across the image where two "
-               "frames meet).");
     if (PRIME_OPTIONS) {  // (HDR's highlights come from patching Prime's tonemapper, hdr.c hdr_patch_tonemap: TTYD's
                           // isn't patched yet, so HDR would show the ordinary picture)
         opt_section("HDR");
@@ -615,21 +611,6 @@ static void tab_display(void) {
                "The game's own sharpening of the picture. Off: Fl4sh's Disabled Sharpening Filter - softer, without "
                "the sharpening's halos.");
     opt_section("Rendering");
-#ifdef VKGL
-    {   // the graphics API (runtime/nvn/vulkan/device.c choose_api), from the next start
-        static const char *api[3] = {"Auto", "Vulkan", "OpenGL"};
-        static const int api_v[3] = {RENDERER_AUTO, RENDERER_VULKAN, RENDERER_OPENGL};
-        int ai = 0;
-        for (int i = 0; i < 3; i++) if (api_v[i] == g_settings.renderer) ai = i;
-        char d[700];
-        snprintf(d, sizeof d,
-                 "How TTYDRecomp talks to your graphics card. Vulkan runs best and has every feature. OpenGL is for "
-                 "graphics cards and drivers without Vulkan (such as the GeForce GTX 400 / 500 series): it runs the "
-                 "same game, without HDR, NVIDIA DLSS or AMD FSR 3 / 4, and needs OpenGL 4.5. Auto: Vulkan where it "
-                 "works, else OpenGL.\n\nApplies the next time TTYDRecomp starts.\n\nIn use: %s", vk_api_status());
-        if (opt_choice("Graphics API", &ai, api, 3, 0, d)) g_settings.renderer = api_v[ai];
-    }
-#endif
     // display order -> RES_* (the ini / enum order predates the menu order)
     // (Match display in the middle: left from it 75% / 50% / 25%, right Dynamic then the fixed heights; user
     // 2026-10-11 in LAS Recomp. MPR's own image is 1600 x 900, so LAS's "1x-4x" of 1080p became heights: 4K asked
@@ -678,25 +659,34 @@ static void tab_display(void) {
     // take over from the anti-aliasing below too, and work at Match display (anti-aliasing only, like DLAA)
     bool fsr_t = false;  // (FSR 3 / 4 takes the frames)
     bool fsr_any = false;  // (FSR 3 or 4 runs on this GPU: the SMAA row points to it, issue #122)
-    {
-        const char *ups[4];
-        int upv[4], nu = 0;
+    {   // (Eden's Window Adapting Filters: exec.c post_resample; FSR 1's own passes; FSR 3 / 4 where they run)
+        const char *ups[16];
+        int upv[16], nu = 0;
         bool f3 = fsr_available(3), f4 = fsr_available(4);
         fsr_any = f3 || f4;
-        ups[nu] = "Bilinear", upv[nu++] = UPSCALE_BILINEAR;
-        ups[nu] = "AMD FSR 1", upv[nu++] = UPSCALE_FSR1;
+        static const struct { const char *n; int v; } base[] = {
+            {"Nearest neighbor", UPSCALE_NEAREST}, {"Bilinear", UPSCALE_BILINEAR}, {"Bicubic", UPSCALE_BICUBIC},
+            {"Zero-tangent", UPSCALE_ZERO_TANGENT}, {"B-spline", UPSCALE_BSPLINE}, {"Mitchell", UPSCALE_MITCHELL},
+            {"Spline16", UPSCALE_SPLINE16}, {"Gaussian", UPSCALE_GAUSSIAN}, {"Lanczos", UPSCALE_LANCZOS},
+            {"Area", UPSCALE_AREA}, {"AMD FSR 1", UPSCALE_FSR1}};
+        for (const auto &e : base) ups[nu] = e.n, upv[nu++] = e.v;
         if (f3) ups[nu] = "AMD FSR 3", upv[nu++] = UPSCALE_FSR3;
         if (f4) ups[nu] = "AMD FSR 4", upv[nu++] = UPSCALE_FSR4;
         int eff = g_settings.upscaler;  // (what runs: FSR 4 -> FSR 3 -> FSR 1 where one isn't there, as exec.c tu_kind)
         if (eff == UPSCALE_FSR4 && !f4) eff = UPSCALE_FSR3;
         if (eff == UPSCALE_FSR3 && !f3) eff = UPSCALE_FSR1;
-        int ui = 1;
+        int ui = 10, def = 10;  // (AMD FSR 1)
         for (int i = 0; i < nu; i++) if (upv[i] == eff) ui = i;
         fsr_t = !dl_on && (eff == UPSCALE_FSR3 || eff == UPSCALE_FSR4);
-        char udm[1800];
+        char udm[2600];
         size_t n = (size_t)snprintf(udm, sizeof udm,
-                 "How the image is scaled up to the window when it renders at a lower resolution. AMD FSR 1: "
-                 "edge-aware upscaling and sharpening, sharper. Bilinear: plain and soft.");
+                 "How the image is scaled to its place in the window - up from a lower internal resolution, or down "
+                 "from a higher one (supersampling: 4K or 8K on a smaller screen). Eden's Window Adapting Filters:\n\n"
+                 "Area: each pixel the average of what it covers - the cleanest for supersampling. Lanczos: sharp, "
+                 "a little ringing at hard edges. Bicubic, Spline16: sharp and smooth. Mitchell: balanced. B-spline, "
+                 "Gaussian: soft, no halos. Zero-tangent: smooth steps between pixels. Bilinear: plain. Nearest "
+                 "neighbor: blocky, every pixel kept as it is.\n\nAMD FSR 1: edge-aware upscaling and sharpening "
+                 "(scaling down, Area).");
         if (f3 && n < sizeof udm)
             n += (size_t)snprintf(udm + n, sizeof udm - n,
                  "\n\nAMD FSR 3: builds each frame from several rendered ones, so a lower internal resolution still "
@@ -716,52 +706,35 @@ static void tab_display(void) {
         if (dl_on) {
             if (n < sizeof udm) snprintf(udm + n, sizeof udm - n, "\n\nNot used while NVIDIA DLSS is on.");
             opt_disable_next();
-        } else if (g_settings.res_mode == RES_MATCH && !f3 && !f4) {  // (renders at the window's size: nothing to scale up)
+        } else if (g_settings.res_mode == RES_MATCH && !f3 && !f4) {  // (renders at the window's size: nothing to scale)
             if (n < sizeof udm)
                 snprintf(udm + n, sizeof udm - n, "\n\nNot used at Match display: the game already renders at your display's resolution.");
             opt_disable_next();
         } else if (g_settings.res_mode == RES_MATCH && n < sizeof udm) {
             snprintf(udm + n, sizeof udm - n, "\n\nAt Match display only FSR 3 / 4 do something: they anti-alias.");
         }
-        if (opt_choice("Upscaler", &ui, ups, nu, 1, udm)) g_settings.upscaler = upv[ui];
+        if (opt_choice("Window filter", &ui, ups, nu, def, udm)) g_settings.upscaler = upv[ui];
+        // (exec.c: RCAS after FSR 1's upscale - exp2(-stops), 100% = 0 stops)
+        if (dl_on || fsr_t || !(eff == UPSCALE_FSR1) || g_settings.res_mode == RES_MATCH) opt_disable_next();
+        opt_int("FSR sharpness", &g_settings.fsr_sharpness, 0, 100, 5, 90, "%d%%",
+                "How much AMD FSR 1 sharpens the upscaled image (Eden's FSR Sharpness). 100%: the most; 90%: AMD's "
+                "own; lower is softer, with fewer halos. Used when FSR 1 scales the image up.");
     }
     if (dl_on || fsr_t) opt_disable_next();
-    {   // (SMAA or nothing: a check box)
-        bool aa = g_settings.antialias == AA_SMAA;
-        char ad[640];
-        snprintf(ad, sizeof ad, "Smooths jagged edges of the game image before it is scaled to the window. SMAA finds the edges "
-                 "and blends only along them, so textures stay sharp. Most useful at a lower internal resolution.%s",
+    {   // (Off, FXAA, SMAA - Eden's Anti-Aliasing Method)
+        static const char *const aas[] = {"Off", "FXAA", "SMAA"};
+        static const int aav[] = {AA_OFF, AA_FXAA, AA_SMAA};
+        int aa = g_settings.antialias == AA_FXAA ? 1 : g_settings.antialias == AA_SMAA ? 2 : 0;
+        char ad[900];
+        snprintf(ad, sizeof ad, "Smooths jagged edges of the game image before it is scaled to the window (Eden's "
+                 "Anti-Aliasing Method). SMAA finds the edges and blends only along them, so textures stay sharp. FXAA: "
+                 "faster and softer - it smooths any contrast, a little of the texture detail too. Most useful at a "
+                 "lower internal resolution; with supersampling (4K / 8K on a smaller screen) edges are already "
+                 "smooth.%s",
                  dl_on ? "\n\nNot used while NVIDIA DLSS is on." : fsr_t ? "\n\nNot used while AMD FSR 3 / 4 is on: it anti-aliases." :
                  fsr_any ? "\n\nSmoother still, also in motion: AMD FSR 3 / 4 in Upscaler above. It builds each frame from "
                            "several rendered ones and replaces SMAA; at Match display it only anti-aliases." : "");
-        if (opt_toggle("Anti-aliasing (SMAA)", &aa, false, ad))
-            g_settings.antialias = aa ? AA_SMAA : AA_OFF;
-    }
-    {
-        static const char *const af[] = {"Game's own", "2x", "4x", "8x", "16x"};
-        static const int levels[] = {0, 2, 4, 8, 16};
-        int ai = 4;
-        for (int i = 0; i < 5; i++) if (levels[i] == g_settings.aniso) ai = i;
-        if (opt_choice("Texture filtering", &ai, af, 5, 4,
-                       "Anisotropic filtering: floors, walls and paths seen at a shallow angle stay sharp into the "
-                       "distance instead of blurring. 16x is the sharpest and costs next to nothing on a recent GPU. "
-                       "Game's own: the Switch's filtering.", false))
-            g_settings.aniso = levels[ai];
-    }
-    {   // (runtime/nvn/vulkan/exec.c: the shader record, vk_preload_start; the start screen waits for it on PLAY)
-        int progs, pipes;
-        vk_shader_record_counts(&progs, &pipes);
-        char d[900];
-        snprintf(d, sizeof d,
-                 "Builds the game's shaders while the start screen is up: everything you've already seen, and the "
-                 "shaders of the rest of the game that come with TTYDRecomp (their code read from your own game "
-                 "files). Without it, a shader is built the first time it's needed in a session, and whatever uses it "
-                 "is missing for a moment - the pop-in and hitch as you walk into a room.\n\nThe first start takes a "
-                 "while longer (a minute or more on a Steam Deck; B plays at once, the rest loads while you play), "
-                 "later ones a few seconds; it uses more memory, the frame rate stays the same. From the next start "
-                 "screen on.\n\nRecorded so far (on or off): %d shader programs, %d pipelines.",
-                 progs, pipes);
-        opt_toggle("Pre-load shaders", &g_settings.preload_shaders, false, d);
+        if (opt_choice("Anti-aliasing", &aa, aas, 3, 0, ad, false)) g_settings.antialias = aav[aa];
     }
     // (texture mods: the Mods tab; LAS Recomp's "Remove blur" and "Hide Hero Mode icon" are gone: Link's Awakening only)
     // Steam Deck presets (settings.c settings_steam_deck_preset; a Deck's first start takes the 30 fps one)
@@ -784,6 +757,82 @@ extern "C" bool motion_available(void);  // runtime/hle/motion.c
 extern "C" const char *motion_direct(void);
 
 // Gameplay: Metroid Prime's own options (runtime/hle/game.c, motion.c), live
+// The Advanced tab (Eden's Graphics > Advanced and Extras, where they mean something for a recompiled game): the
+// present mode, texture filtering, the GPU's clocks, the graphics API, shaders. (Not here: Eden's GPU / DMA
+// accuracy, extended dynamic state, reactive flushing and its other emulation switches - TTYDRecomp runs the game's
+// code itself, there's nothing to emulate there; Fast GPU Time - TTYD never times its GPU work, so a faster-looking
+// GPU changes nothing; Memory Layout - see runtime/kernel.c GetInfo 6.)
+static void tab_advanced(void) {
+    opt_begin("##advanced", ImGui::GetFontSize() / 34);
+    opt_section("Display");
+    {   // (runtime/nvn/vulkan/device.c present_mode; the swapchain is made again on a change)
+        static const char *const vm[] = {"Mailbox", "FIFO", "FIFO relaxed", "Off"};
+        int i = g_settings.vsync_mode & 3;
+        if (opt_choice("V-Sync", &i, vm, 4, VSYNC_MAILBOX,
+                       "How finished frames reach the screen (Eden's VSync Mode).\n\nMailbox: no tearing, and the "
+                       "game never waits for the screen - the newest frame is shown at each refresh. FIFO: no "
+                       "tearing, each frame queued for its refresh; if your desktop's compositor is slow or busy "
+                       "(screen capture, another busy window), the game can slow down with it. FIFO relaxed: as "
+                       "FIFO, but a frame that comes late is shown at once (a tear then, no stutter). Off: each frame "
+                       "goes to the screen the moment it's done - a little less input lag, but tearing (a line across "
+                       "the image where two frames meet).", false)) {
+            g_settings.vsync_mode = i;
+            g_settings.vsync = i != VSYNC_IMMEDIATE;
+        }
+    }
+    opt_section("Textures");
+    {
+        static const char *const af[] = {"Game's own", "2x", "4x", "8x", "16x"};
+        static const int levels[] = {0, 2, 4, 8, 16};
+        int ai = 4;
+        for (int i = 0; i < 5; i++) if (levels[i] == g_settings.aniso) ai = i;
+        if (opt_choice("Texture filtering", &ai, af, 5, 4,
+                       "Anisotropic filtering: floors, walls and paths seen at a shallow angle stay sharp into the "
+                       "distance instead of blurring. 16x is the sharpest and costs next to nothing on a recent GPU. "
+                       "Game's own: the Switch's filtering.", false))
+            g_settings.aniso = levels[ai];
+    }
+    opt_section("GPU");
+    opt_toggle("Force maximum GPU clocks", &g_settings.gpu_max_clocks, false,
+               "Keeps your graphics card at its top clocks (Eden's Force maximum clocks). A card lowers its clocks "
+               "when it has little to do and takes a moment to raise them again, so a frame after a light stretch "
+               "can come late - a small hitch. With this on, a tiny compute loop keeps it busy at the lowest "
+               "priority: steadier frame times, at the cost of power, heat and fan noise. Mostly worth it on "
+               "desktop cards; on a laptop or a Steam Deck it drains the battery.");
+    opt_section("Graphics card");
+#ifdef VKGL
+    {   // the graphics API (runtime/nvn/vulkan/device.c choose_api), from the next start
+        static const char *api[3] = {"Auto", "Vulkan", "OpenGL"};
+        static const int api_v[3] = {RENDERER_AUTO, RENDERER_VULKAN, RENDERER_OPENGL};
+        int ai = 0;
+        for (int i = 0; i < 3; i++) if (api_v[i] == g_settings.renderer) ai = i;
+        char d[700];
+        snprintf(d, sizeof d,
+                 "How TTYDRecomp talks to your graphics card. Vulkan runs best and has every feature. OpenGL is for "
+                 "graphics cards and drivers without Vulkan (such as the GeForce GTX 400 / 500 series): it runs the "
+                 "same game, without HDR, NVIDIA DLSS or AMD FSR 3 / 4, and needs OpenGL 4.5. Auto: Vulkan where it "
+                 "works, else OpenGL.\n\nApplies the next time TTYDRecomp starts.\n\nIn use: %s", vk_api_status());
+        if (opt_choice("Graphics API", &ai, api, 3, 0, d)) g_settings.renderer = api_v[ai];
+    }
+#endif
+    {   // (runtime/nvn/vulkan/exec.c: the shader record, vk_preload_start; the start screen waits for it on PLAY)
+        int progs, pipes;
+        vk_shader_record_counts(&progs, &pipes);
+        char d[900];
+        snprintf(d, sizeof d,
+                 "Builds the game's shaders while the start screen is up: everything you've already seen, and the "
+                 "shaders of the rest of the game that come with TTYDRecomp (their code read from your own game "
+                 "files). Without it, a shader is built the first time it's needed in a session, and whatever uses it "
+                 "is missing for a moment - the pop-in and hitch as you walk into a room.\n\nThe first start takes a "
+                 "while longer (a minute or more on a Steam Deck; B plays at once, the rest loads while you play), "
+                 "later ones a few seconds; it uses more memory, the frame rate stays the same. From the next start "
+                 "screen on.\n\nRecorded so far (on or off): %d shader programs, %d pipelines.",
+                 progs, pipes);
+        opt_toggle("Pre-load shaders", &g_settings.preload_shaders, false, d);
+    }
+    opt_end();
+}
+
 // The Gameplay and Cheats tabs for TTYD (the ones below are Metroid Prime's: PRIME_OPTIONS)
 static void tab_gameplay_ttyd(void) {
     opt_begin("##gameplay", ImGui::GetFontSize() / 34);
@@ -1810,10 +1859,10 @@ static void tabs_body(float scale, bool in_game, void (*prelaunch)(float)) {
     // (Mods, id 2: emulator mods and texture mods)
     // (Report a bug, id 10: runtime/report.c - a bug report to GitHub Issues with the log)
     // (Achievements, id 11, and Completion, id 12: runtime/ui/achievements_ui.mm)
-    static const char *names[] = {"Video", "Audio", "Mods", "", "", "Cheats", "Gameplay", "", "Controls", "Quit",
+    static const char *names[] = {"Video", "Audio", "Mods", "", "", "Cheats", "Gameplay", "Advanced", "Controls", "Quit",
                                   "Report a bug", "Achievements", "Completion"};
     // Gameplay, Video, Audio, Controls, Mods, Cheats, Achievements, Completion, Report a bug, Quit
-    static const int order[] = {6, 0, 1, 8, 2, 5, 11, 12, 10, 9};
+    static const int order[] = {6, 0, 7, 1, 8, 2, 5, 11, 12, 10, 9};  // (7, Advanced: was LAS Recomp's Cosmetics)
     for (int i : order)  // (Quit: in game only - the start screen has its own QUIT)
         if ((i != 9 || !prelaunch) && (PRIME_OPTIONS || (i != 11 && i != 12)))  // (TTYD's own Gameplay, Cheats)
             tabs[ntabs++] = {names[i], i, true};
@@ -1919,6 +1968,7 @@ static void tabs_body(float scale, bool in_game, void (*prelaunch)(float)) {
                 case 2: tab_mods(); break;
                 case 5: tab_cheats(); break;
                 case 6: tab_gameplay(); break;
+                case 7: tab_advanced(); break;
                 case 8: tab_about(); break;
                 case 9: tab_quit(scale, in_game); break;
                 case 10: tab_report(in_game); break;

@@ -532,6 +532,107 @@ static const char *builtin_src(const char *name, int *stage) {
                "  o = vec4((lobe * (b + d + f + h) + e) / (4.0 * lobe + 1.0), 1.0);\n"
                "}\n";
     }
+    // Video tab "Window filter" (exec.c post_resample): one direction of a separable resample (Eden's Window Adapting
+    // Filters). a = (direction 0 x / 1 y, filter, scale = source pixels per output pixel, radius in source pixels),
+    // b.xy = the source's size, b.zw = a BC cubic's B and C. Each output pixel's center maps onto the source; a
+    // downscale widens the kernel by the scale, so supersampling averages all the source pixels an output pixel covers.
+    // Filters: 0 nearest, 1 bilinear (tent), 2 BC cubic (B, C), 3 Spline16, 4 Gaussian, 5 Lanczos 3, 6 Area.
+    if (!strcmp(name, "resample.frag")) {
+        *stage = STAGE_FRAGMENT;
+        return "#version 450\n"
+               "layout(set = 0, binding = 0) uniform sampler2D t;\n"
+               "layout(push_constant) uniform P { vec4 a; vec4 b; } pc;\n"
+               "layout(location = 0) out vec4 o;\n"
+               "float bc(float x, float B, float C) {\n"
+               "  x = abs(x);\n"
+               "  if (x < 1.0) return ((12.0 - 9.0 * B - 6.0 * C) * x * x * x + (-18.0 + 12.0 * B + 6.0 * C) * x * x + (6.0 - 2.0 * B)) / 6.0;\n"
+               "  if (x < 2.0) return ((-B - 6.0 * C) * x * x * x + (6.0 * B + 30.0 * C) * x * x + (-12.0 * B - 48.0 * C) * x + (8.0 * B + 24.0 * C)) / 6.0;\n"
+               "  return 0.0;\n"
+               "}\n"
+               "float sinc(float x) { return abs(x) < 1e-5 ? 1.0 : sin(3.14159265 * x) / (3.14159265 * x); }\n"
+               "float kern(int f, float x) {\n"
+               "  float ax = abs(x);\n"
+               "  if (f == 1) return max(0.0, 1.0 - ax);\n"
+               "  if (f == 2) return bc(x, pc.b.z, pc.b.w);\n"
+               "  if (f == 3) {\n"
+               "    if (ax < 1.0) return ((ax - 1.8) * ax - 0.2) * ax + 1.0;\n"
+               "    if (ax < 2.0) { float y = ax - 1.0; return ((-1.0 / 3.0 * y + 0.8) * y - 7.0 / 15.0) * y; }\n"
+               "    return 0.0;\n"
+               "  }\n"
+               "  if (f == 4) return ax < 2.0 ? exp(-2.0 * x * x) : 0.0;\n"
+               "  if (f == 5) return ax < 3.0 ? sinc(x) * sinc(x / 3.0) : 0.0;\n"
+               "  return 0.0;\n"
+               "}\n"
+               "void main() {\n"
+               "  int dir = int(pc.a.x), f = int(pc.a.y);\n"
+               "  float scale = pc.a.z, rad = pc.a.w, k = max(scale, 1.0);\n"
+               "  ivec2 op = ivec2(gl_FragCoord.xy), n = ivec2(pc.b.xy);\n"
+               "  float s = (float(dir == 0 ? op.x : op.y) + 0.5) * scale;\n"
+               "  int lo = int(floor(s - rad)), hi = int(ceil(s + rad));\n"
+               "  vec4 acc = vec4(0.0);\n"
+               "  float ws = 0.0;\n"
+               "  for (int i = lo; i <= hi; i++) {\n"
+               "    float c = float(i) + 0.5, w;\n"
+               "    if (f == 6) w = max(0.0, min(s + 0.5 * scale, c + 0.5) - max(s - 0.5 * scale, c - 0.5));\n"
+               "    else if (f == 0) w = i == int(floor(s)) ? 1.0 : 0.0;\n"
+               "    else w = kern(f, (c - s) / k);\n"
+               "    if (w == 0.0) continue;\n"
+               "    ivec2 p = dir == 0 ? ivec2(clamp(i, 0, n.x - 1), op.y) : ivec2(op.x, clamp(i, 0, n.y - 1));\n"
+               "    acc += texelFetch(t, p, 0) * w;\n"
+               "    ws += w;\n"
+               "  }\n"
+               "  o = clamp(acc / max(ws, 1e-6), 0.0, 1.0);\n"
+               "}\n";
+    }
+    // Video tab "Anti-aliasing" FXAA (exec.c): fast approximate anti-aliasing at the game image's size. a.xy = 1 / size.
+    // A pixel on a luma edge (its neighbours' contrast past a threshold) is blended across the edge: the edge's
+    // direction from the 3x3 neighbourhood, its ends searched for along it, the pixel moved toward the edge by how
+    // near an end it is; subpixel aliasing blended by the neighbourhood's average.
+    if (!strcmp(name, "fxaa.frag")) {
+        *stage = STAGE_FRAGMENT;
+        return "#version 450\n"
+               "layout(set = 0, binding = 0) uniform sampler2D t;\n"
+               "layout(push_constant) uniform P { vec4 a; } pc;\n"
+               "layout(location = 0) out vec4 o;\n"
+               "float lum(vec2 uv) { return dot(texture(t, uv).rgb, vec3(0.299, 0.587, 0.114)); }\n"
+               "void main() {\n"
+               "  vec2 r = pc.a.xy, uv = gl_FragCoord.xy * r;\n"
+               "  vec4 cM = texture(t, uv);\n"
+               "  float lM = dot(cM.rgb, vec3(0.299, 0.587, 0.114));\n"
+               "  float lN = lum(uv + vec2(0, -r.y)), lS = lum(uv + vec2(0, r.y)), lE = lum(uv + vec2(r.x, 0)), lW = lum(uv + vec2(-r.x, 0));\n"
+               "  float lo = min(lM, min(min(lN, lS), min(lE, lW))), hi = max(lM, max(max(lN, lS), max(lE, lW))), rng = hi - lo;\n"
+               "  if (rng < max(0.0312, hi * 0.125)) { o = cM; return; }\n"
+               "  float lNW = lum(uv - r), lSE = lum(uv + r), lNE = lum(uv + vec2(r.x, -r.y)), lSW = lum(uv + vec2(-r.x, r.y));\n"
+               "  float eH = abs(lNW + lNE - 2.0 * lN) + 2.0 * abs(lW + lE - 2.0 * lM) + abs(lSW + lSE - 2.0 * lS);\n"
+               "  float eV = abs(lNW + lSW - 2.0 * lW) + 2.0 * abs(lN + lS - 2.0 * lM) + abs(lNE + lSE - 2.0 * lE);\n"
+               "  bool horz = eH >= eV;\n"
+               "  float l1 = horz ? lN : lW, l2 = horz ? lS : lE, g1 = l1 - lM, g2 = l2 - lM;\n"
+               "  bool steep1 = abs(g1) >= abs(g2);\n"
+               "  float gs = 0.25 * max(abs(g1), abs(g2)), step_ = horz ? r.y : r.x, lAvg;\n"
+               "  if (steep1) { step_ = -step_; lAvg = 0.5 * (l1 + lM); } else lAvg = 0.5 * (l2 + lM);\n"
+               "  vec2 cuv = uv + (horz ? vec2(0.0, 0.5 * step_) : vec2(0.5 * step_, 0.0));\n"
+               "  vec2 off = horz ? vec2(r.x, 0.0) : vec2(0.0, r.y);\n"
+               "  vec2 u1 = cuv - off, u2 = cuv + off;\n"
+               "  float e1 = lum(u1) - lAvg, e2 = lum(u2) - lAvg;\n"
+               "  bool d1 = abs(e1) >= gs, d2 = abs(e2) >= gs;\n"
+               "  const float q[10] = float[](1.0, 1.0, 1.0, 1.5, 2.0, 2.0, 2.0, 2.0, 4.0, 8.0);\n"
+               "  for (int i = 0; i < 10 && !(d1 && d2); i++) {\n"
+               "    if (!d1) { u1 -= off * q[i]; e1 = lum(u1) - lAvg; d1 = abs(e1) >= gs; }\n"
+               "    if (!d2) { u2 += off * q[i]; e2 = lum(u2) - lAvg; d2 = abs(e2) >= gs; }\n"
+               "  }\n"
+               "  float s1 = horz ? uv.x - u1.x : uv.y - u1.y, s2 = horz ? u2.x - uv.x : u2.y - uv.y;\n"
+               "  bool near1 = s1 < s2;\n"
+               "  float px = -min(s1, s2) / (s1 + s2) + 0.5;\n"
+               "  bool ok = ((near1 ? e1 : e2) < 0.0) != (lM < lAvg);\n"
+               "  float fo = ok ? px : 0.0;\n"
+               "  float a = (2.0 * (lN + lS + lE + lW) + lNW + lNE + lSW + lSE) / 12.0;\n"
+               "  float sp = clamp(abs(a - lM) / rng, 0.0, 1.0);\n"
+               "  sp = (-2.0 * sp + 3.0) * sp * sp;\n"
+               "  fo = max(fo, sp * sp * 0.75);\n"
+               "  vec2 fuv = uv + (horz ? vec2(0.0, fo * step_) : vec2(fo * step_, 0.0));\n"
+               "  o = vec4(texture(t, fuv).rgb, cM.a);\n"
+               "}\n";
+    }
     // ---- HDR output (hdr.c): the shared transfer functions, then the passes
 #define HDR_FUNCS                                                                                                 \
     "vec3 srgb_dec(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c)); }\n" \

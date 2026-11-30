@@ -573,6 +573,10 @@ static void create_device(void) {
                              .pQueueCreateInfos = &qi, .enabledExtensionCount = n_ext, .ppEnabledExtensionNames = ext};
 #undef COMPAT_OFF
     VK_CHECK(vkCreateDevice(g_vk.phys, &di, NULL, &g_vk.dev));
+    {   // (Advanced tab: the GPU's clocks held at their top - turbo.c, which follows the setting by itself)
+        extern void vk_turbo_start(void);
+        vk_turbo_start();
+    }
     vkGetDeviceQueue(g_vk.dev, g_vk.qfam, 0, &g_vk.queue);
     vk_compat_load();
     if (dlss_exts) dlss_init(g_vk.inst, g_vk.phys, g_vk.dev, (void *)vkGetInstanceProcAddr, (void *)vkGetDeviceProcAddr);
@@ -675,11 +679,15 @@ static VkPresentModeKHR present_mode(void) {
     // presentation engine: a throttled / captured / busy compositor slowed the whole game (4-21 fps with the GPU
     // mostly idle; mailbox: 60). No tearing. V-Sync off: IMMEDIATE, each frame shown when it's done (tearing), else
     // MAILBOX. FIFO where those aren't offered (it always is). LARECOMP_VK_PRESENT=fifo|immediate|mailbox to choose.
+    // (Advanced tab V-Sync, Eden's four: Mailbox - the default, FIFO, FIFO relaxed - late frames shown at once,
+    // tearing then - and Immediate, off)
     const char *e = getenv("LARECOMP_VK_PRESENT");
     VkPresentModeKHR want = VK_PRESENT_MODE_MAILBOX_KHR, then = VK_PRESENT_MODE_FIFO_KHR;
     if (e) want = !strcmp(e, "mailbox") ? VK_PRESENT_MODE_MAILBOX_KHR : !strcmp(e, "immediate") ? VK_PRESENT_MODE_IMMEDIATE_KHR
                                                                          : VK_PRESENT_MODE_FIFO_KHR;
-    else if (!g_settings.vsync) want = VK_PRESENT_MODE_IMMEDIATE_KHR, then = VK_PRESENT_MODE_MAILBOX_KHR;
+    else if (g_settings.vsync_mode == VSYNC_IMMEDIATE) want = VK_PRESENT_MODE_IMMEDIATE_KHR, then = VK_PRESENT_MODE_MAILBOX_KHR;
+    else if (g_settings.vsync_mode == VSYNC_FIFO) want = VK_PRESENT_MODE_FIFO_KHR;
+    else if (g_settings.vsync_mode == VSYNC_FIFO_RELAXED) want = VK_PRESENT_MODE_FIFO_RELAXED_KHR;
     uint32_t n = 0;
     vkGetPhysicalDeviceSurfacePresentModesKHR(g_vk.phys, g_vk.surface, &n, NULL);
     VkPresentModeKHR m[16];
@@ -707,7 +715,7 @@ static bool g_frame_wants_hdr;
 static bool hdr_wanted(void) { return g_frame_wants_hdr && g_vk.colorspace_ext; }
 
 // what create_swapchain chose from: V-Sync, HDR (a change makes a new swapchain: vk_frame_begin)
-static int present_key(void) { return g_settings.vsync | hdr_wanted() << 1; }
+static int present_key(void) { return (g_settings.vsync_mode & 3) | hdr_wanted() << 2; }
 static int sc_present_key = -1;
 
 static void create_swapchain(void) {
