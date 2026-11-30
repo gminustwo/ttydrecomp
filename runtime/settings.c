@@ -34,8 +34,11 @@ Settings g_settings = {
     .deadzone = {0.05f, 0.05f},
     .movie_audio = true,
     .show_fps = false,
-    .frame_rate = 60,
+    .frame_rate = 30,
+    .color_filter = true,
+    .sharpening = true,
     .vsync = true,
+    .vsync_mode = VSYNC_MAILBOX,
     .hint_on_l3 = true,
     .crosshair = true,
     .texture_mods = true,
@@ -43,6 +46,7 @@ Settings g_settings = {
     .hdr_paper = 200,
     .hdr_hud = 100,
     .upscaler = UPSCALE_FSR1,
+    .fsr_sharpness = 90,
     .gamecube = GC_LAYOUT_AUTO,
     .gc_prev_scheme = -1,
     .res_lines = 2160,
@@ -224,11 +228,31 @@ void settings_load(void) {
             g_settings.straight_deg = atoi(val) < 0 ? 0 : atoi(val) > STRAIGHT_MAX ? STRAIGHT_MAX : atoi(val);
         else if (!strcmp(key, "movie_audio")) g_settings.movie_audio = atoi(val) != 0;
         else if (!strcmp(key, "show_fps")) g_settings.show_fps = atoi(val) != 0;
+        else if (!strcmp(key, "game_fps")) g_settings.frame_rate = atoi(val) == 60 ? 60 : 30;
         else if (!strcmp(key, "frame_rate")) {
+            // (before 2026-11-29 the presenting rate, the game running at half of it: 30 and 60 kept the game's speed
+            // - 30 is its own now - and 90 or 120 sped it up, which the 60 FPS mod now does properly)
             int r = atoi(val);
-            g_settings.frame_rate = r == 120 || r == 90 || r == 30 ? r : r == 0 ? 120 : 60;  // (0: Uncapped, gone since 2026-10-27)
+            g_settings.frame_rate = r == 90 || r == 120 || r == 0 ? 60 : 30;
         }
-        else if (!strcmp(key, "vsync")) g_settings.vsync = atoi(val) != 0;
+        else if (!strcmp(key, "mod_lod")) g_settings.mod_lod = atoi(val) != 0;
+        else if (!strcmp(key, "mod_light_fix")) g_settings.mod_light_fix = atoi(val) != 0;
+        else if (!strcmp(key, "color_filter")) g_settings.color_filter = atoi(val) != 0;
+        else if (!strcmp(key, "sharpening")) g_settings.sharpening = atoi(val) != 0;
+        else if (!strcmp(key, "fast_text")) g_settings.fast_text = atoi(val) != 0;
+        else if (!strcmp(key, "easy_superguard")) g_settings.easy_superguard = atoi(val) != 0;
+        else if (!strcmp(key, "cheat_999")) g_settings.cheat_999 = atoi(val) != 0;
+        else if (!strcmp(key, "vsync")) {  // (before vsync_mode, which says more, when it's there)
+            g_settings.vsync = atoi(val) != 0;
+            g_settings.vsync_mode = g_settings.vsync ? VSYNC_MAILBOX : VSYNC_IMMEDIATE;
+        }
+        else if (!strcmp(key, "vsync_mode")) {
+            g_settings.vsync_mode = !strcmp(val, "fifo") ? VSYNC_FIFO : !strcmp(val, "fifo_relaxed") ? VSYNC_FIFO_RELAXED
+                                  : !strcmp(val, "immediate") ? VSYNC_IMMEDIATE : VSYNC_MAILBOX;
+            g_settings.vsync = g_settings.vsync_mode != VSYNC_IMMEDIATE;
+        }
+        else if (!strcmp(key, "gpu_max_clocks")) g_settings.gpu_max_clocks = atoi(val) != 0;
+
         else if (!strcmp(key, "preload_shaders")) g_settings.preload_shaders = atoi(val) != 0;
         else if (!strcmp(key, "texture_mods")) g_settings.texture_mods = atoi(val) != 0;
         else if (!strcmp(key, "dump_textures")) g_settings.dump_textures = atoi(val) != 0;
@@ -281,15 +305,22 @@ void settings_load(void) {
                 g_settings.res_lines = res_snap(unit == 'p' ? n : unit == 'k' ? n * 540 : n * 1080);
         }
         else if (!strcmp(key, "upscaler")) {  // (fsr1, LAS's metalfx; "dlss": an early DLSS build's, the checkbox now)
-            g_settings.upscaler = !strcmp(val, "bilinear") ? UPSCALE_BILINEAR : !strcmp(val, "fsr3") ? UPSCALE_FSR3
-                                : !strcmp(val, "fsr4") ? UPSCALE_FSR4 : UPSCALE_FSR1;
+            static const struct { const char *n; int v; } up[] = {
+                {"bilinear", UPSCALE_BILINEAR}, {"fsr3", UPSCALE_FSR3}, {"fsr4", UPSCALE_FSR4}, {"nearest", UPSCALE_NEAREST},
+                {"bicubic", UPSCALE_BICUBIC}, {"zero_tangent", UPSCALE_ZERO_TANGENT}, {"bspline", UPSCALE_BSPLINE},
+                {"mitchell", UPSCALE_MITCHELL}, {"spline16", UPSCALE_SPLINE16}, {"gaussian", UPSCALE_GAUSSIAN},
+                {"lanczos", UPSCALE_LANCZOS}, {"area", UPSCALE_AREA}};
+            g_settings.upscaler = UPSCALE_FSR1;
+            for (unsigned i = 0; i < sizeof up / sizeof up[0]; i++) if (!strcmp(val, up[i].n)) g_settings.upscaler = up[i].v;
             if (!strcmp(val, "dlss")) g_settings.dlss = true;
         }
         else if (!strcmp(key, "dlss")) g_settings.dlss = atoi(val) != 0;
         else if (!strcmp(key, "renderer"))
             g_settings.renderer = !strcmp(val, "vulkan") ? RENDERER_VULKAN : !strcmp(val, "opengl") ? RENDERER_OPENGL : RENDERER_AUTO;
         else if (!strcmp(key, "aniso")) { int a = atoi(val); g_settings.aniso = a >= 16 ? 16 : a >= 8 ? 8 : a >= 4 ? 4 : a >= 2 ? 2 : 0; }
-        else if (!strcmp(key, "antialias")) g_settings.antialias = !strcmp(val, "off") ? AA_OFF : AA_SMAA;  // ("fxaa": SMAA now)
+        else if (!strcmp(key, "antialias"))
+            g_settings.antialias = !strcmp(val, "off") ? AA_OFF : !strcmp(val, "fxaa") ? AA_FXAA : AA_SMAA;
+        else if (!strcmp(key, "fsr_sharpness")) g_settings.fsr_sharpness = atoi(val) < 0 ? 0 : atoi(val) > 100 ? 100 : atoi(val);
         // (before the bind_pad_* lines, which settings_save writes last: they're the differences from its defaults)
         else if (!strcmp(key, "face_buttons")) {  // (anything else: labels)
             int m = FACE_LABELS;
@@ -393,8 +424,16 @@ static void write_settings(void *o) {
     put(o, "left_stick_straight = %d\n", g_settings.straight_deg);
     put(o, "movie_audio = %d\n", g_settings.movie_audio);
     put(o, "show_fps = %d\n", g_settings.show_fps);
-    put(o, "frame_rate = %d\n", g_settings.frame_rate);
-    put(o, "vsync = %d\n", g_settings.vsync);
+    put(o, "game_fps = %d\n", g_settings.frame_rate);
+    put(o, "mod_lod = %d\nmod_light_fix = %d\ncolor_filter = %d\nsharpening = %d\n", g_settings.mod_lod,
+        g_settings.mod_light_fix, g_settings.color_filter, g_settings.sharpening);
+    put(o, "fast_text = %d\neasy_superguard = %d\ncheat_999 = %d\n", g_settings.fast_text, g_settings.easy_superguard,
+        g_settings.cheat_999);
+    {
+        static const char *const vm[] = {"mailbox", "fifo", "fifo_relaxed", "immediate"};
+        put(o, "vsync = %d\nvsync_mode = %s\n", g_settings.vsync, vm[g_settings.vsync_mode & 3]);
+        put(o, "gpu_max_clocks = %d\n", g_settings.gpu_max_clocks);
+    }
     put(o, "preload_shaders = %d\n", g_settings.preload_shaders);
     put(o, "texture_mods = %d\ndump_textures = %d\n", g_settings.texture_mods, g_settings.dump_textures);
     if (g_settings.mods_order[0]) put(o, "mods_order = %s\n", g_settings.mods_order);
@@ -421,11 +460,15 @@ static void write_settings(void *o) {
     put(o, "wiimote = %d\nwiimote_mid = %.4f %.4f\nwiimote_area = %.2f\nwiimote_smooth = %.2f\n", g_settings.wiimote,
             g_settings.wiimote_mid[0], g_settings.wiimote_mid[1], g_settings.wiimote_area, g_settings.wiimote_smooth);
     if (g_settings.steam_controller_direct) put(o, "steam_controller_direct = 1\n");  // (written only when set)
-    put(o, "upscaler = %s\n", g_settings.upscaler == UPSCALE_BILINEAR ? "bilinear" : g_settings.upscaler == UPSCALE_FSR3 ? "fsr3"
-                             : g_settings.upscaler == UPSCALE_FSR4 ? "fsr4" : "fsr1");
+    {
+        static const char *const up[] = {"bilinear", "fsr1", "fsr1", "fsr3", "fsr4", "nearest", "bicubic", "zero_tangent",
+                                         "bspline", "mitchell", "spline16", "gaussian", "lanczos", "area"};
+        int u = g_settings.upscaler;
+        put(o, "upscaler = %s\nfsr_sharpness = %d\n", u >= 0 && u <= UPSCALE_AREA ? up[u] : "fsr1", g_settings.fsr_sharpness);
+    }
     put(o, "dlss = %d\n", g_settings.dlss);
     put(o, "renderer = %s\n", g_settings.renderer == RENDERER_VULKAN ? "vulkan" : g_settings.renderer == RENDERER_OPENGL ? "opengl" : "auto");
-    put(o, "antialias = %s\n", g_settings.antialias == AA_SMAA ? "smaa" : "off");
+    put(o, "antialias = %s\n", g_settings.antialias == AA_SMAA ? "smaa" : g_settings.antialias == AA_FXAA ? "fxaa" : "off");
     put(o, "aniso = %d\n", g_settings.aniso);
     if (g_settings.res_mode == RES_DYNAMIC) put(o, "resolution = dynamic\n");
     else if (g_settings.res_mode == RES_Q75) put(o, "resolution = 75%%\n");

@@ -1,6 +1,7 @@
 // Emulator mods (runtime/mods.c): mods made for Ryujinx / yuzu and the Switch, a folder each in mods/
 #pragma once
 #include <stdbool.h>
+#include <stdint.h>
 #include <stddef.h>
 
 #ifdef __cplusplus
@@ -26,6 +27,7 @@ const char *mods_folder(void);
 // the romfs folders of the mods switched on, the highest first, with their names; n of them
 int mods_romfs_roots(char (*root)[1100], char (*name)[256], int max);
 void mods_note_romfs(const char *name, int replaced, int added, int covered);  // (services/fs.c, as the game opens it)
+uint32_t mods_code_mask(void);  // built-in mods (runtime/hle/game.c rt_mod ids, as bits) the on mods' code patches turn on
 
 #ifdef __cplusplus
 }

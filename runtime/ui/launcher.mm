@@ -1,8 +1,9 @@
-// Start screen, shown before the game boots (user 2026-10-08, styled after Dusklight's launcher; Metroid Prime's look
-// since 2026-10-23 - theme.h): PLAY, SETTINGS, QUIT, game-files status at the lower left. Nothing of the game ships
+// Start screen, shown before the game boots (user 2026-10-08, styled after Dusklight's launcher; TTYD's stage since
+// 2026-11-29 - theme.h, the curtains and the game's own pictures below): PLAY, SETTINGS, QUIT, game-files status at
+// the lower left. Nothing of the game ships
 // with TTYDRecomp: on first launch the user picks the folder with their own game files (v1.0.1), we check the main
 // module's build id, copy the files and build the game's data image; PLAY stays disabled until that worked. The
-// background is the game's own movie of Tallon IV turning in space (from the user's files), on a loop.
+// background is the game's opening movie (the storybook, from the user's files), on a loop.
 //
 // Skipped with --play, LARECOMP_NO_LAUNCHER=1, or any scripted test run (LARECOMP_INPUT): tests boot straight in.
 // The in-game menu's "Quit to Start Screen" comes back here without leaving the process (runtime/main.c reboots the game).
@@ -40,6 +41,7 @@ extern "C" {
 #include "settings.h"
 #include "update.h"
 #include "input_bind.h"
+#include "game_art.h"
 void controls_bindings_draw(float scale);  // ui/controls_ui.mm
 void ui_window_init(void);
 SDL_Window *ui_window(void);
@@ -51,6 +53,7 @@ bool vk_imgui_backend_init(void);
 void vk_imgui_backend_shutdown(void);
 uint64_t vk_imgui_texture_rgba(const void *rgba, int w, int h);
 void vk_imgui_texture_update(uint64_t id, const void *rgba, int w, int h);
+void vk_imgui_texture_free(uint64_t id);
 void vk_preload_start(void);  // runtime/nvn/vulkan/exec.c: Video > Pre-load shaders
 bool vk_preload_progress(int *done, int *total);
 void vk_preload_seed_progress(int *done, int *total);  // (its first step: the shipped shader list's programs found)
@@ -60,7 +63,7 @@ static const uint8_t BUILD_ID[8] = {0x0e, 0xff, 0xe4, 0xaf, 0x1d, 0xec, 0x3a, 0x
 // The release tag this build is (also names the release files; Makefile / tools/bundle_macos.sh / make_dmg.sh read
 // it): v<major>.<minor>.<patch>. (LAS Recomp's start screen asked its GitHub releases for updates; TTYDRecomp has none yet,
 // so nothing is asked.)
-#define LARECOMP_VERSION "v0.0.1i"
+#define LARECOMP_VERSION "v0.0.1n"
 extern "C" const char *rt_version(void) { return LARECOMP_VERSION; }  // (the log's first line: runtime/main.c)
 extern "C" void input_gamecube_update(void);  // runtime/hle/input.c
 // The project's Discord server (the README's invite): the start screen's DISCORD. Chat and news only - bug reports go
@@ -677,15 +680,185 @@ static void bg_update(void) {
     g_bg_w = BG_W, g_bg_h = BG_H;
 }
 
+// ------------------------------------------------------------------ the game's own pictures, and its stage
+// From the player's romfs (runtime/game_art.h), loaded when the game files are there: the title logo (the English
+// one), the white glove that points at what's selected in the game's menus, the stage curtain's velvet (its folds
+// painted in) and the gold Crystal Star of the file select. Without them (no game files yet) the start screen draws
+// its own curtain and the title as text.
+enum { ART_LOGO, ART_GLOVE, ART_FOLDS, ART_STAR, ART_N };
+static struct { uint64_t id; int w, h; } g_art[ART_N];
+#define ART_TEX(i) ((ImTextureID)g_art[i].id)
+
+static void art_load(void) {
+    static const struct { const char *file, *name; } src[ART_N] = {
+        {"ui/demo/Title_Logo.bfres.zst", "TitleLogo_Global"},
+        {"ui/cmn/Cursor_Finger1.bfres.zst", "Cursor_Finger1"},
+        {"ui/cmn/OFF_d_maku_center.bfres.zst", "CurtainCenter"},
+        {"ui/demo/SaveSlot.bfres.zst", "s_gold"},
+    };
+    if (getenv("LARECOMP_NO_GAME_ART")) return;  // (test: the start screen as it is before the game files are set up)
+    uint64_t t0 = plat_now_ns();
+    int got = 0;
+    for (int i = 0; i < ART_N; i++) {
+        if (g_art[i].id) { got++; continue; }
+        GameArt a;
+        if (!game_art_load((g_root + "/romfs/" + src[i].file).c_str(), src[i].name, &a)) continue;
+        g_art[i].id = vk_imgui_texture_rgba(a.rgba, a.w, a.h);
+        g_art[i].w = a.w, g_art[i].h = a.h;
+        game_art_free(&a);
+        got += g_art[i].id != 0;
+    }
+    fprintf(stderr, "[launcher] the game's pictures: %d of %d (%.0f ms)\n", got, ART_N, (plat_now_ns() - t0) / 1e6);
+}
+
+static void art_free(void) {
+    for (auto &a : g_art) vk_imgui_texture_free(a.id), a = {};
+}
+
+// The stage: red curtains at the sides, a valance across the top with gold trim and tassels (TTYD is a play: its
+// chapters open on this stage). The side curtains open as the start screen comes up and close on PLAY.
+#define CURTAIN_OPEN_S 1.3
+#define CURTAIN_CLOSE_S 0.55
+static double g_curtain_t0 = -1;   // the start screen's first frame (seconds)
+static double g_close_t0 = -1;     // PLAY chosen: the curtains closing, then the game
+static bool g_curtain_instant;     // (tests, autoplay: no opening or closing)
+
+static float smooth01(float x) { x = x < 0 ? 0 : x > 1 ? 1 : x; return x * x * (3 - 2 * x); }
+
+// How far the side curtains are open (0 closed - 1 open), now
+static float curtain_open(void) {
+    if (g_curtain_instant) return 1;
+    double now = SDL_GetTicksNS() / 1e9;
+    if (g_curtain_t0 < 0) g_curtain_t0 = now;
+    float o = 1 - powf(1 - fminf((float)((now - g_curtain_t0) / CURTAIN_OPEN_S), 1), 3);  // (eases out)
+    if (g_close_t0 >= 0) o = fminf(o, 1 - smooth01((float)((now - g_close_t0) / CURTAIN_CLOSE_S)));
+    return o;
+}
+
+// A strip of pleated velvet a..b, from the top down to ya (at a) / yb (at b): the curtain texture's u0..u1 across it
+// and its top v1 down it, or (without it) the pleat's light and shadow drawn
+static void velvet_strip(ImDrawList *dl, float a, float b, float ya, float yb, float u0, float u1, float v1, int light) {
+    if (g_art[ART_FOLDS].id) {
+        dl->AddImageQuad(ART_TEX(ART_FOLDS), ImVec2(a, 0), ImVec2(b, 0), ImVec2(b, yb), ImVec2(a, ya), ImVec2(u0, 0),
+                         ImVec2(u1, 0), ImVec2(u1, v1), ImVec2(u0, v1), IM_COL32(light, light, light, 255));
+        return;
+    }
+    // (a pleat: dark at both edges, lit a little left of its middle)
+    auto shade = [&](float u) {
+        float f = 0.5f + 0.5f * cosf((u - 0.42f) * 6.2831853f);
+        return IM_COL32((int)((60 + 110 * f) * light / 255), (int)((7 + 20 * f) * light / 255),
+                        (int)((10 + 22 * f) * light / 255), 255);
+    };
+    ImU32 ca = shade(u0), cb = shade(u1);
+    dl->PrimReserve(6, 4);
+    ImVec2 uv = dl->_Data->TexUvWhitePixel;
+    ImDrawIdx i0 = (ImDrawIdx)dl->_VtxCurrentIdx;
+    dl->PrimWriteVtx(ImVec2(a, 0), uv, ca);
+    dl->PrimWriteVtx(ImVec2(b, 0), uv, cb);
+    dl->PrimWriteVtx(ImVec2(b, yb), uv, cb);
+    dl->PrimWriteVtx(ImVec2(a, ya), uv, ca);
+    dl->PrimWriteIdx(i0), dl->PrimWriteIdx((ImDrawIdx)(i0 + 1)), dl->PrimWriteIdx((ImDrawIdx)(i0 + 2));
+    dl->PrimWriteIdx(i0), dl->PrimWriteIdx((ImDrawIdx)(i0 + 2)), dl->PrimWriteIdx((ImDrawIdx)(i0 + 3));
+}
+
+// A side curtain: pleats `pleat` wide from its inner edge `inner` out to the window's edge (dir -1: the left one).
+// Opening, the curtain slides out past the window's edge.
+static void side_curtain(ImDrawList *dl, float inner, int dir, ImVec2 ds, float pleat) {
+    float edge = dir < 0 ? 0 : ds.x;
+    for (float x = inner; dir < 0 ? x > edge : x < edge; x += dir * pleat) {
+        float a = dir < 0 ? x - pleat : x, b = a + pleat;
+        // (the pleat in 4 slices, so the drawn pleats without the texture shade smoothly)
+        for (int k = 0; k < 4; k++)
+            velvet_strip(dl, a + k * pleat / 4, a + (k + 1) * pleat / 4, ds.y, ds.y, k / 4.0f, (k + 1) / 4.0f, 1, 235);
+    }
+}
+
+// The valance's lower edge at x: a row of swags hanging between the tassels (swag: the width of one)
+static float valance_edge(float x, float top, float drop, float swag) {
+    float f = fmodf(x / swag, 1.0f);
+    return top + drop * sinf(f * 3.14159265f);
+}
+
+// The stage around the start screen (open: the side curtains, 0 closed - 1 open). side_w: a side curtain's width
+// when open; valance_h: how far down the valance hangs.
+static void draw_stage(ImDrawList *dl, ImVec2 ds, float s, float open, float *side_w, float *valance_h) {
+    float cw = 116 * s, vh = 58 * s, drop = 20 * s, pleat = 64 * s;
+    float w = cw + (ds.x * 0.5f + 2 * s - cw) * (1 - open);  // (closed: they meet in the middle)
+    *side_w = cw, *valance_h = vh + drop;
+    // the shadows the curtains cast on the stage
+    float sh = 46 * s;
+    ImU32 s0 = IM_COL32(10, 2, 2, 0), s1 = IM_COL32(10, 2, 2, 170);
+    dl->AddRectFilledMultiColor(ImVec2(w, 0), ImVec2(w + sh, ds.y), s1, s0, s0, s1);
+    dl->AddRectFilledMultiColor(ImVec2(ds.x - w - sh, 0), ImVec2(ds.x - w, ds.y), s0, s1, s1, s0);
+    side_curtain(dl, w, -1, ds, pleat);
+    side_curtain(dl, ds.x - w, 1, ds, pleat);
+    // the curtains' outer edges and hems in shadow, their inner edges catching the light
+    float e = 34 * s;
+    ImU32 d0 = IM_COL32(8, 0, 0, 0), d1 = IM_COL32(8, 0, 0, 150), h1 = IM_COL32(8, 0, 0, 120);
+    dl->AddRectFilledMultiColor(ImVec2(0, 0), ImVec2(e, ds.y), d1, d0, d0, d1);
+    dl->AddRectFilledMultiColor(ImVec2(ds.x - e, 0), ImVec2(ds.x, ds.y), d0, d1, d1, d0);
+    for (float x0 : {0.0f, ds.x - w}) dl->AddRectFilledMultiColor(ImVec2(x0, ds.y * 0.7f), ImVec2(x0 + w, ds.y), d0, d0, h1, h1);
+    ImU32 l0 = IM_COL32(255, 130, 100, 0), l1 = IM_COL32(255, 130, 100, 45);
+    dl->AddRectFilledMultiColor(ImVec2(w - 7 * s, 0), ImVec2(w, ds.y), l0, l1, l1, l0);
+    dl->AddRectFilledMultiColor(ImVec2(ds.x - w, 0), ImVec2(ds.x - w + 7 * s, ds.y), l1, l0, l0, l1);
+
+    // the valance: pleated velvet down to a row of swags, a whole number of them across the window; its shadow first
+    int nswag = (int)fmaxf(3, roundf(ds.x / (210 * s)));
+    float swag = ds.x / nswag, vb = vh + drop;
+    dl->AddRectFilledMultiColor(ImVec2(0, vh), ImVec2(ds.x, vb + 26 * s), IM_COL32(10, 2, 2, 130), IM_COL32(10, 2, 2, 130),
+                                IM_COL32(10, 2, 2, 0), IM_COL32(10, 2, 2, 0));
+    int n = (int)fmaxf(1, ceilf(ds.x / pleat));
+    float pw = ds.x / n;
+    for (int i = 0; i < n; i++)
+        for (int k = 0; k < 4; k++) {  // (each pleat in 4 slices following the swags' curve)
+            float a = i * pw + k * pw / 4, b = a + pw / 4;
+            float ya = valance_edge(a, vh, drop, swag), yb = valance_edge(fminf(b, ds.x - 0.01f), vh, drop, swag);
+            velvet_strip(dl, a, b, ya, yb, k / 4.0f, (k + 1) / 4.0f, 0.3f, 215);
+        }
+    dl->AddRectFilledMultiColor(ImVec2(0, 0), ImVec2(ds.x, vh * 0.7f), d1, d1, d0, d0);  // (the top in shadow)
+    // gold braid along the swags (a dark line under it for depth, a highlight on it), tassels where they meet
+    const int seg = 24;
+    for (int pass = 0; pass < 3; pass++) {
+        float dy = pass == 0 ? 2.5f * s : pass == 1 ? 0 : -1.4f * s;
+        dl->PathClear();
+        for (int i = 0; i <= nswag * seg; i++) {
+            float x = ds.x * i / (nswag * seg);
+            dl->PathLineTo(ImVec2(x, valance_edge(fminf(x, ds.x - 0.01f), vh, drop, swag) + dy));
+        }
+        static const ImU32 col[3] = {IM_COL32(70, 30, 6, 200), IM_COL32(236, 186, 70, 255), IM_COL32(255, 236, 150, 190)};
+        static const float thick[3] = {6.5f, 5.0f, 1.6f};
+        dl->PathStroke(col[pass], 0, thick[pass] * s);
+    }
+    for (int i = 0; i <= nswag; i++) {
+        float x = swag * i, y = vh, len = 30 * s, wt = 9 * s;
+        ImVec2 knot(x, y + 5 * s), a(x - wt, y + len), b(x + wt, y + len);
+        dl->AddTriangleFilled(ImVec2(x, y + 6 * s), b, a, IM_COL32(200, 140, 40, 255));  // the fringe
+        dl->AddTriangleFilled(ImVec2(x, y + 6 * s), ImVec2(x + wt * 0.35f, y + len), a, IM_COL32(236, 186, 70, 255));
+        dl->AddRectFilled(ImVec2(x - wt - 1 * s, y + len - 3 * s), ImVec2(x + wt + 1 * s, y + len), IM_COL32(150, 96, 24, 255),
+                          1.5f * s);
+        dl->AddCircleFilled(knot, 7.5f * s, IM_COL32(150, 96, 24, 255));  // the knot
+        dl->AddCircleFilled(knot, 6 * s, IM_COL32(240, 192, 78, 255));
+        dl->AddCircleFilled(ImVec2(knot.x - 2 * s, knot.y - 2 * s), 2.2f * s, IM_COL32(255, 244, 190, 255));
+    }
+}
+
+// Rotates what was drawn since vertex v0 about c (radians): the selected word tilting like a paper cut-out
+static void rotate_since(ImDrawList *dl, int v0, ImVec2 c, float a) {
+    float cs = cosf(a), sn = sinf(a);
+    for (int i = v0; i < dl->VtxBuffer.Size; i++) {
+        ImVec2 &p = dl->VtxBuffer[i].pos;
+        float x = p.x - c.x, y = p.y - c.y;
+        p = ImVec2(c.x + x * cs - y * sn, c.y + x * sn + y * cs);
+    }
+}
+
 // ------------------------------------------------------------------ screen
 static ImFont *g_font_title, *g_font_menu, *g_font_small;
 enum Page { MAIN, SETTINGS, SETUP };  // SETTINGS: the in-game menu's tabs (runtime/ui/menu.mm)
 static int g_refocus = MAIN;  // back on the main page: select the item of the page we came from (controllers)
 
-// A big menu line: cyan + a marker when focused / hovered (keyboard, gamepad or mouse), grey when disabled
-static bool g_menu_small;  // sub pages: buttons in the small font
 void menu_tabs_draw(float scale, ImFont *font, ImFont *font_big, bool in_game, void (*prelaunch)(float));  // menu.mm
-bool menu_window_header(float scale, ImFont *title_font);  // menu.mm
+bool menu_window_header(float scale, ImFont *title_font, const char *title);  // menu.mm: the card, its title, a close X
 bool menu_key_event(const SDL_Event *e, void (*emit)(ImGuiKey key, bool down, void *ctx), void *ctx);  // menu.mm
 void menu_tabs_focus(bool first_tab);
 extern int g_tab_request_ext;
@@ -817,54 +990,58 @@ static float text_spaced(ImDrawList *dl, ImFont *font, float size, ImVec2 p, ImU
     return x - p.x;
 }
 
-// split .. split_end: that part of the label in its own colour (PLAY's choice: Vanilla in vanilla cream)
-static bool menu_item(const char *label, bool enabled, bool *hovered = NULL, const char *split = NULL, ImU32 col2 = 0,
-                      const char *split_end = NULL) {
-    ImGui::PushFont(g_menu_small ? g_font_small : g_font_menu);
+using theme::paper_text;  // (theme.h: a word as a paper cut-out)
+
+// A big menu word (paper_text): the curtain's red; the selected one (focused or hovered: keyboard, controller or
+// mouse) in the logo's yellow to orange under a spotlight, tilting a little, with the game's white glove pointing at
+// it; gray paper when disabled
+static bool menu_item(const char *label, bool enabled, bool *hovered = NULL) {
+    ImGui::PushFont(g_font_menu);
     ImGui::BeginDisabled(!enabled);
     ImVec2 at = ImGui::GetCursorScreenPos();
-    // (the ID from the label's fixed part: PLAY's changes with the seed shown, and a new ID loses the selection)
-    ImGui::PushID(label, split ? split : label + strlen(label));
+    ImGui::PushID(label);
     ImVec2 sz = ImGui::CalcTextSize(label);
     // (EnableNav: otherwise an InvisibleButton can't be reached with the d-pad / arrow keys - ImGui 1.91)
-    ImGui::PushStyleColor(ImGuiCol_NavCursor, ImVec4(0, 0, 0, 0));  // (the hover band shows the selection, no box)
+    ImGui::PushStyleColor(ImGuiCol_NavCursor, ImVec4(0, 0, 0, 0));  // (the glove shows the selection, no box)
     bool clicked = ImGui::InvisibleButton("##b", ImVec2(sz.x + 40, sz.y + 6), ImGuiButtonFlags_EnableNav);
     ImGui::PopStyleColor();
-    bool hot = ImGui::IsItemFocused() || ImGui::IsItemHovered();
+    bool hot = (ImGui::IsItemFocused() || ImGui::IsItemHovered()) && enabled;
     ImGui::PopID();
     if (hovered) *hovered = hot;
-    ImU32 col = !enabled ? IM_COL32(150, 165, 180, 140) : hot ? theme::u32(theme::accent) : IM_COL32(236, 244, 250, 255);
     ImDrawList *dl = ImGui::GetWindowDrawList();
-    if (hot && enabled) {  // a shadow band behind the item (like the version corner's), feathered, with a visor-cyan glow
-        float x0 = ImGui::GetWindowPos().x, x1 = at.x + sz.x * 0.75f, x2 = at.x + sz.x + sz.y * 3.5f;
-        float f = sz.y * 0.22f, y0 = at.y - f * 0.4f, y1 = y0 + f, y3 = at.y + sz.y + f * 0.2f, y2 = y3 - f;
-        ImU32 c = IM_COL32(0, 8, 18, 160), g = theme::u32(theme::accent, 0.13f), n = IM_COL32(0, 8, 18, 0), ng = theme::u32(theme::accent, 0);
-        for (int pass = 0; pass < 2; pass++) {  // dark band, then the glow over it
-            ImU32 a = pass ? g : c, z = pass ? ng : n;
-            dl->AddRectFilledMultiColor(ImVec2(x0, y1), ImVec2(x1, y2), a, a, a, a);
-            dl->AddRectFilledMultiColor(ImVec2(x1, y1), ImVec2(x2, y2), a, z, z, a);
-            dl->AddRectFilledMultiColor(ImVec2(x0, y0), ImVec2(x1, y1), z, z, a, a);  // (feathered top / bottom)
-            dl->AddRectFilledMultiColor(ImVec2(x1, y0), ImVec2(x2, y1), z, z, z, a);
-            dl->AddRectFilledMultiColor(ImVec2(x0, y2), ImVec2(x1, y3), a, a, z, z);
-            dl->AddRectFilledMultiColor(ImVec2(x1, y2), ImVec2(x2, y3), a, z, z, z);
+    ImFont *font = ImGui::GetFont();
+    float fs = ImGui::GetFontSize(), t = (float)ImGui::GetTime(), edge = fs * 0.075f;
+    // (Baloo 2's capitals sit from about 0.3 to 0.75 of its line)
+    ImVec2 mid(at.x + sz.x * 0.5f, at.y + sz.y * 0.53f);
+    if (hot)  // the spotlight: a warm pool of light, brightest in the middle, no edge to it
+        for (int i = 0; i < 24; i++) {
+            float k = sqrtf(1 - i / 24.0f);
+            dl->AddEllipseFilled(mid, ImVec2((sz.x * 0.62f + fs * 1.1f) * k, fs * 0.85f * k), IM_COL32(255, 214, 140, 4), 0, 48);
         }
-        // the HUD's chevron left of the item
-        float cx = at.x - sz.y * 0.42f, cy = at.y + sz.y * 0.52f, ch = sz.y * 0.17f;
-        dl->AddTriangleFilled(ImVec2(cx - ch * 0.8f, cy - ch), ImVec2(cx + ch * 0.6f, cy), ImVec2(cx - ch * 0.8f, cy + ch),
-                              theme::u32(theme::accent));
+    int v0 = dl->VtxBuffer.Size;
+    if (!enabled) paper_text(dl, font, fs, at, IM_COL32(150, 138, 132, 255), IM_COL32(118, 106, 100, 255), label, edge, 120);
+    else if (hot)
+        paper_text(dl, font, fs, at, IM_COL32(255, 228, 90, 255), IM_COL32(246, 120, 28, 255), label, edge, 255,
+                   IM_COL32(112, 42, 8, 255));
+    else paper_text(dl, font, fs, at, IM_COL32(200, 44, 42, 255), IM_COL32(138, 20, 26, 255), label, edge);
+    if (hot) rotate_since(dl, v0, mid, -0.03f + 0.018f * sinf(t * 2.3f));
+    if (hot) {  // the glove, tapping toward the word as the game's does
+        float gh = fs * 0.95f, tap = (0.5f + 0.5f * sinf(t * 7.5f)) * gh * 0.12f;
+        if (g_art[ART_GLOVE].id) {
+            float gw = gh * g_art[ART_GLOVE].w / g_art[ART_GLOVE].h;
+            ImVec2 g0(at.x - gw - fs * 0.12f + tap, mid.y - gh * 0.5f), g1(g0.x + gw, g0.y + gh);
+            float d = gh * 0.06f;
+            dl->AddImage(ART_TEX(ART_GLOVE), ImVec2(g0.x + d, g0.y + d * 1.5f), ImVec2(g1.x + d, g1.y + d * 1.5f), ImVec2(0, 0),
+                         ImVec2(1, 1), IM_COL32(30, 6, 4, 90));
+            dl->AddImage(ART_TEX(ART_GLOVE), g0, g1);
+        } else {  // (no game files: a paper arrow)
+            float cx = at.x - fs * 0.32f + tap, ch = fs * 0.15f;
+            dl->AddTriangleFilled(ImVec2(cx - ch * 1.4f, mid.y - ch * 1.5f), ImVec2(cx + ch * 0.9f, mid.y),
+                                  ImVec2(cx - ch * 1.4f, mid.y + ch * 1.5f), IM_COL32(255, 251, 240, 255));
+            dl->AddTriangleFilled(ImVec2(cx - ch * 0.9f, mid.y - ch), ImVec2(cx + ch * 0.4f, mid.y),
+                                  ImVec2(cx - ch * 0.9f, mid.y + ch), IM_COL32(246, 150, 40, 255));
+        }
     }
-    ImU32 col_b = hot && enabled ? IM_COL32(150, 235, 255, 255) : col;
-    if (split && enabled) {
-        std::string head(label, split - label);
-        text_fx(dl, ImGui::GetFont(), ImGui::GetFontSize(), at, col, col_b, head.c_str(), sz.y * 0.05f);
-        std::string mid = split_end ? std::string(split, split_end - split) : std::string(split);
-        ImVec2 p2(at.x + ImGui::CalcTextSize(label, split).x, at.y);
-        text_fx(dl, ImGui::GetFont(), ImGui::GetFontSize(), p2, col2, col2, mid.c_str(), sz.y * 0.05f);
-        if (split_end)
-            text_fx(dl, ImGui::GetFont(), ImGui::GetFontSize(), ImVec2(at.x + ImGui::CalcTextSize(label, split_end).x, at.y),
-                    col, col, split_end, sz.y * 0.05f);
-    } else
-        text_fx(dl, ImGui::GetFont(), ImGui::GetFontSize(), at, col, col_b, label, enabled ? sz.y * 0.05f : 0);
     if (g_menu_gap >= 0) ImGui::Dummy(ImVec2(0, sz.y * g_menu_gap));  // line spacing
     else ImGui::SetCursorPosY(ImGui::GetCursorPosY() + sz.y * g_menu_gap);  // (tighter than the font's line height)
     ImGui::EndDisabled();
@@ -1306,7 +1483,8 @@ extern "C" void launcher_run(const char *root) {
         fprintf(stderr, "[launcher] removed the old game data image (romfs.bin)\n");
     bool was_package = remove_package_setup();
     std::string incomplete, status = check_game_files(g_root, &incomplete);
-    if (status.empty()) load_background(), rt_note_copy();
+    g_curtain_t0 = g_close_t0 = -1;
+    if (status.empty()) load_background(), art_load(), rt_note_copy();
     Page page = status.empty() ? MAIN : SETUP;
     if (was_package && !status.empty())
         set_job("Game packages can't be used anymore", true, "TTYDRecomp takes the game's extracted exefs and romfs "
@@ -1338,6 +1516,7 @@ extern "C" void launcher_run(const char *root) {
     // runtime/main.c: so too, the first time only - a "Quit to Start Screen" lands on the start screen as it is)
     extern bool g_cli_preload_shaders;
     bool autoplay = (ap || (g_cli_preload_shaders && !runs)) && status.empty() && !(runs && ap && !strcmp(ap, "once"));
+    g_curtain_instant = autoplay;  // (straight into the game: no curtains opening and closing)
     runs++;
     // an update (game files there, the game code not built for this version) or an earlier copy found: set up by itself
     bool auto_setup = (check_copied_files(g_root).empty() && !status.empty() && status != FILES_INCOMPLETE) ||
@@ -1371,7 +1550,7 @@ extern "C" void launcher_run(const char *root) {
         if (g_files_deleted) {  // (Settings > Prelaunch deleted them)
             g_files_deleted = false;
             status = check_game_files(g_root);
-            if (!status.empty()) { bg_close(); g_bg = 0; bind_capture_cancel(); settings_save(); page = SETUP; }
+            if (!status.empty()) { bg_close(); vk_imgui_texture_free(g_bg), g_bg = 0; bind_capture_cancel(); settings_save(); page = SETUP; }
         }
         SDL_Event e;
         input_gamecube_update();  // (the GameCube layout for a GameCube controller here too: its Controls page)
@@ -1390,7 +1569,7 @@ extern "C" void launcher_run(const char *root) {
         static bool was_busy;
         if (was_busy && !busy) {
             status = check_game_files(g_root);
-            if (status.empty()) { load_background(); page = MAIN; }
+            if (status.empty()) { load_background(); art_load(); page = MAIN; }
         }
         was_busy = busy;
 
@@ -1477,7 +1656,7 @@ extern "C" void launcher_run(const char *root) {
                                             IM_COL32(60, 8, 10, 255), IM_COL32(24, 4, 5, 255));
             }
             {  // a shadow banner fading in from the left behind the menu, and one from the right behind the version
-                const float stops[][2] = {{0.0f, 225}, {0.3f, 215}, {0.44f, 165}, {0.55f, 95}, {0.64f, 35}, {0.74f, 0}};
+                const float stops[][2] = {{0.0f, 200}, {0.3f, 180}, {0.44f, 130}, {0.55f, 70}, {0.64f, 25}, {0.74f, 0}};
                 for (int i = 0; i + 1 < (int)(sizeof stops / sizeof stops[0]); i++) {
                     ImU32 a = IM_COL32(18, 4, 4, (int)stops[i][1]), b = IM_COL32(18, 4, 4, (int)stops[i + 1][1]);
                     bg->AddRectFilledMultiColor(ImVec2(ds.x * stops[i][0], 0), ImVec2(ds.x * stops[i + 1][0], ds.y), a, b, b, a);
@@ -1488,6 +1667,10 @@ extern "C" void launcher_run(const char *root) {
                 bg->AddRectFilledMultiColor(ImVec2(x0r, y1), ImVec2(ds.x, y2), c0, c1, c1, c0);
                 bg->AddRectFilledMultiColor(ImVec2(x0r, y2), ImVec2(ds.x, y3), c0, c1, c0, c0);  // (feathered bottom)
             }
+            // the stage's curtains around it all (in front of everything while they open or close)
+            float open = curtain_open(), side_w, valance_h;
+            draw_stage(open < 1 ? ImGui::GetForegroundDrawList() : bg, ds, s, open, &side_w, &valance_h);
+            bool closing = g_close_t0 >= 0;
 
             ImGui::SetNextWindowPos(ImVec2(0, 0));
             ImGui::SetNextWindowSize(ds);
@@ -1496,10 +1679,37 @@ extern "C" void launcher_run(const char *root) {
                                                  ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus);
             ImGui::SetScrollX(0);  // (the start screen never scrolls: a stray nav move mustn't shift it)
             ImGui::SetScrollY(0);
-            float x0 = 90 * s;
+            float x0 = side_w + 70 * s;  // (room for the glove between the curtain and the words)
             ImGui::SetCursorPos(ImVec2(x0, 120 * s));
             ImGui::PushFont(g_font_title);
-            if (page == MAIN) {  // (not behind the Settings / Game Files windows)
+            if (page == MAIN && g_art[ART_LOGO].id) {
+                // the game's title logo, RECOMPILED on a paper tag under its banner
+                ImDrawList *dl = ImGui::GetWindowDrawList();
+                ImVec2 o = ImGui::GetWindowPos();
+                float lw = 450 * s, lh = lw * g_art[ART_LOGO].h / g_art[ART_LOGO].w;
+                ImVec2 p(o.x + x0 - lw * 0.075f, o.y + valance_h - 4 * s);  // (the logo's own margin at its left)
+                dl->AddImage(ART_TEX(ART_LOGO), ImVec2(p.x + 3 * s, p.y + 5 * s), ImVec2(p.x + lw + 3 * s, p.y + lh + 5 * s),
+                             ImVec2(0, 0), ImVec2(1, 1), IM_COL32(20, 4, 2, 110));  // (its shadow)
+                dl->AddImage(ART_TEX(ART_LOGO), p, ImVec2(p.x + lw, p.y + lh));
+                ImFont *f = g_font_small;
+                float ts = 19 * s, sp = ts * 0.42f;
+                const char *t = "RECOMPILED";
+                float tw = 0;
+                for (const char *c = t; *c; c++) {
+                    char ch[2] = {*c, 0};
+                    tw += f->CalcTextSizeA(ts, FLT_MAX, 0, ch).x + (c[1] ? sp : 0);
+                }
+                float th = ts * 1.05f, pad = ts * 0.75f, cx = p.x + lw * 0.515f, ty = p.y + lh - 2 * s;
+                ImVec2 a(cx - tw * 0.5f - pad, ty), b(cx + tw * 0.5f + pad, ty + th + ts * 0.3f);
+                int v0 = dl->VtxBuffer.Size;
+                dl->AddRectFilled(ImVec2(a.x + 2 * s, a.y + 3 * s), ImVec2(b.x + 2 * s, b.y + 3 * s), IM_COL32(20, 4, 2, 90), 4 * s);
+                dl->AddRectFilled(a, b, IM_COL32(255, 249, 232, 255), 4 * s);
+                dl->AddRect(ImVec2(a.x + 3 * s, a.y + 3 * s), ImVec2(b.x - 3 * s, b.y - 3 * s), IM_COL32(200, 150, 60, 255), 3 * s,
+                            0, 1.4f * s);
+                text_spaced(dl, f, ts, ImVec2(cx - tw * 0.5f, a.y + (b.y - a.y - th) * 0.5f - ts * 0.08f), IM_COL32(160, 26, 30, 255),
+                            t, sp, 0);
+                rotate_since(dl, v0, ImVec2(cx, (a.y + b.y) * 0.5f), -0.035f);
+            } else if (page == MAIN) {  // (not behind the Settings / Game Files windows; no game files: the title as text)
                 // PAPER MARIO in the logo's yellow to orange, THE THOUSAND-YEAR DOOR under it, a gold rule, RECOMPILED
                 // in the star's yellow
                 ImDrawList *dl = ImGui::GetWindowDrawList();
@@ -1532,8 +1742,9 @@ extern "C" void launcher_run(const char *root) {
             int upd_s = update_state(&upd, &upd_f, NULL, 0);
             bool updating = upd_s == UPD_DOWNLOADING || upd_s == UPD_INSTALLING || upd_s == UPD_DONE;
             if (page == MAIN) {
-                // (waiting for the shaders or an update: the panel in front has the input)
-                ImGui::BeginDisabled(wait_shaders || updating);
+                // (waiting for the shaders or an update: the panel in front has the input; the curtains closing on
+                // PLAY: nothing more to choose)
+                ImGui::BeginDisabled(wait_shaders || updating || closing);
                 {  // the four items close together, the block anchored where QUIT always was (the gap to the status
                    // line stays; a fifth - UPDATE with SET UP GAME FILES - above them)
                     ImGui::PushFont(g_font_menu);
@@ -1552,22 +1763,7 @@ extern "C" void launcher_run(const char *root) {
                 ImGui::SetCursorPosX(x0);
                 static bool focused_once;
                 if (!focused_once) { ImGui::SetKeyboardFocusHere(); focused_once = true; }
-                ImVec2 play_at = ImGui::GetCursorScreenPos();
                 bool pressed = menu_item("PLAY", status.empty(), &hov);
-                if (status.empty() && !hov) {  // PLAY pulses softly while the game is ready (a scan line across it)
-                    ImGui::PushFont(g_font_menu);
-                    ImVec2 psz = ImGui::CalcTextSize("PLAY");
-                    ImGui::PopFont();
-                    float t = fmodf((float)ImGui::GetTime(), 3.2f) / 0.9f;
-                    if (t < 1) {
-                        float x = play_at.x - psz.y * 0.2f + (psz.x + psz.y * 0.4f) * t, a = sinf(t * 3.14159265f);
-                        ImDrawList *dl = ImGui::GetWindowDrawList();
-                        dl->AddRectFilledMultiColor(ImVec2(x - psz.y * 0.35f, play_at.y + psz.y * 0.12f),
-                                                    ImVec2(x, play_at.y + psz.y * 0.92f), theme::u32(theme::accent, 0),
-                                                    theme::u32(theme::accent, 0.30f * a), theme::u32(theme::accent, 0.30f * a),
-                                                    theme::u32(theme::accent, 0));
-                    }
-                }
                 // first PLAY ever: how to reach our menu, then the game
                 if (pressed) {
                     if (!g_settings.menu_tip_seen) ImGui::OpenPopup("##menutip");
@@ -1623,7 +1819,7 @@ extern "C" void launcher_run(const char *root) {
                 ImGui::PopStyleColor();
                 ImGui::PushFont(g_font_small);
                 // the in-game menu's look: the frame, the title and a close X in the corner (B / Esc too)
-                bool back = menu_window_header(sc, g_font_menu);
+                bool back = menu_window_header(sc, g_font_menu, "SETTINGS");
                 bool popup = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId);  // (before the pages run, like the menu)
                 menu_tabs_draw(sc, g_font_small, g_font_menu, false, prelaunch_tab);
                 int cap_dev;
@@ -1646,32 +1842,14 @@ extern "C" void launcher_run(const char *root) {
                                                           ImGui::GetWindowPos().y + ds.y), IM_COL32(0, 0, 0, 110));
                 ImVec2 wp = ImGui::GetWindowPos();
                 ImGui::SetCursorScreenPos(ImVec2(wp.x + (ds.x - w) * 0.5f, wp.y + (ds.y - h) * 0.5f));
-                ImGui::PushStyleColor(ImGuiCol_ChildBg, theme::panel);
-                ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 14 * sc);
+                ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));  // (menu_window_header draws the panel)
                 ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(28 * sc, 24 * sc));
                 ImGui::BeginChild("##setup", ImVec2(w, h), ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_NavFlattened);
-                ImGui::PopStyleVar(2);
+                ImGui::PopStyleVar();
                 ImGui::PopStyleColor();
                 ImGui::PushFont(g_font_small);
-                ImGui::PushFont(g_font_menu);
-                ImGui::TextColored(theme::heading, "Game Files");
-                ImGui::PopFont();
-                bool back = false;
-                if (!busy) {  // close: the drawn X in the corner, as Settings (B / Esc too)
-                    float bx = 44 * sc;
-                    ImGui::SameLine(ImGui::GetWindowWidth() - ImGui::GetStyle().WindowPadding.x - bx);
-                    ImVec2 p = ImGui::GetCursorScreenPos();
-                    ImGui::PushStyleColor(ImGuiCol_NavCursor, ImVec4(0, 0, 0, 0));
-                    back = ImGui::InvisibleButton("##close", ImVec2(bx, bx), ImGuiButtonFlags_EnableNav);
-                    ImGui::PopStyleColor();
-                    bool hot = ImGui::IsItemHovered() || ImGui::IsItemFocused();
-                    ImU32 col = hot ? theme::u32(theme::accent) : theme::u32(theme::text);
-                    float m = bx * 0.3f, t = (hot ? 3.0f : 2.4f) * sc * 1.5f;
-                    ImDrawList *dl = ImGui::GetWindowDrawList();
-                    if (hot) dl->AddRectFilled(p, ImVec2(p.x + bx, p.y + bx), IM_COL32(255, 255, 255, 20), 8 * sc);
-                    dl->AddLine(ImVec2(p.x + m, p.y + m), ImVec2(p.x + bx - m, p.y + bx - m), col, t);
-                    dl->AddLine(ImVec2(p.x + bx - m, p.y + m), ImVec2(p.x + m, p.y + bx - m), col, t);
-                }
+                // Settings' card, title and close X (B / Esc too; not while setting up: the progress panel is in front)
+                bool back = menu_window_header(sc, g_font_menu, "GAME FILES") && !busy;
                 ImGui::Spacing();
 
                 pthread_mutex_lock(&g_lock);
@@ -1767,7 +1945,7 @@ extern "C" void launcher_run(const char *root) {
                             if (ok) set_job("Game files deleted.");
                             else set_job("Couldn't delete the game files", true, "They aren't in TTYDRecomp's data folder, "
                                          "so they were left alone.");
-                            if (!status.empty()) bg_close(), g_bg = 0;
+                            if (!status.empty()) bg_close(), vk_imgui_texture_free(g_bg), g_bg = 0;
                             g_confirm_delete = false, files_gb = -1;
                         }
                         if (opt_action("Cancel", "", "Keeps the game files.", true)) g_confirm_delete = false;
@@ -1819,12 +1997,17 @@ extern "C" void launcher_run(const char *root) {
             ImGui::PushFont(g_font_small);
             ImGui::SetCursorPos(ImVec2(x0, ds.y - 118 * s));
             if (status.empty()) {
-                {  // a drawn check mark (the Switch font has no ✓)
+                {  // the file select's gold Crystal Star (or, without it, a drawn check mark)
                     ImVec2 p = ImGui::GetCursorScreenPos();
                     float u = ImGui::GetTextLineHeight();
-                    ImU32 g = IM_COL32(140, 230, 140, 255);
-                    ImGui::GetWindowDrawList()->AddLine(ImVec2(p.x + u * 0.1f, p.y + u * 0.55f), ImVec2(p.x + u * 0.35f, p.y + u * 0.8f), g, u * 0.12f);
-                    ImGui::GetWindowDrawList()->AddLine(ImVec2(p.x + u * 0.35f, p.y + u * 0.8f), ImVec2(p.x + u * 0.85f, p.y + u * 0.2f), g, u * 0.12f);
+                    ImDrawList *dl = ImGui::GetWindowDrawList();
+                    if (g_art[ART_STAR].id)
+                        dl->AddImage(ART_TEX(ART_STAR), ImVec2(p.x - u * 0.15f, p.y - u * 0.1f), ImVec2(p.x + u * 1.05f, p.y + u * 1.1f));
+                    else {
+                        ImU32 g = IM_COL32(140, 230, 140, 255);
+                        dl->AddLine(ImVec2(p.x + u * 0.1f, p.y + u * 0.55f), ImVec2(p.x + u * 0.35f, p.y + u * 0.8f), g, u * 0.12f);
+                        dl->AddLine(ImVec2(p.x + u * 0.35f, p.y + u * 0.8f), ImVec2(p.x + u * 0.85f, p.y + u * 0.2f), g, u * 0.12f);
+                    }
                     ImGui::SetCursorPosX(x0 + u * 1.3f);
                 }
                 ImGui::TextColored(theme::good, "Game files ready.");
@@ -1843,7 +2026,7 @@ extern "C" void launcher_run(const char *root) {
             {  // TTYDRecomp and the build (lower right), on the shadow banner from the right
                 ImDrawList *dl = ImGui::GetWindowDrawList();
                 ImFont *font = ImGui::GetFont();
-                float fs = ImGui::GetFontSize(), right = ImGui::GetWindowPos().x + ds.x - 60 * s;
+                float fs = ImGui::GetFontSize(), right = ImGui::GetWindowPos().x + ds.x - side_w - 50 * s;
                 auto text = [&](ImVec2 p, float size, ImU32 col, const char *t) {
                     for (float d : {2.5f, 1.5f, 0.8f}) dl->AddText(font, size, ImVec2(p.x + d * s, p.y + d * s), IM_COL32(60, 10, 6, 160), t);
                     dl->AddText(font, size, p, col, t);
@@ -1907,6 +2090,12 @@ extern "C" void launcher_run(const char *root) {
             bool shot = shot_at && ++frame == shot_at;
             vk_frame_end(shot ? getenv("LARECOMP_SHOT_PATH") ? getenv("LARECOMP_SHOT_PATH") : "build/launcher.png" : NULL);
             if (shot) exit(0);
+            // PLAY: the curtains close first, then the game (the frames until then keep drawing them)
+            static const char *close_test = getenv("LARECOMP_LAUNCHER_CLOSE");  // (test: PLAY at that frame, with
+            if (close_test && frame == atol(close_test)) play = true;              //  LARECOMP_LAUNCHER_SHOT's count)
+            double now_s = SDL_GetTicksNS() / 1e9;
+            if (play && !g_curtain_instant && g_close_t0 < 0) g_close_t0 = now_s, play = false;
+            else if (g_close_t0 >= 0 && now_s - g_close_t0 >= CURTAIN_CLOSE_S + 0.05) play = true;
             static int restart_in = 3;  // (installed: "Restarting..." on screen, then the new version)
             if (upd_s == UPD_DONE && --restart_in <= 0) {
                 settings_save();
@@ -1917,6 +2106,8 @@ extern "C" void launcher_run(const char *root) {
     // play: hand the window to the game
     settings_save();
     bg_close();
+    art_free();
+    vk_imgui_texture_free(g_bg);
     vk_imgui_backend_shutdown();
     ImGui_ImplSDL3_Shutdown();
     ImGui::DestroyContext(ctx);

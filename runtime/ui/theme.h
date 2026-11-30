@@ -2,6 +2,8 @@
 // Paper Mario: The Thousand-Year Door's stage. Its curtain's deep red for panels, the gold of its trim for frames,
 // the star's yellow for what's selected, the logo's orange for headings, cream paper for text.
 #pragma once
+#include <math.h>
+
 #include "imgui.h"
 
 namespace theme {
@@ -57,11 +59,54 @@ inline void chamfer_glow(ImDrawList *dl, ImVec2 a, ImVec2 b, float cut, const Im
     }
     chamfer_line(dl, a, b, cut, u32(c), thick);
 }
-// the pause screens' backdrop: small dots in a grid
+// the panels' backdrop: small stars in rows, every other row shifted half a step (TTYD's menus are patterned
+// paper; PrimeRecomp drew Metroid Prime's dot grid here)
 inline void dot_grid(ImDrawList *dl, ImVec2 a, ImVec2 b, float step, ImU32 col) {
-    float r = step * 0.07f > 0.6f ? step * 0.07f : 0.6f;
-    for (float y = a.y + step * 0.5f; y < b.y; y += step)
-        for (float x = a.x + step * 0.5f; x < b.x; x += step) dl->AddRectFilled(ImVec2(x - r, y - r), ImVec2(x + r, y + r), col);
+    float ro = step * 0.13f > 1.6f ? step * 0.13f : 1.6f, ri = ro * 0.45f;
+    ImVec2 o[5], in[5];
+    for (int k = 0; k < 5; k++) {
+        float t = -1.5707963f + k * 1.2566371f;
+        o[k] = ImVec2(cosf(t) * ro, sinf(t) * ro);
+        in[k] = ImVec2(cosf(t + 0.6283185f) * ri, sinf(t + 0.6283185f) * ri);
+    }
+    int row = 0;
+    for (float y = a.y + step * 0.5f; y < b.y; y += step, row++)
+        for (float x = a.x + step * (row & 1 ? 1.0f : 0.5f); x < b.x; x += step) {
+            ImVec2 c(x, y), p[5];
+            for (int k = 0; k < 5; k++) p[k] = ImVec2(c.x + in[k].x, c.y + in[k].y);
+            dl->AddConvexPolyFilled(p, 5, col);  // (the middle, then the five points)
+            for (int k = 0; k < 5; k++)
+                dl->AddTriangleFilled(ImVec2(c.x + o[k].x, c.y + o[k].y), p[k], p[(k + 4) % 5], col);
+        }
+}
+// A word as a paper cut-out, as Paper Mario's sprites and logo are: a soft shadow under the paper, the paper's white
+// edge around the letters (edge: its width), a thin dark outline inside it if `outline`, then the letters from `top`
+// to `bottom` (a gradient). alpha: the paper's.
+inline void paper_text(ImDrawList *dl, ImFont *font, float size, ImVec2 p, ImU32 top, ImU32 bottom, const char *t,
+                       float edge, int alpha = 255, ImU32 outline = 0) {
+    const int n = 16;
+    for (int pass = 0; pass < 2; pass++)  // the shadow (the paper's shape, down and to the right), the paper
+        for (int i = 0; i < n; i++) {
+            float a = i * 6.2831853f / n, dx = pass ? 0 : edge * 0.7f, dy = pass ? 0 : edge * 1.2f;
+            dl->AddText(font, size, ImVec2(p.x + cosf(a) * edge + dx, p.y + sinf(a) * edge + dy),
+                        pass ? IM_COL32(255, 251, 240, alpha) : IM_COL32(25, 4, 2, alpha * 22 / 255), t);
+        }
+    if (outline)
+        for (int i = 0; i < 8; i++) {
+            float a = i * 6.2831853f / 8, r = edge * 0.36f;
+            dl->AddText(font, size, ImVec2(p.x + cosf(a) * r, p.y + sinf(a) * r), outline, t);
+        }
+    int v0 = dl->VtxBuffer.Size;
+    dl->AddText(font, size, p, top, t);
+    if (top == bottom) return;
+    float y0 = p.y + size * 0.2f, y1 = p.y + size * 0.85f;
+    ImVec4 ca = ImGui::ColorConvertU32ToFloat4(top), cb = ImGui::ColorConvertU32ToFloat4(bottom);
+    for (int i = v0; i < dl->VtxBuffer.Size; i++) {
+        float f = (dl->VtxBuffer[i].pos.y - y0) / (y1 - y0);
+        f = f < 0 ? 0 : f > 1 ? 1 : f;
+        dl->VtxBuffer[i].col = ImGui::ColorConvertFloat4ToU32(ImVec4(ca.x + (cb.x - ca.x) * f, ca.y + (cb.y - ca.y) * f,
+                                                                     ca.z + (cb.z - ca.z) * f, ca.w + (cb.w - ca.w) * f));
+    }
 }
 // a check box (s: its side): a cut-corner box, filled and ticked when on; lit: selected; off: grayed out
 inline void check_box(ImDrawList *dl, ImVec2 c, float s, bool on, bool lit, bool off, float k) {

@@ -34,10 +34,6 @@ void controls_bindings_draw(float scale);  // controls_ui.mm
 #include "../discord.h"
 #include "../report.h"
 
-// Options that only Metroid Prime Remastered's hooks act on (PrimeRecomp's runtime/hle/game.c, cheats.c, achievements.c,
-// motion.c's pointer, suitmods.c - not TTYD's): the Gameplay, Cheats, Achievements and Completion tabs and the Video
-// tab's aspect ratio, HUD, pause screen and crosshair. Hidden until TTYD's own hooks give them something to do.
-#define PRIME_OPTIONS 0
 }
 // (runtime/ui/achievements_ui.mm)
 void achievements_tab(float scale);
@@ -504,15 +500,14 @@ static void tab_display(void) {
     float scale = ImGui::GetFontSize() / 34;
     opt_begin("##video", scale);
     opt_section("Display");
-    if (PRIME_OPTIONS) {  // (Prime's widescreen and HUD hooks)
-        {   // (runtime/hle/game.c widescreen_allowed / wide_frame; the renderers' output_scale reshape)
-            const char *aspects[] = {"Unlocked", "Original 16:9"};
-            opt_choice("Aspect ratio", &g_settings.aspect, aspects, 2, ASPECT_UNLOCKED,
-                       "Unlocked: a window wider than 16:9 - an ultrawide screen, 21:9 or 32:9 - shows more of the world "
-                       "to the sides instead of black bars. The HUD keeps its shape (HUD position: where its side pieces "
-                       "go), the pause screens fill the screen (Pause screen), and the title screen stays 16:9. Original "
-                       "16:9: the game's own framing, with bars.");
-        }
+    {   // (runtime/hle/game.c widescreen_allowed / rt_cam_aspect; the renderers' output_scale reshape)
+        const char *aspects[] = {"Unlocked", "Original 16:9"};
+        opt_choice("Aspect ratio", &g_settings.aspect, aspects, 2, ASPECT_UNLOCKED,
+                   "Unlocked: a window wider than 16:9 - an ultrawide screen, 21:9 or 32:9 - shows more of the world "
+                   "to the sides instead of black bars. The HUD, menus and text keep their shape in the middle 16:9. "
+                   "Original 16:9: the game's own framing, with bars.");
+    }
+    if (PRIME_OPTIONS) {  // (Prime's HUD, pause screen and crosshair hooks)
         {   // (runtime/nvn/vulkan/exec.c hud_side)
             const char *places[] = {"Screen edges", "21:9", "Middle 16:9"};
             opt_choice("HUD position", &g_settings.hud, places, 3, HUD_EDGES,
@@ -544,86 +539,78 @@ static void tab_display(void) {
                "GAME the game's world update, RENDER the game's drawing and TTYDRecomp's translation of it (the "
                "CPU), GPU the graphics card's work. The largest is what holds the frame rate back - a frame at 60 "
                "fps has 16.7 ms.");
-    {
-        static const char *const rates[] = {"30 (original)", "60", "90", "120"};
-        static const int values[] = {30, 60, 90, 120};
-        int i = 1;
-        for (int k = 0; k < 4; k++) if (g_settings.frame_rate == values[k]) i = k;
-        if (opt_choice("Frame rate", &i, rates, 4, 1,
-                       "Frames per second on the screen. The game runs its world at 30 a second, its own rate, "
-                       "whichever you pick: 60, 90 and 120 show each of its frames two, three or four times - no "
-                       "smoother yet, but steady on screens of those refresh rates. Game speed stays the same.\n\n"
-                       "Pick one your screen's refresh rate is a multiple of (with V-Sync on, 90 on a 60 or 144 Hz "
-                       "screen judders).", false))
-            g_settings.frame_rate = values[i];
+    {   // (runtime/hle/game.c game_frame_rate, rt_mod: the 60 FPS mod's code; services/fs.c its battle file)
+        static const char *const rates[] = {"30 (original)", "60"};
+        int i = g_settings.frame_rate == 60 ? 1 : 0;
+        if (opt_choice("Frame rate", &i, rates, 2, 0,
+                       "30: the game's own frame rate.\n\n60: Fl4sh's 60 FPS mod, built in - the game itself runs at "
+                       "60 frames a second, at its normal speed: smoother movement, camera and animations. Text "
+                       "prints at its usual pace (the mod's text fix comes with it). The battle moves' timings for 60 "
+                       "change from the next start of the game.", false))
+            g_settings.frame_rate = i ? 60 : 30;
     }
     // (runtime/nvn/vulkan/device.c present_mode; the swapchain is remade on a change)
-    opt_toggle("V-Sync", &g_settings.vsync, true,
-               "On: no tearing - the screen only ever shows whole frames.\n\nOff: each frame goes to the screen "
-               "the moment it's done - a little less input lag, but tearing (a line across the image where two "
-               "frames meet).");
-    opt_section("HDR");
-    {   // (runtime/nvn/vulkan/hdr.c; device.c makes the swapchain again on a change)
-        int st = vk_hdr_status();
-        char d[900];
-        snprintf(d, sizeof d,
-                 "High dynamic range: the bright parts of the picture - the sun on the snow, lights, explosions, beam "
-                 "shots, lava - go past the brightness of white menus, up to your display's peak, while the rest of "
-                 "the picture looks as it always has. Needs an HDR display with HDR turned on in the system's display "
-                 "settings (Windows: Settings > System > Display > Use HDR).\n\n%s",
-                 st == 2 ? "On: the game goes to your display as HDR." :
-                 st == 1 ? "Your display takes HDR." :
-                 "Your display isn't taking HDR right now: turn on HDR in the system's display settings (it applies "
-                 "at once).");
-        if (st == 0 && !g_settings.hdr) opt_disable_next();
-        opt_toggle("HDR", &g_settings.hdr, false, d);
-        if (!g_settings.hdr) opt_disable_next();
-        opt_int("Peak brightness", &g_settings.hdr_peak, HDR_PEAK_MIN, HDR_PEAK_MAX, 50, 1000, "%d nits",
-                "The brightest your display gets, in nits (cd/m2): the game's brightest highlights are made to reach "
-                "it and no further, so nothing clips. The Windows HDR Calibration app, or your display's "
-                "specifications, tell what it is (often 600 to 1000 for a monitor, 1000 to 2000 for a TV).");
-        if (!g_settings.hdr) opt_disable_next();
-        opt_int("Paper white", &g_settings.hdr_paper, HDR_PAPER_MIN, HDR_PAPER_MAX, 10, 200, "%d nits",
-                "How bright white is - the menus, the HUD, a white wall in daylight: everything up to the game's own "
-                "white. 200 suits most rooms; more in a bright room, less in a dark one. The highlights go above it "
-                "up to the peak brightness.");
-        if (!g_settings.hdr) opt_disable_next();
-        {   // (issue #92; hdr.c vk_hdr_ui_nits)
-            char f[40];
-            snprintf(f, sizeof f, "%%d%%%% (%d nits)", (int)lroundf(vk_hdr_ui_nits()));
-            opt_int("HUD brightness", &g_settings.hdr_hud, HDR_HUD_MIN, HDR_HUD_MAX, 5, 100, f,
-                    "How bright the HUD is next to the world, as a part of paper white: the visor's readouts, scan "
-                    "text and the helmet, and the game's menus, map and this menu with them. Lower it when the HUD "
-                    "looks too bright over a darker world (in a dark room especially), raise it to make it stand out. "
-                    "The world keeps its brightness; at 100% the HUD is as bright as paper white.");
+    if (PRIME_OPTIONS) {  // (HDR's highlights come from patching Prime's tonemapper, hdr.c hdr_patch_tonemap: TTYD's
+                          // isn't patched yet, so HDR would show the ordinary picture)
+        opt_section("HDR");
+        {   // (runtime/nvn/vulkan/hdr.c; device.c makes the swapchain again on a change)
+            int st = vk_hdr_status();
+            char d[900];
+            snprintf(d, sizeof d,
+                     "High dynamic range: the bright parts of the picture - the sun on the snow, lights, explosions, beam "
+                     "shots, lava - go past the brightness of white menus, up to your display's peak, while the rest of "
+                     "the picture looks as it always has. Needs an HDR display with HDR turned on in the system's display "
+                     "settings (Windows: Settings > System > Display > Use HDR).\n\n%s",
+                     st == 2 ? "On: the game goes to your display as HDR." :
+                     st == 1 ? "Your display takes HDR." :
+                     "Your display isn't taking HDR right now: turn on HDR in the system's display settings (it applies "
+                     "at once).");
+            if (st == 0 && !g_settings.hdr) opt_disable_next();
+            opt_toggle("HDR", &g_settings.hdr, false, d);
+            if (!g_settings.hdr) opt_disable_next();
+            opt_int("Peak brightness", &g_settings.hdr_peak, HDR_PEAK_MIN, HDR_PEAK_MAX, 50, 1000, "%d nits",
+                    "The brightest your display gets, in nits (cd/m2): the game's brightest highlights are made to reach "
+                    "it and no further, so nothing clips. The Windows HDR Calibration app, or your display's "
+                    "specifications, tell what it is (often 600 to 1000 for a monitor, 1000 to 2000 for a TV).");
+            if (!g_settings.hdr) opt_disable_next();
+            opt_int("Paper white", &g_settings.hdr_paper, HDR_PAPER_MIN, HDR_PAPER_MAX, 10, 200, "%d nits",
+                    "How bright white is - the menus, the HUD, a white wall in daylight: everything up to the game's own "
+                    "white. 200 suits most rooms; more in a bright room, less in a dark one. The highlights go above it "
+                    "up to the peak brightness.");
+            if (!g_settings.hdr) opt_disable_next();
+            {   // (issue #92; hdr.c vk_hdr_ui_nits)
+                char f[40];
+                snprintf(f, sizeof f, "%%d%%%% (%d nits)", (int)lroundf(vk_hdr_ui_nits()));
+                opt_int("HUD brightness", &g_settings.hdr_hud, HDR_HUD_MIN, HDR_HUD_MAX, 5, 100, f,
+                        "How bright the HUD is next to the world, as a part of paper white: the visor's readouts, scan "
+                        "text and the helmet, and the game's menus, map and this menu with them. Lower it when the HUD "
+                        "looks too bright over a darker world (in a dark room especially), raise it to make it stand out. "
+                        "The world keeps its brightness; at 100% the HUD is as bright as paper white.");
+            }
+            if (!g_settings.hdr) opt_disable_next();
+            opt_int("Wide color", &g_settings.hdr_wide, 0, HDR_WIDE_MAX, 5, 0, "%d%%",
+                    "Makes the world's colors richer - lava, energy, plants, water, Phazon, the sky - out into the wider "
+                    "color range HDR displays have, past what an ordinary (SDR) screen can show (up to BT.2020 at 100%: "
+                    "your display shows as much of it as it can). The game has no colors of its own past the ordinary "
+                    "range: these are made from its colors, so Off keeps the game's look. The more colorful something "
+                    "is, the more it changes; grays stay gray, nothing gets brighter or darker, and the HUD, visors and "
+                    "menus keep their colors.",
+                    "Off");
         }
-        if (!g_settings.hdr) opt_disable_next();
-        opt_int("Wide color", &g_settings.hdr_wide, 0, HDR_WIDE_MAX, 5, 0, "%d%%",
-                "Makes the world's colors richer - lava, energy, plants, water, Phazon, the sky - out into the wider "
-                "color range HDR displays have, past what an ordinary (SDR) screen can show (up to BT.2020 at 100%: "
-                "your display shows as much of it as it can). The game has no colors of its own past the ordinary "
-                "range: these are made from its colors, so Off keeps the game's look. The more colorful something "
-                "is, the more it changes; grays stay gray, nothing gets brighter or darker, and the HUD, visors and "
-                "menus keep their colors.",
-                "Off");
-    }
 
-    opt_section("Rendering");
-#ifdef VKGL
-    {   // the graphics API (runtime/nvn/vulkan/device.c choose_api), from the next start
-        static const char *api[3] = {"Auto", "Vulkan", "OpenGL"};
-        static const int api_v[3] = {RENDERER_AUTO, RENDERER_VULKAN, RENDERER_OPENGL};
-        int ai = 0;
-        for (int i = 0; i < 3; i++) if (api_v[i] == g_settings.renderer) ai = i;
-        char d[700];
-        snprintf(d, sizeof d,
-                 "How TTYDRecomp talks to your graphics card. Vulkan runs best and has every feature. OpenGL is for "
-                 "graphics cards and drivers without Vulkan (such as the GeForce GTX 400 / 500 series): it runs the "
-                 "same game, without HDR, NVIDIA DLSS or AMD FSR 3 / 4, and needs OpenGL 4.5. Auto: Vulkan where it "
-                 "works, else OpenGL.\n\nApplies the next time TTYDRecomp starts.\n\nIn use: %s", vk_api_status());
-        if (opt_choice("Graphics API", &ai, api, 3, 0, d)) g_settings.renderer = api_v[ai];
     }
-#endif
+    // Fl4sh's mods for this game (GameBanana 515215), built in: runtime/hle/game.c rt_mod, tools/patches.py VARIANTS
+    opt_section("Fl4sh's mods");
+    opt_toggle("Level of detail", &g_settings.mod_lod, false,
+               "Fl4sh's Level of Detail mod: everything is drawn at its most detailed, however far away - no "
+               "simpler models or pop-in at a distance.");
+    opt_toggle("Color filter", &g_settings.color_filter, true,
+               "The game's own color filter over the picture. Off: Fl4sh's Disabled Color Filter - the colors as "
+               "drawn, without the filter's tint.");
+    opt_toggle("Sharpening filter", &g_settings.sharpening, true,
+               "The game's own sharpening of the picture. Off: Fl4sh's Disabled Sharpening Filter - softer, without "
+               "the sharpening's halos.");
+    opt_section("Rendering");
     // display order -> RES_* (the ini / enum order predates the menu order)
     // (Match display in the middle: left from it 75% / 50% / 25%, right Dynamic then the fixed heights; user
     // 2026-10-11 in LAS Recomp. MPR's own image is 1600 x 900, so LAS's "1x-4x" of 1080p became heights: 4K asked
@@ -672,25 +659,34 @@ static void tab_display(void) {
     // take over from the anti-aliasing below too, and work at Match display (anti-aliasing only, like DLAA)
     bool fsr_t = false;  // (FSR 3 / 4 takes the frames)
     bool fsr_any = false;  // (FSR 3 or 4 runs on this GPU: the SMAA row points to it, issue #122)
-    {
-        const char *ups[4];
-        int upv[4], nu = 0;
+    {   // (Eden's Window Adapting Filters: exec.c post_resample; FSR 1's own passes; FSR 3 / 4 where they run)
+        const char *ups[16];
+        int upv[16], nu = 0;
         bool f3 = fsr_available(3), f4 = fsr_available(4);
         fsr_any = f3 || f4;
-        ups[nu] = "Bilinear", upv[nu++] = UPSCALE_BILINEAR;
-        ups[nu] = "AMD FSR 1", upv[nu++] = UPSCALE_FSR1;
+        static const struct { const char *n; int v; } base[] = {
+            {"Nearest neighbor", UPSCALE_NEAREST}, {"Bilinear", UPSCALE_BILINEAR}, {"Bicubic", UPSCALE_BICUBIC},
+            {"Zero-tangent", UPSCALE_ZERO_TANGENT}, {"B-spline", UPSCALE_BSPLINE}, {"Mitchell", UPSCALE_MITCHELL},
+            {"Spline16", UPSCALE_SPLINE16}, {"Gaussian", UPSCALE_GAUSSIAN}, {"Lanczos", UPSCALE_LANCZOS},
+            {"Area", UPSCALE_AREA}, {"AMD FSR 1", UPSCALE_FSR1}};
+        for (const auto &e : base) ups[nu] = e.n, upv[nu++] = e.v;
         if (f3) ups[nu] = "AMD FSR 3", upv[nu++] = UPSCALE_FSR3;
         if (f4) ups[nu] = "AMD FSR 4", upv[nu++] = UPSCALE_FSR4;
         int eff = g_settings.upscaler;  // (what runs: FSR 4 -> FSR 3 -> FSR 1 where one isn't there, as exec.c tu_kind)
         if (eff == UPSCALE_FSR4 && !f4) eff = UPSCALE_FSR3;
         if (eff == UPSCALE_FSR3 && !f3) eff = UPSCALE_FSR1;
-        int ui = 1;
+        int ui = 10, def = 10;  // (AMD FSR 1)
         for (int i = 0; i < nu; i++) if (upv[i] == eff) ui = i;
         fsr_t = !dl_on && (eff == UPSCALE_FSR3 || eff == UPSCALE_FSR4);
-        char udm[1800];
+        char udm[2600];
         size_t n = (size_t)snprintf(udm, sizeof udm,
-                 "How the image is scaled up to the window when it renders at a lower resolution. AMD FSR 1: "
-                 "edge-aware upscaling and sharpening, sharper. Bilinear: plain and soft.");
+                 "How the image is scaled to its place in the window - up from a lower internal resolution, or down "
+                 "from a higher one (supersampling: 4K or 8K on a smaller screen). Eden's Window Adapting Filters:\n\n"
+                 "Area: each pixel the average of what it covers - the cleanest for supersampling. Lanczos: sharp, "
+                 "a little ringing at hard edges. Bicubic, Spline16: sharp and smooth. Mitchell: balanced. B-spline, "
+                 "Gaussian: soft, no halos. Zero-tangent: smooth steps between pixels. Bilinear: plain. Nearest "
+                 "neighbor: blocky, every pixel kept as it is.\n\nAMD FSR 1: edge-aware upscaling and sharpening "
+                 "(scaling down, Area).");
         if (f3 && n < sizeof udm)
             n += (size_t)snprintf(udm + n, sizeof udm - n,
                  "\n\nAMD FSR 3: builds each frame from several rendered ones, so a lower internal resolution still "
@@ -710,52 +706,35 @@ static void tab_display(void) {
         if (dl_on) {
             if (n < sizeof udm) snprintf(udm + n, sizeof udm - n, "\n\nNot used while NVIDIA DLSS is on.");
             opt_disable_next();
-        } else if (g_settings.res_mode == RES_MATCH && !f3 && !f4) {  // (renders at the window's size: nothing to scale up)
+        } else if (g_settings.res_mode == RES_MATCH && !f3 && !f4) {  // (renders at the window's size: nothing to scale)
             if (n < sizeof udm)
                 snprintf(udm + n, sizeof udm - n, "\n\nNot used at Match display: the game already renders at your display's resolution.");
             opt_disable_next();
         } else if (g_settings.res_mode == RES_MATCH && n < sizeof udm) {
             snprintf(udm + n, sizeof udm - n, "\n\nAt Match display only FSR 3 / 4 do something: they anti-alias.");
         }
-        if (opt_choice("Upscaler", &ui, ups, nu, 1, udm)) g_settings.upscaler = upv[ui];
+        if (opt_choice("Window filter", &ui, ups, nu, def, udm)) g_settings.upscaler = upv[ui];
+        // (exec.c: RCAS after FSR 1's upscale - exp2(-stops), 100% = 0 stops)
+        if (dl_on || fsr_t || !(eff == UPSCALE_FSR1) || g_settings.res_mode == RES_MATCH) opt_disable_next();
+        opt_int("FSR sharpness", &g_settings.fsr_sharpness, 0, 100, 5, 90, "%d%%",
+                "How much AMD FSR 1 sharpens the upscaled image (Eden's FSR Sharpness). 100%: the most; 90%: AMD's "
+                "own; lower is softer, with fewer halos. Used when FSR 1 scales the image up.");
     }
     if (dl_on || fsr_t) opt_disable_next();
-    {   // (SMAA or nothing: a check box)
-        bool aa = g_settings.antialias == AA_SMAA;
-        char ad[640];
-        snprintf(ad, sizeof ad, "Smooths jagged edges of the game image before it is scaled to the window. SMAA finds the edges "
-                 "and blends only along them, so textures stay sharp. Most useful at a lower internal resolution.%s",
+    {   // (Off, FXAA, SMAA - Eden's Anti-Aliasing Method)
+        static const char *const aas[] = {"Off", "FXAA", "SMAA"};
+        static const int aav[] = {AA_OFF, AA_FXAA, AA_SMAA};
+        int aa = g_settings.antialias == AA_FXAA ? 1 : g_settings.antialias == AA_SMAA ? 2 : 0;
+        char ad[900];
+        snprintf(ad, sizeof ad, "Smooths jagged edges of the game image before it is scaled to the window (Eden's "
+                 "Anti-Aliasing Method). SMAA finds the edges and blends only along them, so textures stay sharp. FXAA: "
+                 "faster and softer - it smooths any contrast, a little of the texture detail too. Most useful at a "
+                 "lower internal resolution; with supersampling (4K / 8K on a smaller screen) edges are already "
+                 "smooth.%s",
                  dl_on ? "\n\nNot used while NVIDIA DLSS is on." : fsr_t ? "\n\nNot used while AMD FSR 3 / 4 is on: it anti-aliases." :
                  fsr_any ? "\n\nSmoother still, also in motion: AMD FSR 3 / 4 in Upscaler above. It builds each frame from "
                            "several rendered ones and replaces SMAA; at Match display it only anti-aliases." : "");
-        if (opt_toggle("Anti-aliasing (SMAA)", &aa, false, ad))
-            g_settings.antialias = aa ? AA_SMAA : AA_OFF;
-    }
-    {
-        static const char *const af[] = {"Game's own", "2x", "4x", "8x", "16x"};
-        static const int levels[] = {0, 2, 4, 8, 16};
-        int ai = 4;
-        for (int i = 0; i < 5; i++) if (levels[i] == g_settings.aniso) ai = i;
-        if (opt_choice("Texture filtering", &ai, af, 5, 4,
-                       "Anisotropic filtering: floors, walls and paths seen at a shallow angle stay sharp into the "
-                       "distance instead of blurring. 16x is the sharpest and costs next to nothing on a recent GPU. "
-                       "Game's own: the Switch's filtering.", false))
-            g_settings.aniso = levels[ai];
-    }
-    {   // (runtime/nvn/vulkan/exec.c: the shader record, vk_preload_start; the start screen waits for it on PLAY)
-        int progs, pipes;
-        vk_shader_record_counts(&progs, &pipes);
-        char d[900];
-        snprintf(d, sizeof d,
-                 "Builds the game's shaders while the start screen is up: everything you've already seen, and the "
-                 "shaders of the rest of the game that come with TTYDRecomp (their code read from your own game "
-                 "files). Without it, a shader is built the first time it's needed in a session, and whatever uses it "
-                 "is missing for a moment - the pop-in and hitch as you walk into a room.\n\nThe first start takes a "
-                 "while longer (a minute or more on a Steam Deck; B plays at once, the rest loads while you play), "
-                 "later ones a few seconds; it uses more memory, the frame rate stays the same. From the next start "
-                 "screen on.\n\nRecorded so far (on or off): %d shader programs, %d pipelines.",
-                 progs, pipes);
-        opt_toggle("Pre-load shaders", &g_settings.preload_shaders, false, d);
+        if (opt_choice("Anti-aliasing", &aa, aas, 3, 0, ad, false)) g_settings.antialias = aav[aa];
     }
     // (texture mods: the Mods tab; LAS Recomp's "Remove blur" and "Hide Hero Mode icon" are gone: Link's Awakening only)
     // Steam Deck presets (settings.c settings_steam_deck_preset; a Deck's first start takes the 30 fps one)
@@ -778,7 +757,109 @@ extern "C" bool motion_available(void);  // runtime/hle/motion.c
 extern "C" const char *motion_direct(void);
 
 // Gameplay: Metroid Prime's own options (runtime/hle/game.c, motion.c), live
+// The Advanced tab (Eden's Graphics > Advanced and Extras, where they mean something for a recompiled game): the
+// present mode, texture filtering, the GPU's clocks, the graphics API, shaders. (Not here: Eden's GPU / DMA
+// accuracy, extended dynamic state, reactive flushing and its other emulation switches - TTYDRecomp runs the game's
+// code itself, there's nothing to emulate there; Fast GPU Time - TTYD never times its GPU work, so a faster-looking
+// GPU changes nothing; Memory Layout - see runtime/kernel.c GetInfo 6.)
+static void tab_advanced(void) {
+    opt_begin("##advanced", ImGui::GetFontSize() / 34);
+    opt_section("Display");
+    {   // (runtime/nvn/vulkan/device.c present_mode; the swapchain is made again on a change)
+        static const char *const vm[] = {"Mailbox", "FIFO", "FIFO relaxed", "Off"};
+        int i = g_settings.vsync_mode & 3;
+        if (opt_choice("V-Sync", &i, vm, 4, VSYNC_MAILBOX,
+                       "How finished frames reach the screen (Eden's VSync Mode).\n\nMailbox: no tearing, and the "
+                       "game never waits for the screen - the newest frame is shown at each refresh. FIFO: no "
+                       "tearing, each frame queued for its refresh; if your desktop's compositor is slow or busy "
+                       "(screen capture, another busy window), the game can slow down with it. FIFO relaxed: as "
+                       "FIFO, but a frame that comes late is shown at once (a tear then, no stutter). Off: each frame "
+                       "goes to the screen the moment it's done - a little less input lag, but tearing (a line across "
+                       "the image where two frames meet).", false)) {
+            g_settings.vsync_mode = i;
+            g_settings.vsync = i != VSYNC_IMMEDIATE;
+        }
+    }
+    opt_section("Textures");
+    {
+        static const char *const af[] = {"Game's own", "2x", "4x", "8x", "16x"};
+        static const int levels[] = {0, 2, 4, 8, 16};
+        int ai = 4;
+        for (int i = 0; i < 5; i++) if (levels[i] == g_settings.aniso) ai = i;
+        if (opt_choice("Texture filtering", &ai, af, 5, 4,
+                       "Anisotropic filtering: floors, walls and paths seen at a shallow angle stay sharp into the "
+                       "distance instead of blurring. 16x is the sharpest and costs next to nothing on a recent GPU. "
+                       "Game's own: the Switch's filtering.", false))
+            g_settings.aniso = levels[ai];
+    }
+    opt_section("GPU");
+    opt_toggle("Force maximum GPU clocks", &g_settings.gpu_max_clocks, false,
+               "Keeps your graphics card at its top clocks (Eden's Force maximum clocks). A card lowers its clocks "
+               "when it has little to do and takes a moment to raise them again, so a frame after a light stretch "
+               "can come late - a small hitch. With this on, a tiny compute loop keeps it busy at the lowest "
+               "priority: steadier frame times, at the cost of power, heat and fan noise. Mostly worth it on "
+               "desktop cards; on a laptop or a Steam Deck it drains the battery.");
+    opt_section("Graphics card");
+#ifdef VKGL
+    {   // the graphics API (runtime/nvn/vulkan/device.c choose_api), from the next start
+        static const char *api[3] = {"Auto", "Vulkan", "OpenGL"};
+        static const int api_v[3] = {RENDERER_AUTO, RENDERER_VULKAN, RENDERER_OPENGL};
+        int ai = 0;
+        for (int i = 0; i < 3; i++) if (api_v[i] == g_settings.renderer) ai = i;
+        char d[700];
+        snprintf(d, sizeof d,
+                 "How TTYDRecomp talks to your graphics card. Vulkan runs best and has every feature. OpenGL is for "
+                 "graphics cards and drivers without Vulkan (such as the GeForce GTX 400 / 500 series): it runs the "
+                 "same game, without HDR, NVIDIA DLSS or AMD FSR 3 / 4, and needs OpenGL 4.5. Auto: Vulkan where it "
+                 "works, else OpenGL.\n\nApplies the next time TTYDRecomp starts.\n\nIn use: %s", vk_api_status());
+        if (opt_choice("Graphics API", &ai, api, 3, 0, d)) g_settings.renderer = api_v[ai];
+    }
+#endif
+    {   // (runtime/nvn/vulkan/exec.c: the shader record, vk_preload_start; the start screen waits for it on PLAY)
+        int progs, pipes;
+        vk_shader_record_counts(&progs, &pipes);
+        char d[900];
+        snprintf(d, sizeof d,
+                 "Builds the game's shaders while the start screen is up: everything you've already seen, and the "
+                 "shaders of the rest of the game that come with TTYDRecomp (their code read from your own game "
+                 "files). Without it, a shader is built the first time it's needed in a session, and whatever uses it "
+                 "is missing for a moment - the pop-in and hitch as you walk into a room.\n\nThe first start takes a "
+                 "while longer (a minute or more on a Steam Deck; B plays at once, the rest loads while you play), "
+                 "later ones a few seconds; it uses more memory, the frame rate stays the same. From the next start "
+                 "screen on.\n\nRecorded so far (on or off): %d shader programs, %d pipelines.",
+                 progs, pipes);
+        opt_toggle("Pre-load shaders", &g_settings.preload_shaders, false, d);
+    }
+    opt_end();
+}
+
+// The Gameplay and Cheats tabs for TTYD (the ones below are Metroid Prime's: PRIME_OPTIONS)
+static void tab_gameplay_ttyd(void) {
+    opt_begin("##gameplay", ImGui::GetFontSize() / 34);
+    opt_section("Text");
+    if (opt_toggle("Faster text", &g_settings.fast_text, false,
+                   "Fl4sh's Faster Text Speed: text prints faster and can be skipped. At 60 FPS (Video tab) its "
+                   "speed fix is on by itself."))
+        settings_save();
+    opt_section("Battles");
+    if (opt_toggle("Easy Superguard", &g_settings.easy_superguard, false,
+                   "Fl4sh's Easy Superguard: a guard (A) counts as a Superguard (B)."))
+        settings_save();
+    opt_end();
+}
+
+static void tab_cheats_ttyd(void) {
+    opt_begin("##cheats", ImGui::GetFontSize() / 34);
+    opt_section("Mario");
+    if (opt_toggle("999 of everything", &g_settings.cheat_999, false,
+                   "Fl4sh's 999+ Everything: 999 coins, BP, Star Pieces and Pianta coins, and 99 Star Points and "
+                   "Shine Sprites, kept full while it's on. They stay in your save once saved."))
+        settings_save();
+    opt_end();
+}
+
 static void tab_gameplay(void) {
+    if (!PRIME_OPTIONS) { tab_gameplay_ttyd(); return; }
     opt_begin("##gameplay", ImGui::GetFontSize() / 34);
     opt_section("Camera");
     {
@@ -1092,6 +1173,7 @@ static void cheat_files_section(void) {
 }
 
 static void tab_cheats(void) {
+    if (!PRIME_OPTIONS) { tab_cheats_ttyd(); return; }
     opt_begin("##cheats", ImGui::GetFontSize() / 34);
     opt_section("Hints");
     {   // (settings.c g_hint_waits: the game's own, 1 s, 30 s, 1..30 min)
@@ -1325,14 +1407,14 @@ static void sticks_section(void) {
         ImGui::BeginGroup();
         float r = 52 * k, dz = g_settings.deadzone[i];
         ImVec2 o = ImGui::GetCursorScreenPos(), c(o.x + r, o.y + r);
-        dl->AddCircleFilled(c, r, IM_COL32(8, 12, 20, 255));
+        dl->AddCircleFilled(c, r, IM_COL32(26, 8, 8, 255));
         dl->AddCircle(c, r, theme::u32(theme::text_dim), 0, 1.5f * k);
-        if (dz > 0) dl->AddCircleFilled(c, fmaxf(r * dz, 2 * k), IM_COL32(70, 84, 108, 255));
+        if (dz > 0) dl->AddCircleFilled(c, fmaxf(r * dz, 2 * k), IM_COL32(112, 72, 40, 255));
         if (i == 0 && g_settings.straight_deg > 0) {  // (the straight-ahead wedges: up and down)
             float a = g_settings.straight_deg * 3.14159265f / 180;
             for (int s = -1; s <= 1; s += 2)
                 dl->AddTriangleFilled(c, ImVec2(c.x - r * sinf(a), c.y + s * r * cosf(a)),
-                                      ImVec2(c.x + r * sinf(a), c.y + s * r * cosf(a)), IM_COL32(50, 62, 84, 255));
+                                      ImVec2(c.x + r * sinf(a), c.y + s * r * cosf(a)), IM_COL32(92, 56, 34, 255));
         }
         float m = 0;
         if (have) {
@@ -1358,10 +1440,8 @@ static void sticks_section(void) {
         ImGui::EndGroup();
     }
     hint("A stick inside its dead zone counts as let go: one that rests a little off its middle - most do - no longer "
-         "walks Samus or turns the view. Past it the stick counts up from zero, so full tilt is still full. 5% to start "
-         "with; raise it if the dot stays lit with the stick let go, lower it if small moves are lost. To look up "
-         "and down the other way with the stick, use the game's own setting: pause, Options -> Controls -> Invert "
-         "Y-Axis.");
+         "walks Mario or moves the camera. Past it the stick counts up from zero, so full tilt is still full. 5% to "
+         "start with; raise it if the dot stays lit with the stick let go, lower it if small moves are lost.");
     {   // (runtime/hle/input.c straight_snap)
         ImGui::TextUnformatted("Left stick straight ahead");
         float deg = (float)g_settings.straight_deg;
@@ -1370,10 +1450,8 @@ static void sticks_section(void) {
             g_settings.straight_deg = (int)lroundf(deg);
         if (ImGui::IsItemDeactivatedAfterEdit()) settings_save();
         hint("The left stick pushed within this angle of straight forward or back counts as dead straight (the wedges "
-             "in its picture). For the game's Classic controls and Legacy sticks, where pushing the stick sideways turns "
-             "Samus: a stick "
-             "in a round gate is rarely pushed exactly straight, so she walks in curves - a GameCube controller's "
-             "stick clicks into place there. 8 to 10 degrees is about a GameCube stick's notch. Off: the stick as it is.");
+             "in its picture): a stick in a round gate is rarely pushed exactly straight, so Mario drifts off the line "
+             "he's walking. 8 to 10 degrees is about a GameCube stick's notch. Off: the stick as it is.");
     }
 }
 
@@ -1582,104 +1660,110 @@ static void tab_about(void) {
     hint("The game's text language, as its own system setting. Applies when the game restarts: Quit -> Quit to "
          "Start Screen, then Play.");
     ImGui::Spacing();
-    header("Keyboard and mouse");
-    {   // (runtime/hle/bindings.c: the keyboard-only layout's own bindings; input.c: the mouse left alone, key_ease)
-        bool kbo = g_settings.keyboard_only;
-        if (ImGui::Checkbox("Keyboard only", &kbo)) {
-            bind_capture_cancel();
-            g_settings.keyboard_only = kbo;
-            bind_keyboard_only_set(kbo);
-            settings_save();
+    if (PRIME_OPTIONS) {  // (Prime's mouse aim and keyboard-only layout: runtime/hle/game.c)
+        header("Keyboard and mouse");
+        {   // (runtime/hle/bindings.c: the keyboard-only layout's own bindings; input.c: the mouse left alone, key_ease)
+            bool kbo = g_settings.keyboard_only;
+            if (ImGui::Checkbox("Keyboard only", &kbo)) {
+                bind_capture_cancel();
+                g_settings.keyboard_only = kbo;
+                bind_keyboard_only_set(kbo);
+                settings_save();
+            }
+            char shoot[64], lock[64];
+            hint("Play with the keyboard alone, no mouse. The mouse isn't captured (it still points and clicks in menus), "
+                 "and the keyboard gets bindings of its own, below, with keys for what the mouse did. By default: W / S / "
+                 "A / D walk and strafe, the arrows turn and look up and down, Left Shift (held) locks on and scans, Right "
+                 "Ctrl (Right Option on a Mac) shoots and, held, charges; Enter shoots too, Space jumps, Left Ctrl is the "
+                 "Morph Ball, F a missile, X the beam menu (and the Spring Ball), 1-4 the beams, Q / E / R / T the visors, "
+                 "Tab the map, Esc the pause menu. The keyboard and mouse bindings stay as they were, for when it's off.");
+            if (g_settings.keyboard_only) {
+                bind_key_combo_name(BIND_ZR, shoot, sizeof shoot);
+                bind_key_combo_name(BIND_ZL, lock, sizeof lock);
+                ImGui::TextColored(theme::heading, "On now: %s shoots, %s locks on.", shoot, lock);
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextUnformatted("Turning keys ease in");
+                ImGui::SameLine();
+                ImGui::SetNextItemWidth(-1);
+                float ease = g_settings.key_turn_ease;
+                if (ImGui::SliderFloat("##ease", &ease, 0, KEY_EASE_MAX, ease <= 0 ? "Off" : "%.2f s"))
+                    g_settings.key_turn_ease = ease;
+                if (ImGui::IsItemDeactivatedAfterEdit()) settings_save();
+                hint("A tap of a turning key (the arrows) turns Samus a little, and a key held turns her faster until she "
+                     "turns at full speed after this long, for fine aiming as well as quick turns. Off: full speed at once.");
+            }
         }
-        char shoot[64], lock[64];
-        hint("Play with the keyboard alone, no mouse. The mouse isn't captured (it still points and clicks in menus), "
-             "and the keyboard gets bindings of its own, below, with keys for what the mouse did. By default: W / S / "
-             "A / D walk and strafe, the arrows turn and look up and down, Left Shift (held) locks on and scans, Right "
-             "Ctrl (Right Option on a Mac) shoots and, held, charges; Enter shoots too, Space jumps, Left Ctrl is the "
-             "Morph Ball, F a missile, X the beam menu (and the Spring Ball), 1-4 the beams, Q / E / R / T the visors, "
-             "Tab the map, Esc the pause menu. The keyboard and mouse bindings stay as they were, for when it's off.");
-        if (g_settings.keyboard_only) {
-            bind_key_combo_name(BIND_ZR, shoot, sizeof shoot);
-            bind_key_combo_name(BIND_ZL, lock, sizeof lock);
-            ImGui::TextColored(theme::heading, "On now: %s shoots, %s locks on.", shoot, lock);
+        ImGui::BeginDisabled(g_settings.keyboard_only);  // (the mouse's own options: no mouse aim with Keyboard only)
+        {
+            bool aim = g_settings.mouse_aim;
+            if (ImGui::Checkbox("Mouse aim", &aim)) { g_settings.mouse_aim = aim; settings_save(); }
+            ImGui::SameLine(0, 30 * ImGui::GetFontSize() / 34);
+            bool inv = g_settings.mouse_invert;
+            if (ImGui::Checkbox("Invert vertical", &inv)) { g_settings.mouse_invert = inv; settings_save(); }
             ImGui::AlignTextToFramePadding();
-            ImGui::TextUnformatted("Turning keys ease in");
+            ImGui::TextUnformatted("Sensitivity");
             ImGui::SameLine();
             ImGui::SetNextItemWidth(-1);
-            float ease = g_settings.key_turn_ease;
-            if (ImGui::SliderFloat("##ease", &ease, 0, KEY_EASE_MAX, ease <= 0 ? "Off" : "%.2f s"))
-                g_settings.key_turn_ease = ease;
+            float sens = g_settings.mouse_sens;
+            if (ImGui::SliderFloat("##sens", &sens, MOUSE_SENS_MIN, MOUSE_SENS_MAX, "%.2f", ImGuiSliderFlags_Logarithmic)) {
+                g_settings.mouse_sens = sens;
+            }
             if (ImGui::IsItemDeactivatedAfterEdit()) settings_save();
-            hint("A tap of a turning key (the arrows) turns Samus a little, and a key held turns her faster until she "
-                 "turns at full speed after this long, for fine aiming as well as quick turns. Off: full speed at once.");
         }
-    }
-    ImGui::BeginDisabled(g_settings.keyboard_only);  // (the mouse's own options: no mouse aim with Keyboard only)
-    {
-        bool aim = g_settings.mouse_aim;
-        if (ImGui::Checkbox("Mouse aim", &aim)) { g_settings.mouse_aim = aim; settings_save(); }
-        ImGui::SameLine(0, 30 * ImGui::GetFontSize() / 34);
-        bool inv = g_settings.mouse_invert;
-        if (ImGui::Checkbox("Invert vertical", &inv)) { g_settings.mouse_invert = inv; settings_save(); }
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted("Sensitivity");
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(-1);
-        float sens = g_settings.mouse_sens;
-        if (ImGui::SliderFloat("##sens", &sens, MOUSE_SENS_MIN, MOUSE_SENS_MAX, "%.2f", ImGuiSliderFlags_Logarithmic)) {
-            g_settings.mouse_sens = sens;
+        hint("The mouse turns Samus and aims up and down directly, as in a PC shooter (the game's Dual Stick control "
+             "scheme). It's captured while you play and let go in menus. In the Morph Ball and while locked on it works "
+             "the camera stick instead. Sensitivity 1: 0.044 degrees per mouse count.");
+        {   // (runtime/hle/game.c mouse_flick; issue #89)
+            bool fj = g_settings.mouse_flick_jump;
+            if (ImGui::Checkbox("Flick up: Spring Ball jump", &fj)) { g_settings.mouse_flick_jump = fj; settings_save(); }
+            hint("In the Morph Ball, push the mouse up quickly and Samus does a Spring Ball jump, as flicking the "
+                 "controller up does in the game's motion controls (and as an emulator played it with the mouse standing "
+                 "in for the motion sensor). It presses the game's Spring Ball button, X, in the Dual Stick controls (the "
+                 "other control schemes have no Spring Ball button). A slow push up only moves the camera.");
         }
-        if (ImGui::IsItemDeactivatedAfterEdit()) settings_save();
+        ImGui::EndDisabled();
+        ImGui::Spacing();
     }
-    hint("The mouse turns Samus and aims up and down directly, as in a PC shooter (the game's Dual Stick control "
-         "scheme). It's captured while you play and let go in menus. In the Morph Ball and while locked on it works "
-         "the camera stick instead. Sensitivity 1: 0.044 degrees per mouse count.");
-    {   // (runtime/hle/game.c mouse_flick; issue #89)
-        bool fj = g_settings.mouse_flick_jump;
-        if (ImGui::Checkbox("Flick up: Spring Ball jump", &fj)) { g_settings.mouse_flick_jump = fj; settings_save(); }
-        hint("In the Morph Ball, push the mouse up quickly and Samus does a Spring Ball jump, as flicking the "
-             "controller up does in the game's motion controls (and as an emulator played it with the mouse standing "
-             "in for the motion sensor). It presses the game's Spring Ball button, X, in the Dual Stick controls (the "
-             "other control schemes have no Spring Ball button). A slow push up only moves the camera.");
-    }
-    ImGui::EndDisabled();
-    ImGui::Spacing();
     header("Controller sticks");
     sticks_section();
-    {
-        bool flick = g_settings.flick_stick;
-        if (ImGui::Checkbox("Flick stick", &flick)) { g_settings.flick_stick = flick; settings_save(); }
-        hint("Push the right stick all the way out and Samus turns to face that way at once: up is ahead, right a "
-             "quarter turn right, down behind you. Keep it out and turn it round, and she turns with it. Let it back "
-             "in to stop. Look up and down with the gyro (the game's Hybrid or Pointer controls, Gameplay tab) or "
-             "the mouse; the right stick no longer does. In the Morph Ball and while locked on the stick works as "
-             "before.");
+    if (PRIME_OPTIONS) {  // (flick stick, legacy sticks, the map's sticks: Prime's hooks)
+        {
+            bool flick = g_settings.flick_stick;
+            if (ImGui::Checkbox("Flick stick", &flick)) { g_settings.flick_stick = flick; settings_save(); }
+            hint("Push the right stick all the way out and Samus turns to face that way at once: up is ahead, right a "
+                 "quarter turn right, down behind you. Keep it out and turn it round, and she turns with it. Let it back "
+                 "in to stop. Look up and down with the gyro (the game's Hybrid or Pointer controls, Gameplay tab) or "
+                 "the mouse; the right stick no longer does. In the Morph Ball and while locked on the stick works as "
+                 "before.");
+        }
+        {   // (runtime/hle/game.c legacy_frame; issue #68)
+            bool legacy = g_settings.legacy_sticks;
+            if (ImGui::Checkbox("Legacy sticks", &legacy)) { g_settings.legacy_sticks = legacy; settings_save(); }
+            hint("The left stick walks forward and back and turns Samus; the right stick looks up and down and strafes, as "
+                 "the Legacy stick layout of many shooters. For the game's Dual Stick controls (pause, Options -> "
+                 "Controls -> Control Scheme); the other schemes keep the sticks as they are. In the Morph Ball, and while locked on (circling the target), the "
+                 "left stick works as before. Not together with Flick stick.");
+        }
+        {   // (runtime/hle/input.c fill_state; issue #91)
+            bool ms = g_settings.swap_map_sticks;
+            if (ImGui::Checkbox("Swap map sticks", &ms)) { g_settings.swap_map_sticks = ms; settings_save(); }
+            hint("On the map screen the left stick moves the map around and the right stick turns it, as the sticks "
+                 "move and look in play. The game has them the other way round, and the map's prompts still show its "
+                 "own sticks.");
+        }
+        {   // (runtime/hle/input.c fill_state; issue #112)
+            bool ix = g_settings.invert_map_x, iy = g_settings.invert_map_y;
+            if (ImGui::Checkbox("Invert map turning: left and right", &ix)) { g_settings.invert_map_x = ix; settings_save(); }
+            if (ImGui::Checkbox("Invert map turning: up and down", &iy)) { g_settings.invert_map_y = iy; settings_save(); }
+            hint("On the map screen the stick that turns the map turns it the other way: the left stick, or the right one "
+                 "with Swap map sticks, and W A S D on the keyboard. Moving the map around stays as it is.");
+        }
     }
-    {   // (runtime/hle/game.c legacy_frame; issue #68)
-        bool legacy = g_settings.legacy_sticks;
-        if (ImGui::Checkbox("Legacy sticks", &legacy)) { g_settings.legacy_sticks = legacy; settings_save(); }
-        hint("The left stick walks forward and back and turns Samus; the right stick looks up and down and strafes, as "
-             "the Legacy stick layout of many shooters. For the game's Dual Stick controls (pause, Options -> "
-             "Controls -> Control Scheme); the other schemes keep the sticks as they are. In the Morph Ball, and while locked on (circling the target), the "
-             "left stick works as before. Not together with Flick stick.");
+    if (PRIME_OPTIONS) {  // (Prime's Wii Remote pointer)
+        ImGui::Spacing();
+        header("Wii Remote");
+        wiimote_section();
     }
-    {   // (runtime/hle/input.c fill_state; issue #91)
-        bool ms = g_settings.swap_map_sticks;
-        if (ImGui::Checkbox("Swap map sticks", &ms)) { g_settings.swap_map_sticks = ms; settings_save(); }
-        hint("On the map screen the left stick moves the map around and the right stick turns it, as the sticks "
-             "move and look in play. The game has them the other way round, and the map's prompts still show its "
-             "own sticks.");
-    }
-    {   // (runtime/hle/input.c fill_state; issue #112)
-        bool ix = g_settings.invert_map_x, iy = g_settings.invert_map_y;
-        if (ImGui::Checkbox("Invert map turning: left and right", &ix)) { g_settings.invert_map_x = ix; settings_save(); }
-        if (ImGui::Checkbox("Invert map turning: up and down", &iy)) { g_settings.invert_map_y = iy; settings_save(); }
-        hint("On the map screen the stick that turns the map turns it the other way: the left stick, or the right one "
-             "with Swap map sticks, and W A S D on the keyboard. Moving the map around stays as it is.");
-    }
-    ImGui::Spacing();
-    header("Wii Remote");
-    wiimote_section();
     ImGui::Spacing();
     header("Controls");
     controls_bindings_draw(ImGui::GetFontSize() / 34);
@@ -1775,12 +1859,12 @@ static void tabs_body(float scale, bool in_game, void (*prelaunch)(float)) {
     // (Mods, id 2: emulator mods and texture mods)
     // (Report a bug, id 10: runtime/report.c - a bug report to GitHub Issues with the log)
     // (Achievements, id 11, and Completion, id 12: runtime/ui/achievements_ui.mm)
-    static const char *names[] = {"Video", "Audio", "Mods", "", "", "Cheats", "Gameplay", "", "Controls", "Quit",
+    static const char *names[] = {"Video", "Audio", "Mods", "", "", "Cheats", "Gameplay", "Advanced", "Controls", "Quit",
                                   "Report a bug", "Achievements", "Completion"};
     // Gameplay, Video, Audio, Controls, Mods, Cheats, Achievements, Completion, Report a bug, Quit
-    static const int order[] = {6, 0, 1, 8, 2, 5, 11, 12, 10, 9};
+    static const int order[] = {6, 0, 7, 1, 8, 2, 5, 11, 12, 10, 9};  // (7, Advanced: was LAS Recomp's Cosmetics)
     for (int i : order)  // (Quit: in game only - the start screen has its own QUIT)
-        if ((i != 9 || !prelaunch) && (PRIME_OPTIONS || (i != 5 && i != 6 && i != 11 && i != 12)))
+        if ((i != 9 || !prelaunch) && (PRIME_OPTIONS || (i != 11 && i != 12)))  // (TTYD's own Gameplay, Cheats)
             tabs[ntabs++] = {names[i], i, true};
     int cur = 0;  // g_tab / g_tab_request hold ids
     for (int i = 0; i < ntabs; i++) if (tabs[i].id == g_tab) cur = i;
@@ -1884,6 +1968,7 @@ static void tabs_body(float scale, bool in_game, void (*prelaunch)(float)) {
                 case 2: tab_mods(); break;
                 case 5: tab_cheats(); break;
                 case 6: tab_gameplay(); break;
+                case 7: tab_advanced(); break;
                 case 8: tab_about(); break;
                 case 9: tab_quit(scale, in_game); break;
                 case 10: tab_report(in_game); break;
@@ -1939,7 +2024,7 @@ void menu_tabs_draw(float scale, ImFont *font, ImFont *font_big, bool in_game, v
 // dark panel with a dot grid, cut corners, a glowing orange frame and a fainter one inside it; the title in the middle
 // between two lines (as their "Inventory"), and a close X in the corner. Drawn into the current window (its background
 // left clear); true when the X was clicked.
-bool menu_window_header(float scale, ImFont *title_font) {
+bool menu_window_header(float scale, ImFont *title_font, const char *title) {
     ImDrawList *dl = ImGui::GetWindowDrawList();
     {
         ImVec2 a = ImGui::GetWindowPos(), b(a.x + ImGui::GetWindowWidth(), a.y + ImGui::GetWindowHeight());
@@ -1952,10 +2037,13 @@ bool menu_window_header(float scale, ImFont *title_font) {
     }
     ImGui::PushFont(title_font);
     {
-        const char *title = "SETTINGS";
         float tw = ImGui::CalcTextSize(title).x, ww = ImGui::GetWindowWidth();
         ImGui::SetCursorPosX((ww - tw) * 0.5f);
-        ImGui::TextColored(theme::mp_bright, "%s", title);
+        ImVec2 tp = ImGui::GetCursorScreenPos();
+        ImGui::Dummy(ImGui::CalcTextSize(title));
+        // (a paper cut-out, as the start screen's words: the logo's yellow to orange on white paper)
+        theme::paper_text(dl, ImGui::GetFont(), ImGui::GetFontSize(), tp, IM_COL32(255, 228, 90, 255),
+                          IM_COL32(246, 120, 28, 255), title, ImGui::GetFontSize() * 0.07f, 255, IM_COL32(112, 42, 8, 255));
         ImVec2 ta = ImGui::GetItemRectMin(), tb = ImGui::GetItemRectMax();
         float y = (ta.y + tb.y) * 0.5f, gap = 26 * scale, wx = ImGui::GetWindowPos().x, edge = 96 * scale;
         ImU32 lc = theme::u32(theme::mp_line, 0.8f);
@@ -2049,7 +2137,7 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
         ImGui::PushFont(g_menu_font);
         // (B / Esc close it too. "Title screen" - rt_request_reboot(RT_REBOOT_TITLE) - is to find a new home; user
         // 2026-10-11.)
-        if (menu_window_header(scale, g_font_big)) set_open(false);
+        if (menu_window_header(scale, g_font_big, "SETTINGS")) set_open(false);
 
         bool any_popup = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId), typing = ui_text_busy();  // (before the
         tabs_body(scale, true, NULL);                                                                          //  pages run)

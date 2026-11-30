@@ -79,17 +79,31 @@ extern "C" uint64_t vk_imgui_texture_rgba(const void *rgba, int w, int h) {
     VkImageView view;
     if (vkCreateImageView(g_vk.dev, &vi, NULL, &view) != VK_SUCCESS) return 0;
     uint64_t id = (uint64_t)ImGui_ImplVulkan_AddTexture(vk_default_sampler(true), view, VK_IMAGE_LAYOUT_GENERAL);
-    extern void imgui_texture_remember(uint64_t id, VkImage img, int w, int h);
-    imgui_texture_remember(id, img, w, h);
+    extern void imgui_texture_remember(uint64_t id, VkImage img, VkImageView view, VmaAllocation mem, int w, int h);
+    imgui_texture_remember(id, img, view, mem, w, h);
     return id;
 }
 
-// Textures made above, for vk_imgui_texture_update (a few: the start screen's background)
-static struct { uint64_t id; VkImage img; int w, h; } g_tex[8];
-void imgui_texture_remember(uint64_t id, VkImage img, int w, int h) {
-    static int next;
-    g_tex[next % 8] = {id, img, w, h};
-    next++;
+// Textures made above, for vk_imgui_texture_update and vk_imgui_texture_free (the start screen's: its movie, the
+// game's pictures - game_art.h)
+static struct { uint64_t id; VkImage img; VkImageView view; VmaAllocation mem; int w, h; } g_tex[32];
+void imgui_texture_remember(uint64_t id, VkImage img, VkImageView view, VmaAllocation mem, int w, int h) {
+    for (auto &t : g_tex)
+        if (!t.id) { t = {id, img, view, mem, w, h}; return; }
+    LOG("[vk] more than %d start-screen textures: one isn't kept track of\n", (int)(sizeof g_tex / sizeof g_tex[0]));
+}
+
+// A texture vk_imgui_texture_rgba made, gone (before the ImGui backend shuts down: the start screen's, as it hands
+// the window to the game)
+extern "C" void vk_imgui_texture_free(uint64_t id) {
+    for (auto &t : g_tex)
+        if (id && t.id == id) {
+            vkDeviceWaitIdle(g_vk.dev);
+            ImGui_ImplVulkan_RemoveTexture((VkDescriptorSet)id);
+            vkDestroyImageView(g_vk.dev, t.view, NULL);
+            vmaDestroyImage(g_vk.vma, t.img, t.mem);
+            t = {};
+        }
 }
 
 // New pixels for a texture vk_imgui_texture_rgba made (the start screen's movie, each of its frames): copied in the

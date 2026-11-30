@@ -1,5 +1,12 @@
 // User settings (ttydrecomp.ini in the data folder; larecomp.ini before 2026-10-25), edited from the in-game menu.
 #pragma once
+
+// Options that only Metroid Prime Remastered's hooks act on (PrimeRecomp's runtime/hle/game.c, cheats.c, achievements.c,
+// motion.c's pointer, suitmods.c, glyphs.c - not TTYD's): the Gameplay, Cheats, Achievements and Completion tabs, the
+// Video tab's aspect ratio, HUD, pause screen and crosshair, and the Controls tab's mouse aim, keyboard-only layout,
+// stick options, Wii Remote, GameCube layout and button icons (runtime/ui/menu.mm, controls_ui.mm). Hidden until TTYD's
+// own hooks give them something to do.
+#define PRIME_OPTIONS 0
 #include <stdbool.h>
 
 enum { ASPECT_UNLOCKED = 0, ASPECT_ORIGINAL = 1 };
@@ -18,8 +25,13 @@ extern const int g_res_lines[N_RES_LINES];
 extern const char *const g_res_names[N_RES_LINES];
 // (1: LAS Recomp's MetalFX.) AMD FSR 3 / FSR 4 (runtime/nvn/fsr.h): temporal, where AMD's runtime runs them (else FSR 4
 // -> FSR 3 -> FSR 1); FSR 1 also scales the frames they can't take (menus, movies)
-enum { UPSCALE_BILINEAR = 0, UPSCALE_FSR1 = 2 /* AMD FSR 1 */, UPSCALE_FSR3 = 3, UPSCALE_FSR4 = 4 };
-enum { AA_OFF = 0, AA_SMAA = 1 };
+enum { UPSCALE_BILINEAR = 0, UPSCALE_FSR1 = 2 /* AMD FSR 1 */, UPSCALE_FSR3 = 3, UPSCALE_FSR4 = 4,
+       // (Eden's other Window Adapting Filters: exec.c post_resample - for scaling up and for supersampling down)
+       UPSCALE_NEAREST = 5, UPSCALE_BICUBIC = 6, UPSCALE_ZERO_TANGENT = 7, UPSCALE_BSPLINE = 8, UPSCALE_MITCHELL = 9,
+       UPSCALE_SPLINE16 = 10, UPSCALE_GAUSSIAN = 11, UPSCALE_LANCZOS = 12, UPSCALE_AREA = 13 };
+enum { AA_OFF = 0, AA_SMAA = 1, AA_FXAA = 2 };
+// Advanced tab "V-Sync" (Eden's VSync Mode): the swapchain's present mode (runtime/nvn/vulkan/device.c present_mode)
+enum { VSYNC_MAILBOX = 0, VSYNC_FIFO = 1, VSYNC_FIFO_RELAXED = 2, VSYNC_IMMEDIATE = 3 };
 enum { RENDERER_AUTO = 0, RENDERER_VULKAN = 1, RENDERER_OPENGL = 2 };
 // Face buttons (runtime/input_bind.h): Labels = menus by the controller's labels (A confirms on any controller), play
 // by the bindings (by position); Nintendo = by position everywhere, as on a Switch; Xbox = A at the bottom everywhere
@@ -70,7 +82,9 @@ typedef struct {
     bool fullscreen;
     int res_mode;        // RES_MATCH, RES_FIXED (res_lines), RES_DYNAMIC, RES_Q75/50/25 (share of the display)
     int res_lines;       // RES_FIXED: render height in lines, one of g_res_lines (2160 = 4K)
-    int upscaler;        // UPSCALE_*: how a lower internal resolution reaches the window (AMD FSR 1, 3 or 4)
+    int upscaler;        // UPSCALE_*: how the image is scaled to its place in the window - up from a lower internal
+                         // resolution, down from a higher one (supersampling): the Window filter (Eden's)
+    int fsr_sharpness;   // AMD FSR 1's sharpening (RCAS), 0..100% (100: the most; 90: AMD's default of 0.2 stops)
     bool dlss;           // NVIDIA DLSS in place of the upscaler and anti-aliasing where it runs (runtime/nvn/dlss.h);
                          // elsewhere, or when it can't, the upscaler and anti-aliasing above
     int antialias;       // AA_*: anti-aliasing of the game image before it is scaled to the window
@@ -88,10 +102,22 @@ typedef struct {
                          // 0 off): walking straight in the Classic scheme, where sideways turns (issue #59)
     bool movie_audio;
     bool show_fps;
-    int frame_rate;      // frames per second: 60 (the Switch's), 90 or 120 (the simulation too) or 30 (two 60 Hz steps a
-                         // frame)
-                         // (runtime/hle/game.c); LARECOMP_FPS overrides it
-    bool vsync;          // no tearing (runtime/nvn/vulkan/device.c present_mode)
+    int frame_rate;      // the game's frames per second: 30, its own, or 60 - Fl4sh's 60 FPS mod, built in (the game
+                         // presents every vsync and steps its world for it: tools/patches.py VARIANTS, runtime/hle/game.c
+                         // rt_mod). Saved as game_fps (frame_rate was the presenting rate: 60 meant the game's 30);
+                         // LARECOMP_FPS overrides it
+    // Fl4sh's other mods for TTYD, built in (GameBanana 515215; tools/patches.py VARIANTS, runtime/hle/game.c rt_mod)
+    bool mod_lod;            // Video: Level of detail - objects drawn at their most detailed at any distance
+    bool mod_light_fix;      // (settings file only) Lighting Fix V3's code without its files: comes on with the mod's
+                             // folder in mods/ instead (runtime/hle/game.c known_patches)
+    bool color_filter;       // Video: the game's color filter (off: Disabled Color Filter)
+    bool sharpening;         // Video: the game's sharpening filter (off: Disabled Sharpening Filter)
+    bool fast_text;          // Gameplay: Faster text, skippable (Faster Text Speed; on by itself at 60 FPS)
+    bool easy_superguard;    // Gameplay: a guard counts as a Superguard (Easy Superguard)
+    bool cheat_999;          // Cheats: 999 coins, BP, Star Pieces and Pianta coins, 99 Star Points and Shine Sprites
+    bool vsync;          // no tearing: vsync_mode isn't VSYNC_IMMEDIATE (kept in step with it)
+    int vsync_mode;      // VSYNC_*: the present mode (runtime/nvn/vulkan/device.c present_mode)
+    bool gpu_max_clocks; // Advanced: the GPU kept at its top clocks (runtime/nvn/vulkan/turbo.c; Eden's Force maximum clocks)
     int renderer;        // RENDERER_*: the graphics API, from the next start (device.c choose_api; Auto: Vulkan where it
                          // works, else OpenGL through runtime/nvn/gl)
     bool preload_shaders;  // the start screen builds every shader recorded so far before PLAY (runtime/nvn/vulkan/exec.c
