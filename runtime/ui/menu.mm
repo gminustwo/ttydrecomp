@@ -1939,7 +1939,7 @@ void menu_tabs_draw(float scale, ImFont *font, ImFont *font_big, bool in_game, v
 // dark panel with a dot grid, cut corners, a glowing orange frame and a fainter one inside it; the title in the middle
 // between two lines (as their "Inventory"), and a close X in the corner. Drawn into the current window (its background
 // left clear); true when the X was clicked.
-bool menu_window_header(float scale, ImFont *title_font) {
+bool menu_window_header(float scale, ImFont *title_font, const char *title) {
     ImDrawList *dl = ImGui::GetWindowDrawList();
     {
         ImVec2 a = ImGui::GetWindowPos(), b(a.x + ImGui::GetWindowWidth(), a.y + ImGui::GetWindowHeight());
@@ -1952,10 +1952,13 @@ bool menu_window_header(float scale, ImFont *title_font) {
     }
     ImGui::PushFont(title_font);
     {
-        const char *title = "SETTINGS";
         float tw = ImGui::CalcTextSize(title).x, ww = ImGui::GetWindowWidth();
         ImGui::SetCursorPosX((ww - tw) * 0.5f);
-        ImGui::TextColored(theme::mp_bright, "%s", title);
+        ImVec2 tp = ImGui::GetCursorScreenPos();
+        ImGui::Dummy(ImGui::CalcTextSize(title));
+        // (a paper cut-out, as the start screen's words: the logo's yellow to orange on white paper)
+        theme::paper_text(dl, ImGui::GetFont(), ImGui::GetFontSize(), tp, IM_COL32(255, 228, 90, 255),
+                          IM_COL32(246, 120, 28, 255), title, ImGui::GetFontSize() * 0.07f, 255, IM_COL32(112, 42, 8, 255));
         ImVec2 ta = ImGui::GetItemRectMin(), tb = ImGui::GetItemRectMax();
         float y = (ta.y + tb.y) * 0.5f, gap = 26 * scale, wx = ImGui::GetWindowPos().x, edge = 96 * scale;
         ImU32 lc = theme::u32(theme::mp_line, 0.8f);
@@ -2049,7 +2052,7 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
         ImGui::PushFont(g_menu_font);
         // (B / Esc close it too. "Title screen" - rt_request_reboot(RT_REBOOT_TITLE) - is to find a new home; user
         // 2026-10-11.)
-        if (menu_window_header(scale, g_font_big)) set_open(false);
+        if (menu_window_header(scale, g_font_big, "SETTINGS")) set_open(false);
 
         bool any_popup = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId), typing = ui_text_busy();  // (before the
         tabs_body(scale, true, NULL);                                                                          //  pages run)
