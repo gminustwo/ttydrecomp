@@ -34,10 +34,6 @@ void controls_bindings_draw(float scale);  // controls_ui.mm
 #include "../discord.h"
 #include "../report.h"
 
-// Options that only Metroid Prime Remastered's hooks act on (PrimeRecomp's runtime/hle/game.c, cheats.c, achievements.c,
-// motion.c's pointer, suitmods.c - not TTYD's): the Gameplay, Cheats, Achievements and Completion tabs and the Video
-// tab's aspect ratio, HUD, pause screen and crosshair. Hidden until TTYD's own hooks give them something to do.
-#define PRIME_OPTIONS 0
 }
 // (runtime/ui/achievements_ui.mm)
 void achievements_tab(float scale);
@@ -504,15 +500,14 @@ static void tab_display(void) {
     float scale = ImGui::GetFontSize() / 34;
     opt_begin("##video", scale);
     opt_section("Display");
-    if (PRIME_OPTIONS) {  // (Prime's widescreen and HUD hooks)
-        {   // (runtime/hle/game.c widescreen_allowed / wide_frame; the renderers' output_scale reshape)
-            const char *aspects[] = {"Unlocked", "Original 16:9"};
-            opt_choice("Aspect ratio", &g_settings.aspect, aspects, 2, ASPECT_UNLOCKED,
-                       "Unlocked: a window wider than 16:9 - an ultrawide screen, 21:9 or 32:9 - shows more of the world "
-                       "to the sides instead of black bars. The HUD keeps its shape (HUD position: where its side pieces "
-                       "go), the pause screens fill the screen (Pause screen), and the title screen stays 16:9. Original "
-                       "16:9: the game's own framing, with bars.");
-        }
+    {   // (runtime/hle/game.c widescreen_allowed / rt_cam_aspect; the renderers' output_scale reshape)
+        const char *aspects[] = {"Unlocked", "Original 16:9"};
+        opt_choice("Aspect ratio", &g_settings.aspect, aspects, 2, ASPECT_UNLOCKED,
+                   "Unlocked: a window wider than 16:9 - an ultrawide screen, 21:9 or 32:9 - shows more of the world "
+                   "to the sides instead of black bars. The HUD, menus and text keep their shape in the middle 16:9. "
+                   "Original 16:9: the game's own framing, with bars.");
+    }
+    if (PRIME_OPTIONS) {  // (Prime's HUD, pause screen and crosshair hooks)
         {   // (runtime/nvn/vulkan/exec.c hud_side)
             const char *places[] = {"Screen edges", "21:9", "Middle 16:9"};
             opt_choice("HUD position", &g_settings.hud, places, 3, HUD_EDGES,
@@ -562,52 +557,55 @@ static void tab_display(void) {
                "On: no tearing - the screen only ever shows whole frames.\n\nOff: each frame goes to the screen "
                "the moment it's done - a little less input lag, but tearing (a line across the image where two "
                "frames meet).");
-    opt_section("HDR");
-    {   // (runtime/nvn/vulkan/hdr.c; device.c makes the swapchain again on a change)
-        int st = vk_hdr_status();
-        char d[900];
-        snprintf(d, sizeof d,
-                 "High dynamic range: the bright parts of the picture - the sun on the snow, lights, explosions, beam "
-                 "shots, lava - go past the brightness of white menus, up to your display's peak, while the rest of "
-                 "the picture looks as it always has. Needs an HDR display with HDR turned on in the system's display "
-                 "settings (Windows: Settings > System > Display > Use HDR).\n\n%s",
-                 st == 2 ? "On: the game goes to your display as HDR." :
-                 st == 1 ? "Your display takes HDR." :
-                 "Your display isn't taking HDR right now: turn on HDR in the system's display settings (it applies "
-                 "at once).");
-        if (st == 0 && !g_settings.hdr) opt_disable_next();
-        opt_toggle("HDR", &g_settings.hdr, false, d);
-        if (!g_settings.hdr) opt_disable_next();
-        opt_int("Peak brightness", &g_settings.hdr_peak, HDR_PEAK_MIN, HDR_PEAK_MAX, 50, 1000, "%d nits",
-                "The brightest your display gets, in nits (cd/m2): the game's brightest highlights are made to reach "
-                "it and no further, so nothing clips. The Windows HDR Calibration app, or your display's "
-                "specifications, tell what it is (often 600 to 1000 for a monitor, 1000 to 2000 for a TV).");
-        if (!g_settings.hdr) opt_disable_next();
-        opt_int("Paper white", &g_settings.hdr_paper, HDR_PAPER_MIN, HDR_PAPER_MAX, 10, 200, "%d nits",
-                "How bright white is - the menus, the HUD, a white wall in daylight: everything up to the game's own "
-                "white. 200 suits most rooms; more in a bright room, less in a dark one. The highlights go above it "
-                "up to the peak brightness.");
-        if (!g_settings.hdr) opt_disable_next();
-        {   // (issue #92; hdr.c vk_hdr_ui_nits)
-            char f[40];
-            snprintf(f, sizeof f, "%%d%%%% (%d nits)", (int)lroundf(vk_hdr_ui_nits()));
-            opt_int("HUD brightness", &g_settings.hdr_hud, HDR_HUD_MIN, HDR_HUD_MAX, 5, 100, f,
-                    "How bright the HUD is next to the world, as a part of paper white: the visor's readouts, scan "
-                    "text and the helmet, and the game's menus, map and this menu with them. Lower it when the HUD "
-                    "looks too bright over a darker world (in a dark room especially), raise it to make it stand out. "
-                    "The world keeps its brightness; at 100% the HUD is as bright as paper white.");
+    if (PRIME_OPTIONS) {  // (HDR's highlights come from patching Prime's tonemapper, hdr.c hdr_patch_tonemap: TTYD's
+                          // isn't patched yet, so HDR would show the ordinary picture)
+        opt_section("HDR");
+        {   // (runtime/nvn/vulkan/hdr.c; device.c makes the swapchain again on a change)
+            int st = vk_hdr_status();
+            char d[900];
+            snprintf(d, sizeof d,
+                     "High dynamic range: the bright parts of the picture - the sun on the snow, lights, explosions, beam "
+                     "shots, lava - go past the brightness of white menus, up to your display's peak, while the rest of "
+                     "the picture looks as it always has. Needs an HDR display with HDR turned on in the system's display "
+                     "settings (Windows: Settings > System > Display > Use HDR).\n\n%s",
+                     st == 2 ? "On: the game goes to your display as HDR." :
+                     st == 1 ? "Your display takes HDR." :
+                     "Your display isn't taking HDR right now: turn on HDR in the system's display settings (it applies "
+                     "at once).");
+            if (st == 0 && !g_settings.hdr) opt_disable_next();
+            opt_toggle("HDR", &g_settings.hdr, false, d);
+            if (!g_settings.hdr) opt_disable_next();
+            opt_int("Peak brightness", &g_settings.hdr_peak, HDR_PEAK_MIN, HDR_PEAK_MAX, 50, 1000, "%d nits",
+                    "The brightest your display gets, in nits (cd/m2): the game's brightest highlights are made to reach "
+                    "it and no further, so nothing clips. The Windows HDR Calibration app, or your display's "
+                    "specifications, tell what it is (often 600 to 1000 for a monitor, 1000 to 2000 for a TV).");
+            if (!g_settings.hdr) opt_disable_next();
+            opt_int("Paper white", &g_settings.hdr_paper, HDR_PAPER_MIN, HDR_PAPER_MAX, 10, 200, "%d nits",
+                    "How bright white is - the menus, the HUD, a white wall in daylight: everything up to the game's own "
+                    "white. 200 suits most rooms; more in a bright room, less in a dark one. The highlights go above it "
+                    "up to the peak brightness.");
+            if (!g_settings.hdr) opt_disable_next();
+            {   // (issue #92; hdr.c vk_hdr_ui_nits)
+                char f[40];
+                snprintf(f, sizeof f, "%%d%%%% (%d nits)", (int)lroundf(vk_hdr_ui_nits()));
+                opt_int("HUD brightness", &g_settings.hdr_hud, HDR_HUD_MIN, HDR_HUD_MAX, 5, 100, f,
+                        "How bright the HUD is next to the world, as a part of paper white: the visor's readouts, scan "
+                        "text and the helmet, and the game's menus, map and this menu with them. Lower it when the HUD "
+                        "looks too bright over a darker world (in a dark room especially), raise it to make it stand out. "
+                        "The world keeps its brightness; at 100% the HUD is as bright as paper white.");
+            }
+            if (!g_settings.hdr) opt_disable_next();
+            opt_int("Wide color", &g_settings.hdr_wide, 0, HDR_WIDE_MAX, 5, 0, "%d%%",
+                    "Makes the world's colors richer - lava, energy, plants, water, Phazon, the sky - out into the wider "
+                    "color range HDR displays have, past what an ordinary (SDR) screen can show (up to BT.2020 at 100%: "
+                    "your display shows as much of it as it can). The game has no colors of its own past the ordinary "
+                    "range: these are made from its colors, so Off keeps the game's look. The more colorful something "
+                    "is, the more it changes; grays stay gray, nothing gets brighter or darker, and the HUD, visors and "
+                    "menus keep their colors.",
+                    "Off");
         }
-        if (!g_settings.hdr) opt_disable_next();
-        opt_int("Wide color", &g_settings.hdr_wide, 0, HDR_WIDE_MAX, 5, 0, "%d%%",
-                "Makes the world's colors richer - lava, energy, plants, water, Phazon, the sky - out into the wider "
-                "color range HDR displays have, past what an ordinary (SDR) screen can show (up to BT.2020 at 100%: "
-                "your display shows as much of it as it can). The game has no colors of its own past the ordinary "
-                "range: these are made from its colors, so Off keeps the game's look. The more colorful something "
-                "is, the more it changes; grays stay gray, nothing gets brighter or darker, and the HUD, visors and "
-                "menus keep their colors.",
-                "Off");
-    }
 
+    }
     opt_section("Rendering");
 #ifdef VKGL
     {   // the graphics API (runtime/nvn/vulkan/device.c choose_api), from the next start
@@ -1325,14 +1323,14 @@ static void sticks_section(void) {
         ImGui::BeginGroup();
         float r = 52 * k, dz = g_settings.deadzone[i];
         ImVec2 o = ImGui::GetCursorScreenPos(), c(o.x + r, o.y + r);
-        dl->AddCircleFilled(c, r, IM_COL32(8, 12, 20, 255));
+        dl->AddCircleFilled(c, r, IM_COL32(26, 8, 8, 255));
         dl->AddCircle(c, r, theme::u32(theme::text_dim), 0, 1.5f * k);
-        if (dz > 0) dl->AddCircleFilled(c, fmaxf(r * dz, 2 * k), IM_COL32(70, 84, 108, 255));
+        if (dz > 0) dl->AddCircleFilled(c, fmaxf(r * dz, 2 * k), IM_COL32(112, 72, 40, 255));
         if (i == 0 && g_settings.straight_deg > 0) {  // (the straight-ahead wedges: up and down)
             float a = g_settings.straight_deg * 3.14159265f / 180;
             for (int s = -1; s <= 1; s += 2)
                 dl->AddTriangleFilled(c, ImVec2(c.x - r * sinf(a), c.y + s * r * cosf(a)),
-                                      ImVec2(c.x + r * sinf(a), c.y + s * r * cosf(a)), IM_COL32(50, 62, 84, 255));
+                                      ImVec2(c.x + r * sinf(a), c.y + s * r * cosf(a)), IM_COL32(92, 56, 34, 255));
         }
         float m = 0;
         if (have) {
@@ -1358,10 +1356,8 @@ static void sticks_section(void) {
         ImGui::EndGroup();
     }
     hint("A stick inside its dead zone counts as let go: one that rests a little off its middle - most do - no longer "
-         "walks Samus or turns the view. Past it the stick counts up from zero, so full tilt is still full. 5% to start "
-         "with; raise it if the dot stays lit with the stick let go, lower it if small moves are lost. To look up "
-         "and down the other way with the stick, use the game's own setting: pause, Options -> Controls -> Invert "
-         "Y-Axis.");
+         "walks Mario or moves the camera. Past it the stick counts up from zero, so full tilt is still full. 5% to "
+         "start with; raise it if the dot stays lit with the stick let go, lower it if small moves are lost.");
     {   // (runtime/hle/input.c straight_snap)
         ImGui::TextUnformatted("Left stick straight ahead");
         float deg = (float)g_settings.straight_deg;
@@ -1370,10 +1366,8 @@ static void sticks_section(void) {
             g_settings.straight_deg = (int)lroundf(deg);
         if (ImGui::IsItemDeactivatedAfterEdit()) settings_save();
         hint("The left stick pushed within this angle of straight forward or back counts as dead straight (the wedges "
-             "in its picture). For the game's Classic controls and Legacy sticks, where pushing the stick sideways turns "
-             "Samus: a stick "
-             "in a round gate is rarely pushed exactly straight, so she walks in curves - a GameCube controller's "
-             "stick clicks into place there. 8 to 10 degrees is about a GameCube stick's notch. Off: the stick as it is.");
+             "in its picture): a stick in a round gate is rarely pushed exactly straight, so Mario drifts off the line "
+             "he's walking. 8 to 10 degrees is about a GameCube stick's notch. Off: the stick as it is.");
     }
 }
 
@@ -1582,104 +1576,110 @@ static void tab_about(void) {
     hint("The game's text language, as its own system setting. Applies when the game restarts: Quit -> Quit to "
          "Start Screen, then Play.");
     ImGui::Spacing();
-    header("Keyboard and mouse");
-    {   // (runtime/hle/bindings.c: the keyboard-only layout's own bindings; input.c: the mouse left alone, key_ease)
-        bool kbo = g_settings.keyboard_only;
-        if (ImGui::Checkbox("Keyboard only", &kbo)) {
-            bind_capture_cancel();
-            g_settings.keyboard_only = kbo;
-            bind_keyboard_only_set(kbo);
-            settings_save();
+    if (PRIME_OPTIONS) {  // (Prime's mouse aim and keyboard-only layout: runtime/hle/game.c)
+        header("Keyboard and mouse");
+        {   // (runtime/hle/bindings.c: the keyboard-only layout's own bindings; input.c: the mouse left alone, key_ease)
+            bool kbo = g_settings.keyboard_only;
+            if (ImGui::Checkbox("Keyboard only", &kbo)) {
+                bind_capture_cancel();
+                g_settings.keyboard_only = kbo;
+                bind_keyboard_only_set(kbo);
+                settings_save();
+            }
+            char shoot[64], lock[64];
+            hint("Play with the keyboard alone, no mouse. The mouse isn't captured (it still points and clicks in menus), "
+                 "and the keyboard gets bindings of its own, below, with keys for what the mouse did. By default: W / S / "
+                 "A / D walk and strafe, the arrows turn and look up and down, Left Shift (held) locks on and scans, Right "
+                 "Ctrl (Right Option on a Mac) shoots and, held, charges; Enter shoots too, Space jumps, Left Ctrl is the "
+                 "Morph Ball, F a missile, X the beam menu (and the Spring Ball), 1-4 the beams, Q / E / R / T the visors, "
+                 "Tab the map, Esc the pause menu. The keyboard and mouse bindings stay as they were, for when it's off.");
+            if (g_settings.keyboard_only) {
+                bind_key_combo_name(BIND_ZR, shoot, sizeof shoot);
+                bind_key_combo_name(BIND_ZL, lock, sizeof lock);
+                ImGui::TextColored(theme::heading, "On now: %s shoots, %s locks on.", shoot, lock);
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextUnformatted("Turning keys ease in");
+                ImGui::SameLine();
+                ImGui::SetNextItemWidth(-1);
+                float ease = g_settings.key_turn_ease;
+                if (ImGui::SliderFloat("##ease", &ease, 0, KEY_EASE_MAX, ease <= 0 ? "Off" : "%.2f s"))
+                    g_settings.key_turn_ease = ease;
+                if (ImGui::IsItemDeactivatedAfterEdit()) settings_save();
+                hint("A tap of a turning key (the arrows) turns Samus a little, and a key held turns her faster until she "
+                     "turns at full speed after this long, for fine aiming as well as quick turns. Off: full speed at once.");
+            }
         }
-        char shoot[64], lock[64];
-        hint("Play with the keyboard alone, no mouse. The mouse isn't captured (it still points and clicks in menus), "
-             "and the keyboard gets bindings of its own, below, with keys for what the mouse did. By default: W / S / "
-             "A / D walk and strafe, the arrows turn and look up and down, Left Shift (held) locks on and scans, Right "
-             "Ctrl (Right Option on a Mac) shoots and, held, charges; Enter shoots too, Space jumps, Left Ctrl is the "
-             "Morph Ball, F a missile, X the beam menu (and the Spring Ball), 1-4 the beams, Q / E / R / T the visors, "
-             "Tab the map, Esc the pause menu. The keyboard and mouse bindings stay as they were, for when it's off.");
-        if (g_settings.keyboard_only) {
-            bind_key_combo_name(BIND_ZR, shoot, sizeof shoot);
-            bind_key_combo_name(BIND_ZL, lock, sizeof lock);
-            ImGui::TextColored(theme::heading, "On now: %s shoots, %s locks on.", shoot, lock);
+        ImGui::BeginDisabled(g_settings.keyboard_only);  // (the mouse's own options: no mouse aim with Keyboard only)
+        {
+            bool aim = g_settings.mouse_aim;
+            if (ImGui::Checkbox("Mouse aim", &aim)) { g_settings.mouse_aim = aim; settings_save(); }
+            ImGui::SameLine(0, 30 * ImGui::GetFontSize() / 34);
+            bool inv = g_settings.mouse_invert;
+            if (ImGui::Checkbox("Invert vertical", &inv)) { g_settings.mouse_invert = inv; settings_save(); }
             ImGui::AlignTextToFramePadding();
-            ImGui::TextUnformatted("Turning keys ease in");
+            ImGui::TextUnformatted("Sensitivity");
             ImGui::SameLine();
             ImGui::SetNextItemWidth(-1);
-            float ease = g_settings.key_turn_ease;
-            if (ImGui::SliderFloat("##ease", &ease, 0, KEY_EASE_MAX, ease <= 0 ? "Off" : "%.2f s"))
-                g_settings.key_turn_ease = ease;
+            float sens = g_settings.mouse_sens;
+            if (ImGui::SliderFloat("##sens", &sens, MOUSE_SENS_MIN, MOUSE_SENS_MAX, "%.2f", ImGuiSliderFlags_Logarithmic)) {
+                g_settings.mouse_sens = sens;
+            }
             if (ImGui::IsItemDeactivatedAfterEdit()) settings_save();
-            hint("A tap of a turning key (the arrows) turns Samus a little, and a key held turns her faster until she "
-                 "turns at full speed after this long, for fine aiming as well as quick turns. Off: full speed at once.");
         }
-    }
-    ImGui::BeginDisabled(g_settings.keyboard_only);  // (the mouse's own options: no mouse aim with Keyboard only)
-    {
-        bool aim = g_settings.mouse_aim;
-        if (ImGui::Checkbox("Mouse aim", &aim)) { g_settings.mouse_aim = aim; settings_save(); }
-        ImGui::SameLine(0, 30 * ImGui::GetFontSize() / 34);
-        bool inv = g_settings.mouse_invert;
-        if (ImGui::Checkbox("Invert vertical", &inv)) { g_settings.mouse_invert = inv; settings_save(); }
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted("Sensitivity");
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(-1);
-        float sens = g_settings.mouse_sens;
-        if (ImGui::SliderFloat("##sens", &sens, MOUSE_SENS_MIN, MOUSE_SENS_MAX, "%.2f", ImGuiSliderFlags_Logarithmic)) {
-            g_settings.mouse_sens = sens;
+        hint("The mouse turns Samus and aims up and down directly, as in a PC shooter (the game's Dual Stick control "
+             "scheme). It's captured while you play and let go in menus. In the Morph Ball and while locked on it works "
+             "the camera stick instead. Sensitivity 1: 0.044 degrees per mouse count.");
+        {   // (runtime/hle/game.c mouse_flick; issue #89)
+            bool fj = g_settings.mouse_flick_jump;
+            if (ImGui::Checkbox("Flick up: Spring Ball jump", &fj)) { g_settings.mouse_flick_jump = fj; settings_save(); }
+            hint("In the Morph Ball, push the mouse up quickly and Samus does a Spring Ball jump, as flicking the "
+                 "controller up does in the game's motion controls (and as an emulator played it with the mouse standing "
+                 "in for the motion sensor). It presses the game's Spring Ball button, X, in the Dual Stick controls (the "
+                 "other control schemes have no Spring Ball button). A slow push up only moves the camera.");
         }
-        if (ImGui::IsItemDeactivatedAfterEdit()) settings_save();
+        ImGui::EndDisabled();
+        ImGui::Spacing();
     }
-    hint("The mouse turns Samus and aims up and down directly, as in a PC shooter (the game's Dual Stick control "
-         "scheme). It's captured while you play and let go in menus. In the Morph Ball and while locked on it works "
-         "the camera stick instead. Sensitivity 1: 0.044 degrees per mouse count.");
-    {   // (runtime/hle/game.c mouse_flick; issue #89)
-        bool fj = g_settings.mouse_flick_jump;
-        if (ImGui::Checkbox("Flick up: Spring Ball jump", &fj)) { g_settings.mouse_flick_jump = fj; settings_save(); }
-        hint("In the Morph Ball, push the mouse up quickly and Samus does a Spring Ball jump, as flicking the "
-             "controller up does in the game's motion controls (and as an emulator played it with the mouse standing "
-             "in for the motion sensor). It presses the game's Spring Ball button, X, in the Dual Stick controls (the "
-             "other control schemes have no Spring Ball button). A slow push up only moves the camera.");
-    }
-    ImGui::EndDisabled();
-    ImGui::Spacing();
     header("Controller sticks");
     sticks_section();
-    {
-        bool flick = g_settings.flick_stick;
-        if (ImGui::Checkbox("Flick stick", &flick)) { g_settings.flick_stick = flick; settings_save(); }
-        hint("Push the right stick all the way out and Samus turns to face that way at once: up is ahead, right a "
-             "quarter turn right, down behind you. Keep it out and turn it round, and she turns with it. Let it back "
-             "in to stop. Look up and down with the gyro (the game's Hybrid or Pointer controls, Gameplay tab) or "
-             "the mouse; the right stick no longer does. In the Morph Ball and while locked on the stick works as "
-             "before.");
+    if (PRIME_OPTIONS) {  // (flick stick, legacy sticks, the map's sticks: Prime's hooks)
+        {
+            bool flick = g_settings.flick_stick;
+            if (ImGui::Checkbox("Flick stick", &flick)) { g_settings.flick_stick = flick; settings_save(); }
+            hint("Push the right stick all the way out and Samus turns to face that way at once: up is ahead, right a "
+                 "quarter turn right, down behind you. Keep it out and turn it round, and she turns with it. Let it back "
+                 "in to stop. Look up and down with the gyro (the game's Hybrid or Pointer controls, Gameplay tab) or "
+                 "the mouse; the right stick no longer does. In the Morph Ball and while locked on the stick works as "
+                 "before.");
+        }
+        {   // (runtime/hle/game.c legacy_frame; issue #68)
+            bool legacy = g_settings.legacy_sticks;
+            if (ImGui::Checkbox("Legacy sticks", &legacy)) { g_settings.legacy_sticks = legacy; settings_save(); }
+            hint("The left stick walks forward and back and turns Samus; the right stick looks up and down and strafes, as "
+                 "the Legacy stick layout of many shooters. For the game's Dual Stick controls (pause, Options -> "
+                 "Controls -> Control Scheme); the other schemes keep the sticks as they are. In the Morph Ball, and while locked on (circling the target), the "
+                 "left stick works as before. Not together with Flick stick.");
+        }
+        {   // (runtime/hle/input.c fill_state; issue #91)
+            bool ms = g_settings.swap_map_sticks;
+            if (ImGui::Checkbox("Swap map sticks", &ms)) { g_settings.swap_map_sticks = ms; settings_save(); }
+            hint("On the map screen the left stick moves the map around and the right stick turns it, as the sticks "
+                 "move and look in play. The game has them the other way round, and the map's prompts still show its "
+                 "own sticks.");
+        }
+        {   // (runtime/hle/input.c fill_state; issue #112)
+            bool ix = g_settings.invert_map_x, iy = g_settings.invert_map_y;
+            if (ImGui::Checkbox("Invert map turning: left and right", &ix)) { g_settings.invert_map_x = ix; settings_save(); }
+            if (ImGui::Checkbox("Invert map turning: up and down", &iy)) { g_settings.invert_map_y = iy; settings_save(); }
+            hint("On the map screen the stick that turns the map turns it the other way: the left stick, or the right one "
+                 "with Swap map sticks, and W A S D on the keyboard. Moving the map around stays as it is.");
+        }
     }
-    {   // (runtime/hle/game.c legacy_frame; issue #68)
-        bool legacy = g_settings.legacy_sticks;
-        if (ImGui::Checkbox("Legacy sticks", &legacy)) { g_settings.legacy_sticks = legacy; settings_save(); }
-        hint("The left stick walks forward and back and turns Samus; the right stick looks up and down and strafes, as "
-             "the Legacy stick layout of many shooters. For the game's Dual Stick controls (pause, Options -> "
-             "Controls -> Control Scheme); the other schemes keep the sticks as they are. In the Morph Ball, and while locked on (circling the target), the "
-             "left stick works as before. Not together with Flick stick.");
+    if (PRIME_OPTIONS) {  // (Prime's Wii Remote pointer)
+        ImGui::Spacing();
+        header("Wii Remote");
+        wiimote_section();
     }
-    {   // (runtime/hle/input.c fill_state; issue #91)
-        bool ms = g_settings.swap_map_sticks;
-        if (ImGui::Checkbox("Swap map sticks", &ms)) { g_settings.swap_map_sticks = ms; settings_save(); }
-        hint("On the map screen the left stick moves the map around and the right stick turns it, as the sticks "
-             "move and look in play. The game has them the other way round, and the map's prompts still show its "
-             "own sticks.");
-    }
-    {   // (runtime/hle/input.c fill_state; issue #112)
-        bool ix = g_settings.invert_map_x, iy = g_settings.invert_map_y;
-        if (ImGui::Checkbox("Invert map turning: left and right", &ix)) { g_settings.invert_map_x = ix; settings_save(); }
-        if (ImGui::Checkbox("Invert map turning: up and down", &iy)) { g_settings.invert_map_y = iy; settings_save(); }
-        hint("On the map screen the stick that turns the map turns it the other way: the left stick, or the right one "
-             "with Swap map sticks, and W A S D on the keyboard. Moving the map around stays as it is.");
-    }
-    ImGui::Spacing();
-    header("Wii Remote");
-    wiimote_section();
     ImGui::Spacing();
     header("Controls");
     controls_bindings_draw(ImGui::GetFontSize() / 34);

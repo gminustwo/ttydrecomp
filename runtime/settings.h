@@ -1,5 +1,12 @@
 // User settings (ttydrecomp.ini in the data folder; larecomp.ini before 2026-10-25), edited from the in-game menu.
 #pragma once
+
+// Options that only Metroid Prime Remastered's hooks act on (PrimeRecomp's runtime/hle/game.c, cheats.c, achievements.c,
+// motion.c's pointer, suitmods.c, glyphs.c - not TTYD's): the Gameplay, Cheats, Achievements and Completion tabs, the
+// Video tab's aspect ratio, HUD, pause screen and crosshair, and the Controls tab's mouse aim, keyboard-only layout,
+// stick options, Wii Remote, GameCube layout and button icons (runtime/ui/menu.mm, controls_ui.mm). Hidden until TTYD's
+// own hooks give them something to do.
+#define PRIME_OPTIONS 0
 #include <stdbool.h>
 
 enum { ASPECT_UNLOCKED = 0, ASPECT_ORIGINAL = 1 };

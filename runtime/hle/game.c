@@ -87,7 +87,9 @@ uint64_t game_player(void) { return 0; }
 
 // Ultrawide: the render targets widen only once the game's projection follows (not found yet), else the picture
 // would be stretched. LARECOMP_NO_WIDE=1 keeps 16:9 then too.
-bool widescreen_allowed(void) { return false; }
+// The picture as wide as the window (Video tab "Aspect ratio": Unlocked, the default): the 3D camera's projection is
+// widened (rt_cam_aspect) and the game's 2D boxed into the 16:9 middle (exec.c ui_boxed). Original: 16:9 with bars.
+bool widescreen_allowed(void) { return g_settings.aspect == ASPECT_UNLOCKED; }
 
 void game_hooks_init(void) {  // (each boot, after dispatch_init)
     extern void motion_hooks_init(void);  // runtime/hle/motion.c
@@ -125,3 +127,93 @@ void rt_game_alloc_done(Cpu *c) {
     LOG("[alloc] heap %u: %llu bytes -> %llx%s, from %llx\n", (unsigned)c->x[21], (unsigned long long)size,
         (unsigned long long)c->x[0], c->x[0] ? "" : " (out of memory)", (unsigned long long)caller);
 }
+
+// The 3D camera's aspect ratio as its projection is made (tools/patches.py, each time a camera's projection is
+// worked out): a camera with the game's 16:9 (1.7777778f, what a room's camera is given) gets the window's shape when
+// the picture is wider (Video tab "Aspect ratio": Unlocked; runtime/nvn/output_scale.c widens the render targets to
+// match). Other shapes - cameras of the game's own for something else - stay as they are. A change of the widening is
+// logged, and (test) LARECOMP_LOG_CAM=1 logs how many projections are worked out, every 300 frames.
+static double g_cam_k = 1.0;  // (the widening rt_cam_aspect last applied: rt_proj_out)
+uint32_t rt_cam_aspect(uint64_t cam, uint32_t aspect) {
+    extern double output_scale_shape(void);
+    extern uint64_t renderer_present_count(void);
+    static int log_cam = -1;
+    static uint64_t counted_at, n;
+    static double last_k = 1.0;
+    if (log_cam < 0) log_cam = getenv("LARECOMP_LOG_CAM") != NULL;
+    if (log_cam) {
+        uint64_t fr = renderer_present_count();
+        n++;
+        if (fr >= counted_at + 300) {
+            LOG("[camera] frames %llu-%llu: %llu projections (camera %#llx)\n", (unsigned long long)counted_at,
+                (unsigned long long)fr, (unsigned long long)n, (unsigned long long)cam);
+            counted_at = fr, n = 0;
+        }
+    }
+    if (aspect != 0x3FE38E39u) return aspect;
+    double k = widescreen_allowed() ? output_scale_shape() : 1.0;
+    if (!(k > 1.005)) k = 1.0;
+    if (k != last_k) {  // (a new window shape or setting: once)
+        if (k > 1.0) LOG("[camera] 16:9 projections widened by %.3f (to %.3f:1; camera %#llx)\n", k, 16.0 / 9.0 * k,
+                         (unsigned long long)cam);
+        else LOG("[camera] 16:9 projections as the game has them\n");
+        last_k = k;
+    }
+    g_cam_k = k;
+    if (k == 1.0) return aspect;
+    float a = (float)(16.0 / 9.0 * k);
+    uint32_t bits;
+    memcpy(&bits, &a, sizeof bits);
+    return bits;
+}
+
+// The game's world-to-screen projections, as they store their result (tools/patches.py; the point's x and y on the screen,
+// -1..1, through the camera's view and projection): for the UI that places things over characters - the A prompts
+// ("Talk"), speech bubbles' tails and the rest of the 59 callers below (56 turn the result into the screen's 1920x1080
+// or 960x540, 3 are in the speech bubbles' code), x goes into the middle 16:9's terms when the camera's projection is
+// widened (rt_cam_aspect). The UI is boxed into that middle (exec.c ui_boxed), so a bubble over someone out to the
+// side was pulled in toward the middle by the widening (1.33 at 21:9, 2 at 32:9); now it's over them, past the box if
+// need be. The game's other callers (no sign of UI in them: game logic, maybe) keep the wider picture's values.
+// (Found with a probe of the callers' return addresses during a conversation, and by what each does with the result.)
+static const uint32_t proj_ui_callers[] = {  // (return addresses, less 0x7000000000; sorted)
+    0x2312dc, 0x231f5c, 0x28b0b8, 0x29c00c, 0x29c250, 0x29d754, 0x29f0e4, 0x2a1dd0, 0x2a3e74, 0x3654ac, 0x3bfb40,
+    0x454cd8, 0x4ce5b4, 0x61abb0, 0x68e684, 0x6a1828, 0x6a1888, 0x6a1ebc, 0x6a2358, 0x6a23b8, 0x762d4c, 0x78c1fc,
+    0x7cd42c, 0x7cd498, 0x7cd698, 0x7cd9e4, 0x7d0800, 0x7d087c, 0x7d8b70, 0x7d8e64, 0x7dbffc, 0x7e583c, 0x7e8b70,
+    0x7e8d4c, 0x7f177c, 0x80036c, 0x80050c, 0x8007b0, 0x80093c, 0x800b9c, 0x80dabc, 0x80db4c, 0x81ff58, 0x832bd0,
+    0x833710, 0x833f18, 0x834ff0, 0x83dcc4, 0x83ddac, 0x83de08, 0x86c808, 0x86dc78, 0x9673d4, 0x96ff94, 0x979f2c,
+    0x98e5f0, 0x9b1054, 0x9e02e4, 0xabe22c
+};
+
+static _Thread_local uint64_t g_proj_cam;  // (the camera of the projection running: tools/patches.py)
+
+void rt_proj_out(uint64_t cam, uint64_t ret, uint64_t out_addr) {
+    double k = g_cam_k;
+    if (k == 1.0) return;
+    uint64_t lr = ret - 0x7000000000ull;
+    size_t lo = 0, hi = sizeof proj_ui_callers / sizeof proj_ui_callers[0];
+    while (lo < hi) {
+        size_t m = (lo + hi) / 2;
+        if (proj_ui_callers[m] < lr) lo = m + 1;
+        else hi = m;
+    }
+    if (lo == sizeof proj_ui_callers / sizeof proj_ui_callers[0] || proj_ui_callers[lo] != lr) return;
+    uint64_t params = cam ? *(uint64_t *)(uintptr_t)(cam + 0x200) : 0;  // (the camera's: near, far, field of view, aspect)
+    float *out = (float *)(uintptr_t)out_addr;
+    static int log_proj = -1;  // (test) LARECOMP_LOG_PROJ=1: the first few of each caller
+    if (log_proj < 0) log_proj = getenv("LARECOMP_LOG_PROJ") != NULL;
+    if (log_proj) {
+        static uint8_t said[sizeof proj_ui_callers / sizeof proj_ui_callers[0]];
+        if (said[lo] < 3) {
+            said[lo]++;
+            LOG("[proj] from %llx: camera %llx aspect %08x, x %.4f y %.4f\n", (unsigned long long)lr, (unsigned long long)cam,
+                params ? *(uint32_t *)(uintptr_t)(params + 0x20) : 0u, out[0], out[1]);
+        }
+    }
+    if (!params || *(uint32_t *)(uintptr_t)(params + 0x20) != 0x3FE38E39u) return;  // (not a widened camera)
+    out[0] = (float)(out[0] * k);
+}
+
+// (the clipped projection: its camera as it starts, its result as it ends)
+void rt_proj_enter(uint64_t cam) { g_proj_cam = cam; }
+void rt_proj_out_entered(uint64_t ret, uint64_t out_addr) { rt_proj_out(g_proj_cam, ret, out_addr); }
+

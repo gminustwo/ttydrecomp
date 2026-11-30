@@ -101,69 +101,73 @@ extern "C" void controls_bindings_draw(float scale) {
             if (cur) ImGui::PopStyleColor();
         }
     }
-    {   // GameCube layout (runtime/hle/bindings.c, input.c gamecube_update, game.c gamecube_frame)
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted("GameCube layout");
-        static const char *const gl[GC_LAYOUT_COUNT] = {"Off", "Auto: with a GameCube controller", "On: any controller"};
-        static const int order[GC_LAYOUT_COUNT] = {GC_LAYOUT_AUTO, GC_LAYOUT_OFF, GC_LAYOUT_ON};
-        for (int k = 0; k < GC_LAYOUT_COUNT; k++) {
-            int i = order[k];
-            ImGui::SameLine();
-            bool cur = g_settings.gamecube == i;
-            if (cur) ImGui::PushStyleColor(ImGuiCol_Button, theme::frame_on);
-            char lbl[64];
-            snprintf(lbl, sizeof lbl, "%s##gc%d", gl[i], i);
-            if (ImGui::Button(lbl) && !cur) {
-                bind_capture_cancel();
-                g_settings.gamecube = i;
-                settings_save();
+    if (PRIME_OPTIONS) {  // (Prime's GameCube layout and button icons: runtime/hle/game.c, glyphs.c)
+        {   // GameCube layout (runtime/hle/bindings.c, input.c gamecube_update, game.c gamecube_frame)
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted("GameCube layout");
+            static const char *const gl[GC_LAYOUT_COUNT] = {"Off", "Auto: with a GameCube controller", "On: any controller"};
+            static const int order[GC_LAYOUT_COUNT] = {GC_LAYOUT_AUTO, GC_LAYOUT_OFF, GC_LAYOUT_ON};
+            for (int k = 0; k < GC_LAYOUT_COUNT; k++) {
+                int i = order[k];
+                ImGui::SameLine();
+                bool cur = g_settings.gamecube == i;
+                if (cur) ImGui::PushStyleColor(ImGuiCol_Button, theme::frame_on);
+                char lbl[64];
+                snprintf(lbl, sizeof lbl, "%s##gc%d", gl[i], i);
+                if (ImGui::Button(lbl) && !cur) {
+                    bind_capture_cancel();
+                    g_settings.gamecube = i;
+                    settings_save();
+                }
+                if (cur) ImGui::PopStyleColor();
             }
-            if (cur) ImGui::PopStyleColor();
         }
-    }
-    {   // button icons: the game's prompts drawn as this controller's (runtime/hle/glyphs.c)
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted("Button icons");
-        static const char *const set[ICONS_COUNT] = {"Auto", "Switch", "Xbox", "PlayStation", "Keyboard & mouse", "Wii Remote",
-                                                     "GameCube"};
-        for (int i = 0; i < ICONS_COUNT; i++) {
-            ImGui::SameLine();
-            bool cur = g_settings.button_icons == i;
-            if (cur) ImGui::PushStyleColor(ImGuiCol_Button, theme::frame_on);
-            char lbl[64];
-            snprintf(lbl, sizeof lbl, "%s##icons%d", set[i], i);
-            if (ImGui::Button(lbl) && !cur) {
-                g_settings.button_icons = i;
-                settings_save();
+        {   // button icons: the game's prompts drawn as this controller's (runtime/hle/glyphs.c)
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted("Button icons");
+            static const char *const set[ICONS_COUNT] = {"Auto", "Switch", "Xbox", "PlayStation", "Keyboard & mouse", "Wii Remote",
+                                                         "GameCube"};
+            for (int i = 0; i < ICONS_COUNT; i++) {
+                ImGui::SameLine();
+                bool cur = g_settings.button_icons == i;
+                if (cur) ImGui::PushStyleColor(ImGuiCol_Button, theme::frame_on);
+                char lbl[64];
+                snprintf(lbl, sizeof lbl, "%s##icons%d", set[i], i);
+                if (ImGui::Button(lbl) && !cur) {
+                    g_settings.button_icons = i;
+                    settings_save();
+                }
+                if (cur) ImGui::PopStyleColor();
             }
-            if (cur) ImGui::PopStyleColor();
         }
     }
     ImGui::PushTextWrapPos(0);
-    if (g_settings.button_icons == ICONS_AUTO) {
-        static const char *const now[ICONS_COUNT] = {"", "Switch", "Xbox", "PlayStation", "keyboard & mouse", "Wii Remote",
-                                                     "GameCube"};
-        ImGui::TextDisabled("Button icons: the game's prompts show the buttons of whatever you used last (now: %s), "
-                            "as you've bound them.", now[glyphs_current() % ICONS_COUNT]);
-    } else {
-        ImGui::TextDisabled("Button icons: the game's prompts show these buttons, as you've bound them.");
+    if (PRIME_OPTIONS) {
+        if (g_settings.button_icons == ICONS_AUTO) {
+            static const char *const now[ICONS_COUNT] = {"", "Switch", "Xbox", "PlayStation", "keyboard & mouse", "Wii Remote",
+                                                         "GameCube"};
+            ImGui::TextDisabled("Button icons: the game's prompts show the buttons of whatever you used last (now: %s), "
+                                "as you've bound them.", now[glyphs_current() % ICONS_COUNT]);
+        } else {
+            ImGui::TextDisabled("Button icons: the game's prompts show these buttons, as you've bound them.");
+        }
+        ImGui::TextDisabled("GameCube layout%s: plays as Metroid Prime did on the GameCube. The game's Classic controls "
+                            "(the stick walks and turns, R held looks around, L pressed all the way locks on, A shoots, B "
+                            "jumps, X morphs, Y fires a missile, the C-stick picks beams, the d-pad visors, Z the map, Start "
+                            "pauses; Start + Z opens this menu), the GameCube's button icons, and bindings of its own below: "
+                            "the other controllers' stay as they are. Auto: when the controller is one SDL knows as a "
+                            "GameCube controller (most GameCube controller adapters, Switch 2's GameCube controller); On: "
+                            "whatever the controller - for an adapter that shows up as an ordinary controller. The game's "
+                            "control scheme goes back to what it was when the layout turns off. Left stick straight ahead "
+                            "(below) at 8 to 10 degrees suits a GameCube stick's notches.", bind_gamecube_active() ? " (on now)" : "");
     }
-    ImGui::TextDisabled("GameCube layout%s: plays as Metroid Prime did on the GameCube. The game's Classic controls "
-                        "(the stick walks and turns, R held looks around, L pressed all the way locks on, A shoots, B "
-                        "jumps, X morphs, Y fires a missile, the C-stick picks beams, the d-pad visors, Z the map, Start "
-                        "pauses; Start + Z opens this menu), the GameCube's button icons, and bindings of its own below: "
-                        "the other controllers' stay as they are. Auto: when the controller is one SDL knows as a "
-                        "GameCube controller (most GameCube controller adapters, Switch 2's GameCube controller); On: "
-                        "whatever the controller - for an adapter that shows up as an ordinary controller. The game's "
-                        "control scheme goes back to what it was when the layout turns off. Left stick straight ahead "
-                        "(below) at 8 to 10 degrees suits a GameCube stick's notches.", bind_gamecube_active() ? " (on now)" : "");
     ImGui::TextDisabled("Face buttons: Labels (the default) - in menus the button marked A (Cross) confirms and B "
                         "(Circle) goes back, on any controller; in play they're the bindings below, by position as on "
-                        "a Switch controller: the bottom button jumps, the right one shoots. Nintendo - by position "
+                        "a Switch controller. Nintendo - by position "
                         "everywhere, as on a Switch: the right button is A in menus too, the bottom one B. Xbox - A is "
-                        "the bottom button everywhere: it confirms in menus and shoots in play.");
+                        "the bottom button everywhere: it confirms in menus and is the game's A in play.");
     ImGui::TextDisabled("Select a binding, then press the new button. For the keyboard, hold the new key, or up to three "
-                        "together (a combo, such as E + 1 for a visor while 1 alone selects a beam), until the 5-second "
+                        "together (a combo, such as E + 1 while 1 alone does something else), until the 5-second "
                         "countdown ends; if you let go first, the last keys you held together count. Esc cancels. A "
                         "button or keys already in use swap with the old ones. Right-click a binding to put it back to "
                         "its default.");

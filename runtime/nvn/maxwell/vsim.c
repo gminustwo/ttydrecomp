@@ -3,6 +3,7 @@
 // predicated: the shaders that put HUD pieces on screen (a matrix from a constant buffer times the vertex position).
 // Anything else is refused at build time. The instruction encodings are read as translate.c reads them.
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -47,9 +48,12 @@ VsSim *maxwell_vsim_build(const uint8_t *blob, size_t max_size) {
     if (n > 1024) n = 1024;
     VsSim *s = calloc(1, sizeof *s + n * sizeof(VsOp));
     bool pos = false;
+    size_t at = 0;
+    uint64_t last = 0;
     for (size_t i = 0; i < n; i++) {
         if (i % 4 == 0) continue;  // (scheduling word)
         uint64_t w = code[i];
+        at = i, last = w;
 #define OPM(val, mask) ((w & (uint64_t)(mask)) == (uint64_t)(val))
         int pr = (int)bits(w, 16, 3);
         bool prn = bits(w, 19, 1);
@@ -127,6 +131,8 @@ VsSim *maxwell_vsim_build(const uint8_t *blob, size_t max_size) {
     if (!pos || !s->nops || s->ops[s->nops - 1].kind != V_EXIT) goto refuse;
     return s;
 refuse:
+    if (getenv("LARECOMP_LOG_VSIM"))  // (test) which instruction a vertex shader's CPU run stops at
+        fprintf(stderr, "[vsim] refused at instruction %zu: %016llx%s\n", at, (unsigned long long)last, pos ? "" : " (no position written)");
     free(s);
     return NULL;
 }

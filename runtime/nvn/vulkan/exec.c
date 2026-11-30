@@ -1220,6 +1220,9 @@ static void renderer_save_texture_alpha(TexBackend *b, const char *path);
 static float pass_sx = 1, pass_sy = 1;
 static float vp_sx = 1, vp_sy = 1, vp_ox = 0, vp_oy = 0;
 static bool vp_edge;  // this draw is boxed with the ultrawide edge stretch (draw_): its scissor reaches the window's edges
+static bool vp_boxed;  // this draw is boxed (ui_boxed): a scissor over the game's whole screen reaches the window's
+                       // edges - TTYD's prompts and speech bubbles over characters out at the sides of a
+                       // wider picture are drawn past the 16:9 box (runtime/hle/game.c rt_proj_out)
 static float tex_sc[2][64][2];
 static uint32_t tex_wh[2][64][2];
 
@@ -1430,8 +1433,10 @@ static VkRect2D scissor_rect(void) {
     if (vp_sx != 1 || vp_sy != 1 || vp_ox != 0 || vp_oy != 0) {
         double x0 = floor(x * (double)vp_sx + vp_ox), y0 = floor(y * (double)vp_sy + vp_oy);
         double x1 = ceil(((double)x + sw) * vp_sx + vp_ox), y1 = ceil(((double)y + sh) * vp_sy + vp_oy);
-        if (vp_edge && x <= 0) x0 = 0;  // (the edge stretch draws past the box's sides)
-        if (vp_edge && st.rt.ncolor && st.rt.color[0] && (uint32_t)x + (uint32_t)sw >= st.rt.color[0]->width) x1 = 1e9;
+        bool right = st.rt.ncolor && st.rt.color[0] && (uint32_t)x + (uint32_t)sw >= st.rt.color[0]->width;
+        bool whole = vp_boxed && x <= 0 && right;  // (a boxed draw with the game's whole screen as its scissor)
+        if ((vp_edge || whole) && x <= 0) x0 = 0;  // (the edge stretch draws past the box's sides)
+        if ((vp_edge && right) || whole) x1 = 1e9;
         if (sw >= 16384) x1 = 1e9;
         if (sh >= 16384) y1 = 1e9;
         if (x1 > 1e9) x1 = 1e9;
@@ -5044,6 +5049,35 @@ static bool pause_fill(void) {
 // back over the window as 84 triangles from edge to edge (with a 1120x630 depth image of its own) - taken for a layer,
 // the X-ray view sat in the 16:9 middle and the scene without it showed at the sides.
 static bool spans_screen(Prog *pr, CmdRec *r, bool indexed);
+static bool cpu_attr(int i, uint32_t v, uint32_t base_inst, uint32_t n_inst, float out[4]);
+
+// TTYD's 2D (spans_screen can't run its vertex shader: a model shader with branches and bones): a quad drawn through
+// the matrix in its vertex constant buffer 10 (rows 0 and 1: x and y), in the game's screen units - the middle at 0,
+// the 16:9 screen +-960 by +-540 - that covers the whole screen. Its full-screen dimming and black backdrops are
+// +-970 by +-550; the pause menu's panel, the largest of the rest, +-890 by +-465.
+static bool ui_quad_covers_screen(Prog *pr, CmdRec *r, bool indexed) {
+    if (!((pr->vi->cbuf_mask >> 10) & 1) || !st.ubuf[0][7].addr || st.ubuf[0][7].size < 32) return false;
+    const float *m = (const float *)(uintptr_t)st.ubuf[0][7].addr;
+    float x0 = 1e30f, x1 = -1e30f, y0 = 1e30f, y1 = -1e30f;
+    for (uint32_t j = 0; j < (uint32_t)r->x[2]; j++) {
+        uint32_t v = (uint32_t)r->x[1] + j;
+        if (indexed) {
+            const uint8_t *ib = (const uint8_t *)(uintptr_t)r->x[3];
+            uint32_t it = (uint32_t)r->x[1];
+            if (!ib) return false;
+            v = (it == 0 ? ib[j] : it == 1 ? ((const uint16_t *)ib)[j] : ((const uint32_t *)ib)[j]) + (uint32_t)(int32_t)r->x[4];
+        }
+        float p[4];
+        if (!cpu_attr(0, v, 0, 0, p)) return false;
+        float x = m[0] * p[0] + m[1] * p[1] + m[2] * p[2] + m[3] * p[3];
+        float y = m[4] * p[0] + m[5] * p[1] + m[6] * p[2] + m[7] * p[3];
+        x0 = fminf(x0, x), x1 = fmaxf(x1, x), y0 = fminf(y0, y), y1 = fmaxf(y1, y);
+    }
+    bool covers = x0 <= -955 && x1 >= 955 && y0 <= -535 && y1 >= 535;
+    if (g_debug_frame) LOG("[draw]   2D quad: x %.0f .. %.0f, y %.0f .. %.0f%s\n", x0, x1, y0, y1, covers ? ": the whole screen" : "");
+    return covers;
+}
+static bool shows_movie(Prog *pr);
 static bool ui_boxed(Prog *pr, CmdRec *r, bool indexed) {
     if (!(fabsf(pass_sx - pass_sy) > 0.01f * pass_sy && st.rt.ncolor && st.rt.color[0] &&
           renderer_texture_presented(st.rt.color[0])))
@@ -5082,6 +5116,20 @@ static bool ui_boxed(Prog *pr, CmdRec *r, bool indexed) {
     const NvnTexture *rt = st.rt.color[0];
     int ntex = pr->fi->ntex < 64 ? pr->fi->ntex : 64;
     bool reads_scene = false, tex0_scaled = false;
+    // A full-size layer copied onto the presented image whole - one full-screen draw, no blending, reading only it: TTYD
+    // draws its HUD, menus and text into such a layer (1920x1080, over a copy of the scene) and brings it onto the
+    // image it presents with one triangle. The layer counts as presented from then on (as a texture copy's source
+    // does, copy_texture), so the UI drawn into it is boxed and the scene copied in fills the window.
+    if (ntex == 1 && r->x[2] <= 6 && !(st.color_state[0] & 1) && st.viewport[0][0] == 0 && st.viewport[0][1] == 0 &&
+        st.viewport[0][2] >= rt->width && st.viewport[0][3] >= rt->height) {
+        NvnTexture *t = shader_texture_object(1, &pr->fi->tex[0]);
+        TexBackend *tb = t ? (TexBackend *)t->backend : NULL;
+        if (tb && tb->scalable && !tb->presented && t->width == rt->width && t->height == rt->height) {
+            renderer_texture_mark_presented(t);
+            LOG("[wide] %ux%u f%#x layer @%llx copied onto the presented image: its UI is boxed\n", t->width, t->height,
+                t->format, (unsigned long long)t->addr);
+        }
+    }
     for (int i = 0; i < ntex; i++) {
         NvnTexture *t = shader_texture_object(1, &pr->fi->tex[i]);
         float sx = 1, sy = 1;
@@ -5152,6 +5200,14 @@ static bool ui_boxed(Prog *pr, CmdRec *r, bool indexed) {
             LOG(" | target %ux%u\n", rt->width, rt->height);
         }
     }
+    // A quad from one side of the 16:9 screen to the other fills the window: TTYD dims the scene behind its menus and
+    // fades with such quads (textured: not fade_fill's plain fills), and the logos before the title have a black one
+    // behind them. Boxed, the sides stayed bright beside the pause menu. Narrower quads - the menu's panels, arrows,
+    // text - stay in the box, and so do movies (shows_movie: the opening's storybook came out stretched).
+    if (!composite && r->x[2] <= 6 && !shows_movie(pr) && (spans_screen(pr, r, indexed) || ui_quad_covers_screen(pr, r, indexed))) {
+        if (g_debug_frame) LOG("[draw]   wide: a quad across the 16:9 screen\n");
+        return false;
+    }
     return !composite;
 }
 
@@ -5164,9 +5220,12 @@ static bool ui_boxed(Prog *pr, CmdRec *r, bool indexed) {
 // stretch moves only the vertices on the box's sides, so an effect that covers the 16:9 screen covers the window and
 // anything narrower stays where it is. (Every boxed draw: HUD pieces drawn up to the box's side smear out to the
 // window's as the visor powers on.) LARECOMP_EDGE_QUADS=<vertices>: up to that many instead (0: none).
+// TTYD: none. Its HUD, menus and text are each drawn as quads over the whole viewport, so all of them were stretched -
+// the pause menu's ZL / ZR arrows smeared out to the window's sides and Mario's portrait went black; its fades are
+// full-screen fills (ui_boxed fade_fill).
 static bool edge_quad(CmdRec *r) {
     static long most = -1;
-    if (most < 0) most = getenv("LARECOMP_NO_EDGE_STRETCH") ? 0 : getenv("LARECOMP_EDGE_QUADS") ? atol(getenv("LARECOMP_EDGE_QUADS")) : 24;
+    if (most < 0) most = getenv("LARECOMP_NO_EDGE_STRETCH") ? 0 : getenv("LARECOMP_EDGE_QUADS") ? atol(getenv("LARECOMP_EDGE_QUADS")) : 0;
     return r->x[2] <= (uint64_t)most;
 }
 
@@ -5297,7 +5356,10 @@ static bool cpu_vs_init(CpuVs *c, Prog *pr, CmdRec *r, bool indexed) {
         pr->vsim = maxwell_vsim_build((const uint8_t *)(uintptr_t)pr->code[0], pr->cmax[0]);
         pr->vsim_state = pr->vsim ? 1 : 2;
     }
-    if (!pr->vsim) return false;
+    if (!pr->vsim) {
+        if (g_debug_frame) LOG("[draw]   cpu vs: not simulated (maxwell_vsim_build)\n");
+        return false;
+    }
     memset(c, 0, sizeof *c);
     c->pr = pr;
     uint32_t cm = maxwell_vsim_cbufs(pr->vsim);
@@ -5311,6 +5373,7 @@ static bool cpu_vs_init(CpuVs *c, Prog *pr, CmdRec *r, bool indexed) {
             c->cb[k] = (const uint8_t *)(uintptr_t)st.ubuf[0][k - 3].addr;
             c->cbsz[k] = st.ubuf[0][k - 3].size > 0x10000 ? 0x10000 : (uint32_t)st.ubuf[0][k - 3].size;
         } else {
+            if (g_debug_frame) LOG("[draw]   cpu vs: constant buffer %d not bound\n", k);
             return false;
         }
     }
@@ -5352,15 +5415,22 @@ static bool spans_screen(Prog *pr, CmdRec *r, bool indexed) {
     if (!(st.viewport[0][0] == 0 && st.viewport[0][1] == 0 && st.viewport[0][2] >= rt->width && st.viewport[0][3] >= rt->height))
         return false;
     CpuVs c;
-    if (!cpu_vs_init(&c, pr, r, indexed)) return false;
+    if (!cpu_vs_init(&c, pr, r, indexed)) {
+        if (g_debug_frame) LOG("[draw]   spans: its vertex shader can't be run here\n");
+        return false;
+    }
     uint32_t count = (uint32_t)r->x[2];
     float lo = 1e30f, hi = -1e30f, x;
     for (uint32_t j = 0, step = count > 1024 ? count / 1024 : 1; j < count; j += step) {
         uint32_t v = cpu_vs_index(&c, j);
         if (c.ib && v == c.restart) continue;
-        if (!cpu_vs_x(&c, v, 0, &x)) return false;
+        if (!cpu_vs_x(&c, v, 0, &x)) {
+            if (g_debug_frame) LOG("[draw]   spans: vertex %u not worked out\n", v);
+            return false;
+        }
         lo = fminf(lo, x), hi = fmaxf(hi, x);
     }
+    if (g_debug_frame) LOG("[draw]   spans: x %.3f .. %.3f\n", lo, hi);
     return lo <= -0.99f && hi >= 0.99f;
 }
 
@@ -5744,6 +5814,14 @@ static void draw_(CmdRec *r, bool indexed) {
     // with its lens still round. Not for everything boxed: the visor's corner brackets touch the box's edge too, and
     // smeared out to the window's (badly at 32:9). (Variant still compiling: plain boxing.)
     bool boxed = ui_boxed(pr, r, indexed), edge = false;
+    // A movie's frame made into a picture (shows_movie) in a widened target: in its 16:9 middle, not stretched across
+    // it. TTYD turns its movies' planes into a 1600x900 target of its 3D scene, which then fills the window - the
+    // opening's storybook came out stretched.
+    bool movie_box = false;
+    if (!boxed && fabsf(pass_sx - pass_sy) > 0.01f * pass_sy && st.rt.ncolor && st.rt.color[0] && shows_movie(pr)) {
+        boxed = movie_box = true;
+        if (g_debug_frame) LOG("[draw]   wide: a movie, boxed in a widened target\n");
+    }
     // HUD pieces at the box's sides go to the window's (hud_side): the whole draw (hud_dx: the box's shift), or its
     // triangles or instances in parts (hud_split). The helmet's frame is stretched sideways across the HUD's span
     // instead (hud_k): the visor's rim, the bar across the top and the curves at the bottom - a 7314-vertex model the
@@ -5793,6 +5871,7 @@ static void draw_(CmdRec *r, bool indexed) {
         if (p2 && atomic_load(&p2->state) == 1) pr = p2, edge = true, edge_k = pass_sx / pass_sy;
     }
     vp_edge = edge;
+    vp_boxed = boxed && !edge;
 
     uint32_t mode = (uint32_t)r->x[0];
     VkPrimitiveTopology topo;
@@ -6002,6 +6081,16 @@ static void draw_(CmdRec *r, bool indexed) {
         vp_sx = u * hud_k, vp_sy = u;
         vp_ox = (pw - st.rt.color[0]->width * vp_sx) * 0.5f + hud_dx;
         vp_oy = (ph - st.rt.color[0]->height * u) * 0.5f;
+        if (movie_box) {  // (black bars beside it: the picture is laid over the 3D scene, which showed at its sides)
+            int x0 = (int)floorf(vp_ox), x1 = (int)ceilf(vp_ox + st.rt.color[0]->width * vp_sx);
+            VkClearAttachment ca = {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .colorAttachment = 0,
+                                    .clearValue.color.float32 = {0, 0, 0, 1}};
+            VkClearRect cr[2];
+            uint32_t n = 0;
+            if (x0 > 0) cr[n++] = (VkClearRect){{{0, 0}, {(uint32_t)x0, (uint32_t)ph}}, 0, 1};
+            if (x1 < pw) cr[n++] = (VkClearRect){{{x1, 0}, {(uint32_t)(pw - x1), (uint32_t)ph}}, 0, 1};
+            if (n) vkCmdClearAttachments(cb, 1, &ca, n, cr);
+        }
     }
     {
         // (edge stretch: the viewport is the whole target, the vertex shader puts the box in its middle; fragments
