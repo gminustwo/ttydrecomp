@@ -1,12 +1,14 @@
 // What the runtime asks about the running game: the renderers' frame logs, frame pacing and the window's framing.
 // Paper Mario: The Thousand-Year Door's main has no symbols of its own (57 exports): its hooks are found by address
 // in v1.0.1 (build id 0EFFE4AF1DEC3A79) as they're worked out. Until then many answers here are the neutral ones -
-// no area name, never "in play". Fl4sh's mods are built in (rt_mod), and the Cheats tab's 999 writes Mario's
-// belongings each frame.
+// never "in play". Fl4sh's mods are built in (rt_mod), and the Cheats tab's 999 writes Mario's belongings each frame.
+// Paper Mario: The Origami King runs on the same engine: several hooks here are that port's (OrigamiRecomp) at TTYD's
+// addresses - the frame steps above 60 FPS, the 2D cameras.
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 
 #include "../hle.h"
 #include "../kernel.h"
@@ -16,24 +18,69 @@
 
 int g_start_screen;  // runtime/ui/launcher.mm: the start screen is up - before the first boot nothing is loaded
 
-// Current area, for the logs ("-": not known)
-const char *game_level_name(void) { return "-"; }
+// Current area, for the logs ("-": none yet - the title screen): the map the game has loaded, as it keeps its name in
+// main's bss (main + 0x25a0920, 16 bytes: "tou_04" in Glitz Pit's hallway; found 2026-12-02 with LARECOMP_MEMSCAN
+// str:). Not the files it reads: entering an area, the remake reads every room's collision and model (Glitz Pit:
+// tou_02 to tou_11 at once). Each change is a [state] line, with the region its name's first three letters stand for
+// (the GameCube game's map names: gor_01 is Rogueport's square). game_pace_present looks each frame.
+static char g_area[2][32] = {"-", "-"};
+static _Atomic int g_area_cur;
+const char *game_level_name(void) { return g_area[g_area_cur]; }
 
-// Frame rate (Video tab "Frame rate", LARECOMP_FPS): the game's frames per second - 30, its own, or 60 with Fl4sh's
-// 60 FPS mod built in (rt_mod MOD_FPS60: the game presents every vsync and steps its world for it).
+static const char *region_name(const char *map) {
+    static const char *const regions[][2] = {
+        {"aaa", "Mario's house"}, {"aji", "X-Naut Fortress"}, {"bom", "Fahr Outpost"}, {"dou", "Pirate's Grotto"},
+        {"eki", "Riverside Station"}, {"gon", "Hooktail Castle"}, {"gor", "Rogueport"}, {"gra", "Twilight Trail"},
+        {"hei", "Petal Meadows"}, {"jin", "Creepy Steeple"}, {"jon", "Pit of 100 Trials"}, {"kpa", "Bowser"},
+        {"las", "Palace of Shadow"}, {"moo", "the Moon"}, {"mri", "the Great Tree"}, {"muj", "Keelhaul Key"},
+        {"nok", "Petalburg"}, {"pik", "Poshley Heights"}, {"rsh", "Excess Express"}, {"tik", "Rogueport Sewers"},
+        {"tou", "Glitz Pit"}, {"usu", "Twilight Town"}, {"win", "Boggly Woods"}, {"yuu", "Pianta Parlor"},
+    };
+    for (unsigned i = 0; i < sizeof regions / sizeof regions[0]; i++)
+        if (!strncmp(map, regions[i][0], 3) && map[3] == '_') return regions[i][1];
+    return NULL;
+}
+
+static void area_frame(void) {
+    const volatile char *m = (const volatile char *)(uintptr_t)(MAIN_BASE + 0x25a0920);
+    char now[17];
+    int n = 0;
+    while (n < 16 && m[n] > 0x20 && m[n] < 0x7f) now[n] = m[n], n++;
+    if (n < 16 && m[n]) n = 0;  // (not a name: something else there)
+    now[n] = 0;
+    if (!n) snprintf(now, sizeof now, "-");
+    int cur = g_area_cur;
+    if (!strcmp(g_area[cur], now)) return;
+    snprintf(g_area[!cur], sizeof g_area[0], "%s", now);
+    g_area_cur = !cur;
+    const char *region = region_name(now);
+    LOG("[state] area %s%s%s%s\n", now, region ? " (" : "", region ? region : "", region ? ")" : "");
+}
+
+RT_ON_RESET(area_reset) {  // (a reboot: back to the title screen, no map yet)
+    snprintf(g_area[!g_area_cur], sizeof g_area[0], "-");
+    g_area_cur = !g_area_cur;
+}
+
+// Frame rate (Video tab "Frame rate", LARECOMP_FPS): the game's frames per second - 30, its own; 60 with Fl4sh's
+// 60 FPS mod built in (rt_mod MOD_FPS60: the game presents every vsync and steps its world one 60 Hz vsync a frame);
+// 90, 120 or 144 (MOD_FPS_FREE too: its step the time since the last frame, a fraction of a vsync, and
+// game_pace_present paces the frames at that rate - as Origami King's port, the same engine).
+static bool fps_valid(int f) { return f == 30 || f == 60 || f == 90 || f == 120 || f == 144; }
 int game_frame_rate(void) {
     static int env = -2;
     if (env == -2) {
         int e = getenv("LARECOMP_FPS") ? atoi(getenv("LARECOMP_FPS")) : -1;
-        env = e == 30 || e == 60 ? e : -1;
+        env = fps_valid(e) ? e : -1;
     }
-    return env > 0 ? env : g_settings.frame_rate == 60 ? 60 : 30;
+    return env > 0 ? env : fps_valid(g_settings.frame_rate) ? g_settings.frame_rate : 30;
 }
 
 // Fl4sh's mods for this game (Fl4sh9174, GameBanana 515215), built in: tools/patches.py VARIANTS puts each mod's
 // instructions in the game's code beside the game's own, and the game runs the mod's while this says so - checked
 // each time, so a setting applies at once. The ids are patches.py's MOD_*.
-enum { MOD_FPS60 = 1, MOD_LOD, MOD_LIGHT, MOD_TEXT, MOD_NO_COLOR_FILTER, MOD_NO_SHARPEN, MOD_SUPERGUARD, MOD_N };
+enum { MOD_FPS60 = 1, MOD_LOD, MOD_LIGHT, MOD_TEXT, MOD_NO_COLOR_FILTER, MOD_NO_SHARPEN, MOD_SUPERGUARD, MOD_FPS_FREE,
+       MOD_N };
 // The instructions those mods put in the game's code (as tools/patches.py VARIANTS has them): a mod folder in mods/
 // whose code patches are all among these turns their mods on (runtime/mods.c mods_code_mask) - Lighting Fix V3 only
 // that way, as it needs its own lamp files too (its code alone took the light off Glitz Pit's hallway walls).
@@ -56,10 +103,11 @@ int rt_mod(int id) {
     int on;
     extern uint32_t mods_code_mask(void);
     switch (id) {
-    case MOD_FPS60: on = game_frame_rate() == 60; break;
+    case MOD_FPS60: on = game_frame_rate() >= 60; break;
+    case MOD_FPS_FREE: on = game_frame_rate() > 60; break;
     case MOD_LOD: on = g_settings.mod_lod; break;
     case MOD_LIGHT: on = g_settings.mod_light_fix; break;  // (settings file only: see known_patches)
-    case MOD_TEXT: on = g_settings.fast_text || game_frame_rate() == 60; break;  // (60 FPS alone halves the text speed)
+    case MOD_TEXT: on = g_settings.fast_text || game_frame_rate() >= 60; break;  // (60 FPS alone halves the text speed)
     case MOD_NO_COLOR_FILTER: on = !g_settings.color_filter; break;
     case MOD_NO_SHARPEN: on = !g_settings.sharpening; break;
     case MOD_SUPERGUARD: on = g_settings.easy_superguard; break;
@@ -68,7 +116,8 @@ int rt_mod(int id) {
     if (mods_code_mask() & (1u << id)) on = 1;  // (a mod folder's code patches)
     if (!(seen & (1 << id))) {
         static const char *const names[MOD_N] = {"", "60 FPS", "level of detail", "lighting fix", "faster text",
-                                                 "color filter off", "sharpening off", "easy Superguard"};
+                                                 "color filter off", "sharpening off", "easy Superguard",
+                                                 "frame step as measured (above 60 FPS)"};
         seen |= 1 << id;
         LOG("[mods] built-in %s: the game's code reached, %s\n", names[id], on ? "on" : "off");
     }
@@ -84,11 +133,61 @@ static const RtWordChange fps60_party[] = {
 };
 int rt_file_changes(const char *path, const RtWordChange **out) {
     while (*path == '/') path++;
-    if (game_frame_rate() == 60 && !strcmp(path, "data/battle/weapon/data_battle_weapon_party.elf.zst")) {
+    if (game_frame_rate() >= 60 && !strcmp(path, "data/battle/weapon/data_battle_weapon_party.elf.zst")) {
         *out = fps60_party;
         return (int)(sizeof fps60_party / sizeof fps60_party[0]);
     }
     return 0;
+}
+
+// Whole frame steps (tools/patches.py WHOLE_STEP_SITES): the game's clocks (the frame-step object [main + 0x2525028]:
+// five at +0x20, +0x58, +0x90, +0xc8, +0x100, each with the frame number at +8, a speed at +0xc and the frame's step
+// at +0x10, in 60 Hz vsyncs) give a step of 2 at 30 FPS and 1 at 60, and some timers take it as a whole number
+// (`fcvtzs`). Above 60 FPS the step is a fraction (0.5 at 120) and that whole number 0 - they stood still. There, each
+// clock's steps add up from frame to frame and each frame's whole ones are given (at 120: 0, 1, 0, 1, ...; one sum per
+// clock and frame, the same to every reader of it that frame). At 30 and 60 FPS the game's own number, as it was.
+// (Origami King's port found these first: its runtime/hle/game.c.)
+int32_t rt_whole_steps(uint64_t key, float step, uint64_t site) {
+    int32_t own = step != step ? 0 : step >= 2147483647.0f ? INT32_MAX : step <= -2147483648.0f ? INT32_MIN
+                : (int32_t)step;
+    static int off = -1;  // (test) LARECOMP_NO_WHOLE_STEPS=1: the game's own number, to compare
+    if (off < 0) off = getenv("LARECOMP_NO_WHOLE_STEPS") != NULL;
+    static _Atomic uint32_t seen;  // (each site's first use, logged with the frame rate: where the timers run)
+    {
+        static const uint64_t sites[] = {0x70002bd408, 0x7000526450, 0x70006b107c, 0x700099367c, 0x70009936ec};
+        for (unsigned s = 0; s < sizeof sites / sizeof sites[0]; s++)
+            if (sites[s] == site && !(atomic_fetch_or(&seen, 1u << s) & (1u << s)))
+                LOG("[steps] whole-step site %llx first used (%s, step %.3f, area %s)\n", (unsigned long long)site,
+                    rt_mod(MOD_FPS_FREE) ? "steps added up" : "the game's own", (double)step, game_level_name());
+    }
+    if (off || !(step >= 0 && step < 1000) || !rt_mod(MOD_FPS_FREE)) return own;
+    static struct { uint64_t key; uint32_t frame; float acc; int32_t whole; } slot[32];
+    uint32_t frame = *(volatile uint32_t *)(uintptr_t)(MAIN_BASE + 0x2520810);  // (the game's frame number)
+    unsigned i = 0;
+    while (i < 32 && slot[i].key && slot[i].key != key) i++;
+    if (i == 32) return own;
+    if (!slot[i].key) slot[i].key = key, slot[i].frame = frame - 1;
+    if (slot[i].frame != frame) {
+        slot[i].frame = frame;
+        slot[i].acc += step;
+        slot[i].whole = (int32_t)slot[i].acc;
+        slot[i].acc -= (float)slot[i].whole;
+        static int log = -1;  // (test) LARECOMP_LOG_STEPS=1: each clock's sums, every 1000 of its frames
+        if (log < 0) log = getenv("LARECOMP_LOG_STEPS") != NULL;
+        if (log) {
+            static struct { uint32_t frames; double steps; uint64_t whole, ns0; } sum[32];
+            if (!sum[i].frames) sum[i].ns0 = plat_now_ns();
+            sum[i].frames++, sum[i].steps += step, sum[i].whole += (uint64_t)slot[i].whole;
+            if (sum[i].frames == 1000) {
+                double s = (plat_now_ns() - sum[i].ns0) / 1e9;
+                LOG("[steps] clock %llx: %u frames in %.2f s, steps %.1f, whole %llu (%.1f a second)\n",
+                    (unsigned long long)key, sum[i].frames, s, sum[i].steps, (unsigned long long)sum[i].whole,
+                    sum[i].whole / s);
+                sum[i].frames = 0, sum[i].steps = 0, sum[i].whole = 0;
+            }
+        }
+    }
+    return slot[i].whole;
 }
 
 // Cheats tab "999 of everything" (Fl4sh's 999+ Everything): each frame, through the game's pointer to Mario's
@@ -123,10 +222,45 @@ void game_pace_present(int interval) {
     }
     atmo_cheats_frame();
     cheat_999();
+    area_frame();
+    {   // (test) LARECOMP_MEMSCAN: runtime/hle/memscan.c
+        extern void memscan_frame(uint64_t);
+        extern uint64_t renderer_present_count(void);
+        memscan_frame(renderer_present_count());
+    }
     // (the Switch's display: 60 Hz; the game presents every second vsync, or every one with the 60 FPS mod. Before
-    // 2026-11-29 the vsync rate was the Frame rate setting, so 90 and 120 sped the whole game up.)
+    // 2026-11-29 the vsync rate was the Frame rate setting, so 90 and 120 sped the whole game up. Above 60 the game
+    // steps its world by the time each frame took - MOD_FPS_FREE - so the frames are paced at that rate.)
     static uint64_t next;
-    uint64_t period = (uint64_t)(1e9 * (interval > 0 ? interval : 1) / 60), now = plat_now_ns();
+    int fps = game_frame_rate();
+    static int log_steps = -1;  // (test) LARECOMP_LOG_STEPS=1: the game's frame steps (clock 0's, in vsyncs), how even
+    if (log_steps < 0) log_steps = getenv("LARECOMP_LOG_STEPS") != NULL;
+    if (log_steps) {
+        uint64_t o = *(volatile uint64_t *)(uintptr_t)(MAIN_BASE + 0x2525028);
+        if (o >= HEAP_BASE && o < HEAP_BASE + HEAP_MAX) {
+            static uint32_t n, off25, off50;
+            static double sum;
+            static uint64_t t0;
+            static float lo = 1e9f, hi;
+            float s = *(volatile float *)(uintptr_t)(o + 0x30);
+            float want = 60.0f / (fps > 60 ? fps : 60 / (interval > 0 ? interval : 1));
+            if (!n) t0 = plat_now_ns();
+            n++, sum += s;
+            if (s < lo) lo = s;
+            if (s > hi) hi = s;
+            if (s < want * 0.75f || s > want * 1.25f) off25++;
+            if (s < want * 0.5f || s > want * 1.5f) off50++;
+            if (n == 1200) {
+                double secs = (plat_now_ns() - t0) / 1e9;
+                LOG("[steps] frame steps: %u in %.2f s, mean %.3f (want %.3f), %.3f to %.3f, %.1f vsyncs a second, "
+                    "%u off by over 25%%, %u by over 50%%\n", n, secs, sum / n, (double)want, (double)lo, (double)hi,
+                    sum / secs, off25, off50);
+                n = off25 = off50 = 0, sum = 0, lo = 1e9f, hi = 0;
+            }
+        }
+    }
+    uint64_t period = fps > 60 ? (uint64_t)(1e9 / fps) : (uint64_t)(1e9 * (interval > 0 ? interval : 1) / 60);
+    uint64_t now = plat_now_ns();
     if (!next || now > next + 4 * period) next = now;
     else plat_sleep_until_ns(next);
     // (idle, not work: the frame pacing's busy time - runtime/nvn/vulkan/exec.c vk_pace_frame - leaves it out)
@@ -292,3 +426,84 @@ void rt_proj_out(uint64_t cam, uint64_t ret, uint64_t out_addr) {
 void rt_proj_enter(uint64_t cam) { g_proj_cam = cam; }
 void rt_proj_out_entered(uint64_t ret, uint64_t out_addr) { rt_proj_out(g_proj_cam, ret, out_addr); }
 
+
+// The game's 2D projections as their matrices are made (tools/patches.py ORTHO_X_LOADS: each load of an orthographic
+// camera's left or right bound): the UI's - "camera2d" (the field) and "btlCamera2d" (battles), -960..960 by
+// -540..540, the 1920x1080 screen - are as wide as the window when the picture is wider (Video tab "Aspect ratio":
+// Unlocked), their bounds times the window's widening (1.33 at 21:9). The UI is then drawn in the window's shape, its
+// middle where it was: not stretched, and with what the game places past the 16:9 screen's sides in view.
+// runtime/nvn/vulkan/exec.c ui_boxed stops boxing the 2D into the 16:9 middle once they are (game_ui_widened); the 2D
+// the game draws through its other 16:9 projection, "fade_camera" - fades - is then stretched across the window.
+// Which projections are the UI's: the ones made while those cameras are (rt_camera_making, from their creation:
+// tools/patches.py). (OrigamiRecomp's, 2026-12-02.)
+// (test) Only with LARECOMP_UI_WIDEN=1 for now: TTYD's HUD pieces keep their 16:9 places, so the window's margins
+// gain nothing yet (the area name's bar still ends at the 16:9 screen's side), and it parks hidden pieces just past
+// the screen's sides (exec.c ui_parked). The step toward its HUD at the window's edges, once the layouts' positions
+// are found; until then the 2D stays boxed into the 16:9 middle, as before.
+static _Atomic uint32_t g_ui_k_bits;  // (the widening last given to a 2D projection, as float bits: 0 none)
+static _Atomic int g_making_ui_camera;  // (0 no camera being made, 1 a UI one, 2 another)
+static uint64_t g_ui_projections[8];  // (the UI cameras' projection parameters; areas make theirs anew: the last 8)
+static _Atomic int g_n_ui_projections;
+
+void rt_camera_making(uint64_t settings) {
+    if (!settings) { g_making_ui_camera = 0; return; }
+    uint64_t name = *(volatile uint64_t *)(uintptr_t)settings;
+    char n[24] = "";
+    if (name >= MAIN_BASE && name < HEAP_BASE + HEAP_MAX) snprintf(n, sizeof n, "%s", (const char *)(uintptr_t)name);
+    g_making_ui_camera = !strcmp(n, "camera2d") || !strcmp(n, "btlCamera2d") ? 1 : 2;
+    static int log_cam = -1;  // (test) LARECOMP_LOG_CAM=1: each camera made
+    if (log_cam < 0) log_cam = getenv("LARECOMP_LOG_CAM") != NULL;
+    if (log_cam) LOG("[camera] making \"%s\"%s\n", n, g_making_ui_camera == 1 ? " (UI)" : "");
+}
+
+uint32_t rt_ortho_x(uint64_t params, uint32_t bits) {
+    static int off = -1;
+    if (off < 0) off = !getenv("LARECOMP_UI_WIDEN") || atoi(getenv("LARECOMP_UI_WIDEN")) == 0;
+    if (off) return bits;
+    int making = g_making_ui_camera, n = g_n_ui_projections, i = 0;
+    while (i < n && i < 8 && g_ui_projections[i] != params) i++;
+    bool known = i < n && i < 8;
+    if (known && making == 2) g_ui_projections[i] = 0, known = false;  // (its memory is another camera's now)
+    if (!known) {
+        if (making != 1) return bits;
+        g_ui_projections[n % 8] = params;
+        g_n_ui_projections = n + 1;
+        static int said;
+        if (said++ < 8) LOG("[camera] UI camera %d's 2D projection: %llx\n", n + 1, (unsigned long long)params);
+    }
+    float l, r, b, t;
+    memcpy(&l, (void *)(uintptr_t)(params + 8), 4), memcpy(&r, (void *)(uintptr_t)(params + 0xc), 4);
+    memcpy(&b, (void *)(uintptr_t)(params + 0x10), 4), memcpy(&t, (void *)(uintptr_t)(params + 0x14), 4);
+    if (!(r > 0 && t > 0 && l == -r && b == -t && fabsf(r / t - 16.0f / 9.0f) < 1e-3f)) return bits;
+    extern double output_scale_shape(void);
+    double k = widescreen_allowed() ? output_scale_shape() : 1.0;
+    if (!(k > 1.005)) k = 1.0;
+    float kf = (float)k;
+    uint32_t kb;
+    memcpy(&kb, &kf, 4);
+    if (atomic_exchange(&g_ui_k_bits, kb) != kb) {
+        if (k > 1.0) LOG("[camera] 2D projections widened by %.3f (%.0f by %.0f)\n", k, 2 * r * k, 2 * t);
+        else LOG("[camera] 2D projections as the game has them\n");
+    }
+    if (k == 1.0) return bits;
+    float v;
+    memcpy(&v, &bits, 4);
+    v *= kf;
+    memcpy(&bits, &v, 4);
+    return bits;
+}
+
+// The widening the game's UI was last drawn with (1: none, or not yet)
+double game_ui_widened(void) {
+    uint32_t kb = g_ui_k_bits;
+    float k;
+    memcpy(&k, &kb, 4);
+    return kb && k > 1.0f ? k : 1.0;
+}
+
+// Reboot: the UI cameras are made again
+RT_ON_RESET(ui_cameras_reset) {
+    g_n_ui_projections = 0;
+    g_making_ui_camera = 0;
+    g_ui_k_bits = 0;
+}

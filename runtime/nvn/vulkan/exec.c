@@ -5076,7 +5076,17 @@ static bool cpu_attr(int i, uint32_t v, uint32_t base_inst, uint32_t n_inst, flo
 // the matrix in its vertex constant buffer 10 (rows 0 and 1: x and y), in the game's screen units - the middle at 0,
 // the 16:9 screen +-960 by +-540 - that covers the whole screen. Its full-screen dimming and black backdrops are
 // +-970 by +-550; the pause menu's panel, the largest of the rest, +-890 by +-465.
+static bool ui_draw_extent(Prog *pr, CmdRec *r, bool indexed, float ext[4]);
 static bool ui_quad_covers_screen(Prog *pr, CmdRec *r, bool indexed) {
+    float e[4];
+    if (!ui_draw_extent(pr, r, indexed, e)) return false;
+    float x0 = e[0], x1 = e[1], y0 = e[2], y1 = e[3];
+    bool covers = x0 <= -955 && x1 >= 955 && y0 <= -535 && y1 >= 535;
+    if (g_debug_frame) LOG("[draw]   2D quad: x %.0f .. %.0f, y %.0f .. %.0f%s\n", x0, x1, y0, y1, covers ? ": the whole screen" : "");
+    return covers;
+}
+// The same for any of TTYD's 2D draws: its vertices' x and y range in the game's screen units ({x0, x1, y0, y1}).
+static bool ui_draw_extent(Prog *pr, CmdRec *r, bool indexed, float ext[4]) {
     if (!((pr->vi->cbuf_mask >> 10) & 1) || !st.ubuf[0][7].addr || st.ubuf[0][7].size < 32) return false;
     const float *m = (const float *)(uintptr_t)st.ubuf[0][7].addr;
     float x0 = 1e30f, x1 = -1e30f, y0 = 1e30f, y1 = -1e30f;
@@ -5094,12 +5104,15 @@ static bool ui_quad_covers_screen(Prog *pr, CmdRec *r, bool indexed) {
         float y = m[4] * p[0] + m[5] * p[1] + m[6] * p[2] + m[7] * p[3];
         x0 = fminf(x0, x), x1 = fmaxf(x1, x), y0 = fminf(y0, y), y1 = fmaxf(y1, y);
     }
-    bool covers = x0 <= -955 && x1 >= 955 && y0 <= -535 && y1 >= 535;
-    if (g_debug_frame) LOG("[draw]   2D quad: x %.0f .. %.0f, y %.0f .. %.0f%s\n", x0, x1, y0, y1, covers ? ": the whole screen" : "");
-    return covers;
+    ext[0] = x0, ext[1] = x1, ext[2] = y0, ext[3] = y1;
+    return x0 <= x1;
 }
 static bool shows_movie(Prog *pr);
+static bool ui_stretch;  // (ui_boxed: this draw, a quad across the 16:9 screen in a widened UI, is stretched by it)
+static bool ui_parked;   // (ui_boxed: this draw, in a widened UI, lies wholly past the 16:9 screen's side: not drawn)
+extern double game_ui_widened(void);  // runtime/hle/game.c
 static bool ui_boxed(Prog *pr, CmdRec *r, bool indexed) {
+    ui_stretch = ui_parked = false;
     if (!(fabsf(pass_sx - pass_sy) > 0.01f * pass_sy && st.rt.ncolor && st.rt.color[0] &&
           renderer_texture_presented(st.rt.color[0])))
         return false;
@@ -5225,11 +5238,32 @@ static bool ui_boxed(Prog *pr, CmdRec *r, bool indexed) {
     // fades with such quads (textured: not fade_fill's plain fills), and the logos before the title have a black one
     // behind them. Boxed, the sides stayed bright beside the pause menu. Narrower quads - the menu's panels, arrows,
     // text - stay in the box, and so do movies (shows_movie: the opening's storybook came out stretched).
+    // The game's 2D drawn in the window's shape (runtime/hle/game.c rt_ortho_x widens its UI cameras' projections:
+    // game_ui_widened): nothing boxed - the UI fills the window in its own proportions, the middle where it was, and
+    // what the game places past the 16:9 screen's sides shows. Its quads across the 16:9 screen (the dimming behind
+    // menus, black backdrops) are stretched by the widening (ui_stretch: draw_), so they still reach the window's sides.
+    bool widened = game_ui_widened() > 1.005 && pass_sx > pass_sy * 1.01f;
     if (!composite && r->x[2] <= 6 && !shows_movie(pr) && (spans_screen(pr, r, indexed) || ui_quad_covers_screen(pr, r, indexed))) {
         if (g_debug_frame) LOG("[draw]   wide: a quad across the 16:9 screen\n");
+        ui_stretch = widened;
         return false;
     }
-    return !composite;
+    // TTYD hides HUD pieces by moving them off the 16:9 screen - the button hints at the bottom left wait just past its
+    // left side - and a widened UI showed them in the window's margin. A 2D draw wholly past the 16:9 screen's sides
+    // (its vertices through its screen matrix, ui_draw_extent) isn't drawn; one across the side (a banner running off
+    // the screen) is, whole.
+    if (widened && !composite && r->x[2] <= 4096) {
+        float e[4];
+        bool got = ui_draw_extent(pr, r, indexed, e);
+        if (got && (e[1] <= -958 || e[0] >= 958)) {
+            ui_parked = true;
+            if (g_debug_frame) LOG("[draw]   wide: past the 16:9 screen's side (x %.0f .. %.0f): not drawn\n", e[0], e[1]);
+        } else if (g_debug_frame) {
+            if (got) LOG("[draw]   wide: 2D x %.0f .. %.0f, y %.0f .. %.0f\n", e[0], e[1], e[2], e[3]);
+            else LOG("[draw]   wide: 2D, no screen matrix (cbuf 10: %d)\n", (int)((pr->vi->cbuf_mask >> 10) & 1));
+        }
+    }
+    return widened ? false : !composite;
 }
 
 // Overlays that frame the whole 16:9 screen, by fragment shader hash (the draw path's): their outer edge goes to a
@@ -5835,6 +5869,7 @@ static void draw_(CmdRec *r, bool indexed) {
     // with its lens still round. Not for everything boxed: the visor's corner brackets touch the box's edge too, and
     // smeared out to the window's (badly at 32:9). (Variant still compiling: plain boxing.)
     bool boxed = ui_boxed(pr, r, indexed), edge = false;
+    if (ui_parked) return;  // (a hidden HUD piece in a widened UI: ui_boxed)
     // A movie's frame made into a picture (shows_movie) in a widened target: in its 16:9 middle, not stretched across
     // it. TTYD turns its movies' planes into a 1600x900 target of its 3D scene, which then fills the window - the
     // opening's storybook came out stretched.
@@ -5853,6 +5888,13 @@ static void draw_(CmdRec *r, bool indexed) {
     HudSplit hud_split = {0};
     float hud_dx = 0, hud_far = 0, hud_k = 1;  // (hud_far: the shift to a side)
     int hud = 0;
+    // A quad across the 16:9 screen in a widened UI (ui_boxed ui_stretch): its projection already puts the 16:9 screen
+    // in the window's middle 1/k; the box (1/k of the window) stretched by k * k reaches the window's sides.
+    if (!boxed && ui_stretch) {
+        float k = (float)game_ui_widened(), w = pass_sx / pass_sy;
+        boxed = true, hud_k = k * w;
+        if (g_debug_frame) LOG("[draw]   wide: a quad across the 16:9 screen, stretched by %.3f\n", (double)hud_k);
+    }
     if (boxed && pass_sx > pass_sy * 1.01f) {
         extern bool game_in_play(void);  // runtime/hle/game.c
         static int env = -2;  // (test) LARECOMP_HUD=edges|21:9|middle: instead of the setting

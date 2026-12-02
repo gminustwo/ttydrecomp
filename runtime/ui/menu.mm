@@ -539,15 +539,21 @@ static void tab_display(void) {
                "GAME the game's world update, RENDER the game's drawing and TTYDRecomp's translation of it (the "
                "CPU), GPU the graphics card's work. The largest is what holds the frame rate back - a frame at 60 "
                "fps has 16.7 ms.");
-    {   // (runtime/hle/game.c game_frame_rate, rt_mod: the 60 FPS mod's code; services/fs.c its battle file)
-        static const char *const rates[] = {"30 (original)", "60"};
-        int i = g_settings.frame_rate == 60 ? 1 : 0;
-        if (opt_choice("Frame rate", &i, rates, 2, 0,
+    {   // (runtime/hle/game.c game_frame_rate, rt_mod MOD_FPS60 / MOD_FPS_FREE: the 60 FPS mod's code and the
+        // frame step as measured; services/fs.c the battle file)
+        static const char *const rates[] = {"30 (original)", "60", "90", "120", "144"};
+        static const int fps[] = {30, 60, 90, 120, 144};
+        int i = 0;
+        for (int k = 0; k < 5; k++) if (g_settings.frame_rate == fps[k]) i = k;
+        if (opt_choice("Frame rate", &i, rates, 5, 0,
                        "30: the game's own frame rate.\n\n60: Fl4sh's 60 FPS mod, built in - the game itself runs at "
                        "60 frames a second, at its normal speed: smoother movement, camera and animations. Text "
                        "prints at its usual pace (the mod's text fix comes with it). The battle moves' timings for 60 "
-                       "change from the next start of the game.", false))
-            g_settings.frame_rate = i ? 60 : 30;
+                       "change from the next start of the game.\n\n90, 120, 144: as many frames a second, each "
+                       "stepping the game by the time it took - for a display that fast (V-Sync off, or a display of "
+                       "that refresh rate). Work in progress: report anything running too fast or too slow on GitHub "
+                       "Issues.", false))
+            g_settings.frame_rate = fps[i];
     }
     // (runtime/nvn/vulkan/device.c present_mode; the swapchain is remade on a change)
     if (PRIME_OPTIONS) {  // (HDR's highlights come from patching Prime's tonemapper, hdr.c hdr_patch_tonemap: TTYD's
