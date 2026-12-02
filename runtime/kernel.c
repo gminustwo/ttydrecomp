@@ -275,8 +275,15 @@ volatile int g_rt_unwind;
 static KThread *g_threads;  // every thread of this boot (g_klock)
 
 void rt_unwind_point(void) {
-    if (__builtin_expect(g_rt_unwind, 0) && t_cur) longjmp(t_cur->unwind, 1);
+    if (__builtin_expect(g_rt_unwind, 0) && t_cur) {
+        extern void fiber_before_unwind(void);  // (hle/fiber.c: from a game fiber, back to the thread's own stack)
+        fiber_before_unwind();
+        longjmp(t_cur->unwind, 1);
+    }
 }
+
+// (hle/fiber.c) A host thread running a game fiber in the game thread's place: as that thread to the kernel
+void kernel_adopt_thread(KThread *t) { t_cur = t; }
 
 static void *thread_main(void *arg) {
     KThread *t = arg;
@@ -845,6 +852,18 @@ static void svc_impl(Cpu *c, uint32_t imm, uint64_t pc) {
         if (x[2] == 4 && x[1] >= GUEST_LO && x[1] + 4 <= GUEST_HI) {  // (an abort's info: its Result)
             uint32_t r = *(const uint32_t *)(uintptr_t)x[1];
             fprintf(stderr, "[kernel] svcBreak info: result %#x (module %u, description %u)\n", r, r & 0x1FF, (r >> 9) & 0x1FFF);
+        }
+        {   // the guest's call chain through its frame records (x29: [fp] the caller's fp, [fp + 8] its return address)
+            uint64_t fp = x[29];
+            fprintf(stderr, "[kernel] guest stack: lr %llx", (unsigned long long)x[30]);
+            for (int i = 0; i < 24 && fp >= GUEST_LO && fp + 16 <= GUEST_HI && !(fp & 7); i++) {
+                uint64_t lr = ((const uint64_t *)(uintptr_t)fp)[1];
+                fprintf(stderr, " %llx", (unsigned long long)lr);
+                uint64_t next = ((const uint64_t *)(uintptr_t)fp)[0];
+                if (next <= fp) break;
+                fp = next;
+            }
+            fprintf(stderr, "\n");
         }
         FATAL("svcBreak(reason=%llx, info=%llx, size=%llx) at %llx\n", x[0], x[1], x[2], pc);
     case 0x27: debug_string(x[0], x[1]); x[0] = R_OK; break;

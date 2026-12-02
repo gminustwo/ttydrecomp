@@ -123,6 +123,11 @@ void game_pace_present(int interval) {
     }
     atmo_cheats_frame();
     cheat_999();
+    {   // (test) LARECOMP_MEMSCAN: runtime/hle/memscan.c
+        extern void memscan_frame(uint64_t);
+        extern uint64_t renderer_present_count(void);
+        memscan_frame(renderer_present_count());
+    }
     // (the Switch's display: 60 Hz; the game presents every second vsync, or every one with the 60 FPS mod. Before
     // 2026-11-29 the vsync rate was the Frame rate setting, so 90 and 120 sped the whole game up.)
     static uint64_t next;
