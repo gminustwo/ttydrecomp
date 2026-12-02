@@ -1,8 +1,7 @@
 // What the runtime asks about the running game: the renderers' frame logs, frame pacing and the window's framing.
 // Paper Mario: The Thousand-Year Door's main has no symbols of its own (57 exports): its hooks are found by address
 // in v1.0.1 (build id 0EFFE4AF1DEC3A79) as they're worked out. Until then many answers here are the neutral ones -
-// no area name, never "in play". Fl4sh's mods are built in (rt_mod), and the Cheats tab's 999 writes Mario's
-// belongings each frame.
+// never "in play". Fl4sh's mods are built in (rt_mod), and the Cheats tab's 999 writes Mario's belongings each frame.
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -16,8 +15,49 @@
 
 int g_start_screen;  // runtime/ui/launcher.mm: the start screen is up - before the first boot nothing is loaded
 
-// Current area, for the logs ("-": not known)
-const char *game_level_name(void) { return "-"; }
+// Current area, for the logs ("-": none yet - the title screen): the map the game has loaded, as it keeps its name in
+// main's bss (main + 0x25a0920, 16 bytes: "tou_04" in Glitz Pit's hallway; found 2026-12-02 with LARECOMP_MEMSCAN
+// str:). Not the files it reads: entering an area, the remake reads every room's collision and model (Glitz Pit:
+// tou_02 to tou_11 at once). Each change is a [state] line, with the region its name's first three letters stand for
+// (the GameCube game's map names: gor_01 is Rogueport's square). game_pace_present looks each frame.
+static char g_area[2][32] = {"-", "-"};
+static _Atomic int g_area_cur;
+const char *game_level_name(void) { return g_area[g_area_cur]; }
+
+static const char *region_name(const char *map) {
+    static const char *const regions[][2] = {
+        {"aaa", "Mario's house"}, {"aji", "X-Naut Fortress"}, {"bom", "Fahr Outpost"}, {"dou", "Pirate's Grotto"},
+        {"eki", "Riverside Station"}, {"gon", "Hooktail Castle"}, {"gor", "Rogueport"}, {"gra", "Twilight Trail"},
+        {"hei", "Petal Meadows"}, {"jin", "Creepy Steeple"}, {"jon", "Pit of 100 Trials"}, {"kpa", "Bowser"},
+        {"las", "Palace of Shadow"}, {"moo", "the Moon"}, {"mri", "the Great Tree"}, {"muj", "Keelhaul Key"},
+        {"nok", "Petalburg"}, {"pik", "Poshley Heights"}, {"rsh", "Excess Express"}, {"tik", "Rogueport Sewers"},
+        {"tou", "Glitz Pit"}, {"usu", "Twilight Town"}, {"win", "Boggly Woods"}, {"yuu", "Pianta Parlor"},
+    };
+    for (unsigned i = 0; i < sizeof regions / sizeof regions[0]; i++)
+        if (!strncmp(map, regions[i][0], 3) && map[3] == '_') return regions[i][1];
+    return NULL;
+}
+
+static void area_frame(void) {
+    const volatile char *m = (const volatile char *)(uintptr_t)(MAIN_BASE + 0x25a0920);
+    char now[17];
+    int n = 0;
+    while (n < 16 && m[n] > 0x20 && m[n] < 0x7f) now[n] = m[n], n++;
+    if (n < 16 && m[n]) n = 0;  // (not a name: something else there)
+    now[n] = 0;
+    if (!n) snprintf(now, sizeof now, "-");
+    int cur = g_area_cur;
+    if (!strcmp(g_area[cur], now)) return;
+    snprintf(g_area[!cur], sizeof g_area[0], "%s", now);
+    g_area_cur = !cur;
+    const char *region = region_name(now);
+    LOG("[state] area %s%s%s%s\n", now, region ? " (" : "", region ? region : "", region ? ")" : "");
+}
+
+RT_ON_RESET(area_reset) {  // (a reboot: back to the title screen, no map yet)
+    snprintf(g_area[!g_area_cur], sizeof g_area[0], "-");
+    g_area_cur = !g_area_cur;
+}
 
 // Frame rate (Video tab "Frame rate", LARECOMP_FPS): the game's frames per second - 30, its own, or 60 with Fl4sh's
 // 60 FPS mod built in (rt_mod MOD_FPS60: the game presents every vsync and steps its world for it).
@@ -123,6 +163,7 @@ void game_pace_present(int interval) {
     }
     atmo_cheats_frame();
     cheat_999();
+    area_frame();
     {   // (test) LARECOMP_MEMSCAN: runtime/hle/memscan.c
         extern void memscan_frame(uint64_t);
         extern uint64_t renderer_present_count(void);
