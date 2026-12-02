@@ -228,7 +228,10 @@ void settings_load(void) {
             g_settings.straight_deg = atoi(val) < 0 ? 0 : atoi(val) > STRAIGHT_MAX ? STRAIGHT_MAX : atoi(val);
         else if (!strcmp(key, "movie_audio")) g_settings.movie_audio = atoi(val) != 0;
         else if (!strcmp(key, "show_fps")) g_settings.show_fps = atoi(val) != 0;
-        else if (!strcmp(key, "game_fps")) g_settings.frame_rate = atoi(val) == 60 ? 60 : 30;
+        else if (!strcmp(key, "game_fps")) {
+            int f = atoi(val);
+            g_settings.frame_rate = f == 60 || f == 90 || f == 120 || f == 144 ? f : 30;
+        }
         else if (!strcmp(key, "frame_rate")) {
             // (before 2026-11-29 the presenting rate, the game running at half of it: 30 and 60 kept the game's speed
             // - 30 is its own now - and 90 or 120 sped it up, which the 60 FPS mod now does properly)

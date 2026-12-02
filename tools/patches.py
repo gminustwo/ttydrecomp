@@ -41,6 +41,36 @@ for _a in (0x700024085c, 0x70002408e4):
                                   'rt_proj_out_entered(c->x[30], c->x[1]); }')
 
 
+# Whole frame steps above 60 FPS. The game's frame-step object (made at 0x70002e7678, kept at main + 0x2525028 and
+# reached through the GOT; updated each frame at 0x70002e7750) has five clocks at +0x20, +0x58, +0x90, +0xc8, +0x100,
+# each with its step at +0x10, in 60 Hz vsyncs: 2 a frame at 30 FPS, 1 at 60 (the same object as Origami King's).
+# Some timers take a clock's step as a whole number - `ldr s0, [xB, #off]` and `fcvtzs wD, s0` right after - and get
+# 0 from a step of 0.5 (120 FPS): they stood still. These go through runtime/hle/game.c rt_whole_steps, which adds the
+# fractional steps up from frame to frame (the step's address names the clock): 0x70002bd408 and 0x700099367c /
+# 0x70009936ec (countdowns, +0x68), 0x70006b107c (a countdown, +0x68), 0x7000526450 (a counter, +0xa0). Found with
+# private/tools/step_uses_got.py. Each entry: (destination w, base x, offset).
+WHOLE_STEP_SITES = {
+    0x70002bd408: (8, 8, 0x68),
+    0x7000526450: (8, 8, 0xa0),
+    0x70006b107c: (9, 9, 0x68),
+    0x700099367c: (9, 9, 0x68),
+    0x70009936ec: (9, 9, 0x68),
+}
+
+
+def _whole_step(gen, a):
+    d, b, off = WHOLE_STEP_SITES[a]
+    # (the instructions must be the ones described: `fcvtzs wD, s0` here, `ldr s0, [xB, #off]` before it)
+    assert gen.word(a) == 0x1e380000 | d, f'{a:#x}: not fcvtzs w{d}, s0'
+    assert gen.word(a - 4) == 0xbd400000 | (off // 4) << 10 | b << 5, f'{a - 4:#x}: not ldr s0, [x{b}, #{off:#x}]'
+    return (f'{{ extern int32_t rt_whole_steps(uint64_t, float, uint64_t); '
+            f'c->x[{d}] = (uint32_t)rt_whole_steps(c->x[{b}] + {off:#x}ull, VSF32(0), {a:#x}ull); }}')
+
+
+for _a in WHOLE_STEP_SITES:
+    PATCHES[_a] = _whole_step
+
+
 # ------------------------------------------------------------ built-in mods (the Video and Gameplay tabs)
 # Fl4sh's mods for this game (Fl4sh9174 on GitHub, GameBanana mod 515215), made for emulators as code patches to v1.0.1,
 # here as switches: each entry is the instruction a mod puts at that address, and the game runs it while the mod's
@@ -48,6 +78,7 @@ for _a in (0x700024085c, 0x70002408e4):
 # gen.py emits `if (rt_mod(<id>)) { <the mod's instruction> } else { <the game's> }` (VARIANTS: address ->
 # (id, instruction word)). The ids are runtime/hle/game.c's MOD_*.
 MOD_FPS60, MOD_LOD, MOD_LIGHT, MOD_TEXT, MOD_NO_COLOR_FILTER, MOD_NO_SHARPEN, MOD_SUPERGUARD = 1, 2, 3, 4, 5, 6, 7
+MOD_FPS_FREE = 8
 VARIANTS = {
     # 60 FPS: the game presents every vsync instead of every second (`mov w21, w2` -> `mov w21, #1`: the present
     # interval it sets), a clamp of its frame step left out (`csel w8, w8, w9, gt` -> `csel w8, w8, w8, gt`) and a
@@ -55,6 +86,11 @@ VARIANTS = {
     0x7000204740: (MOD_FPS60, 0x52800035),
     0x70002e77d0: (MOD_FPS60, 0x1a88c108),
     0x700059b864: (MOD_FPS60, 0x72a820a8),
+    # 90, 120, 144 FPS (with the 60 FPS mod): the frame step as measured - the vsyncs since the last frame as a
+    # fraction (0.5 at 120), not rounded to whole ones (`fcvtas w8, s0` then, after the clamp, `scvtf s0, w8`: that one
+    # left out, so s0 keeps the fraction). The checks after it (more than the step's limit at [x19 + 0x138] + 10: 2;
+    # more than the limit: the limit) stay. Origami King's same code adds 0.1 and truncates instead of rounding.
+    0x70002e77d4: (MOD_FPS_FREE, 0xd503201f),
     # Level of detail: objects always drawn at their most detailed (`ldr s0, [x20, #0x10]` -> `fmov s0, #-15.0`)
     0x700020451c: (MOD_LOD, 0x1e35d000),
     # Lighting fix (the code of Lighting Fix V3; its lamp and model files are a mod's own): a light record's first

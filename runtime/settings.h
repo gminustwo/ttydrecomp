@@ -102,10 +102,11 @@ typedef struct {
                          // 0 off): walking straight in the Classic scheme, where sideways turns (issue #59)
     bool movie_audio;
     bool show_fps;
-    int frame_rate;      // the game's frames per second: 30, its own, or 60 - Fl4sh's 60 FPS mod, built in (the game
+    int frame_rate;      // the game's frames per second: 30, its own; 60 - Fl4sh's 60 FPS mod, built in (the game
                          // presents every vsync and steps its world for it: tools/patches.py VARIANTS, runtime/hle/game.c
-                         // rt_mod). Saved as game_fps (frame_rate was the presenting rate: 60 meant the game's 30);
-                         // LARECOMP_FPS overrides it
+                         // rt_mod); 90, 120 or 144 - that too, the game stepping by the time each frame took. Saved
+                         // as game_fps (frame_rate was the presenting rate: 60 meant the game's 30); LARECOMP_FPS
+                         // overrides it
     // Fl4sh's other mods for TTYD, built in (GameBanana 515215; tools/patches.py VARIANTS, runtime/hle/game.c rt_mod)
     bool mod_lod;            // Video: Level of detail - objects drawn at their most detailed at any distance
     bool mod_light_fix;      // (settings file only) Lighting Fix V3's code without its files: comes on with the mod's
