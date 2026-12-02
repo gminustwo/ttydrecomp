@@ -3,11 +3,12 @@
 // in v1.0.1 (build id 0EFFE4AF1DEC3A79) as they're worked out. Until then many answers here are the neutral ones -
 // never "in play". Fl4sh's mods are built in (rt_mod), and the Cheats tab's 999 writes Mario's belongings each frame.
 // Paper Mario: The Origami King runs on the same engine: several hooks here are that port's (OrigamiRecomp) at TTYD's
-// addresses - the frame steps above 60 FPS.
+// addresses - the frame steps above 60 FPS, the 2D cameras.
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 
 #include "../hle.h"
 #include "../kernel.h"
@@ -425,3 +426,84 @@ void rt_proj_out(uint64_t cam, uint64_t ret, uint64_t out_addr) {
 void rt_proj_enter(uint64_t cam) { g_proj_cam = cam; }
 void rt_proj_out_entered(uint64_t ret, uint64_t out_addr) { rt_proj_out(g_proj_cam, ret, out_addr); }
 
+
+// The game's 2D projections as their matrices are made (tools/patches.py ORTHO_X_LOADS: each load of an orthographic
+// camera's left or right bound): the UI's - "camera2d" (the field) and "btlCamera2d" (battles), -960..960 by
+// -540..540, the 1920x1080 screen - are as wide as the window when the picture is wider (Video tab "Aspect ratio":
+// Unlocked), their bounds times the window's widening (1.33 at 21:9). The UI is then drawn in the window's shape, its
+// middle where it was: not stretched, and with what the game places past the 16:9 screen's sides in view.
+// runtime/nvn/vulkan/exec.c ui_boxed stops boxing the 2D into the 16:9 middle once they are (game_ui_widened); the 2D
+// the game draws through its other 16:9 projection, "fade_camera" - fades - is then stretched across the window.
+// Which projections are the UI's: the ones made while those cameras are (rt_camera_making, from their creation:
+// tools/patches.py). (OrigamiRecomp's, 2026-12-02.)
+// (test) Only with LARECOMP_UI_WIDEN=1 for now: TTYD's HUD pieces keep their 16:9 places, so the window's margins
+// gain nothing yet (the area name's bar still ends at the 16:9 screen's side), and it parks hidden pieces just past
+// the screen's sides (exec.c ui_parked). The step toward its HUD at the window's edges, once the layouts' positions
+// are found; until then the 2D stays boxed into the 16:9 middle, as before.
+static _Atomic uint32_t g_ui_k_bits;  // (the widening last given to a 2D projection, as float bits: 0 none)
+static _Atomic int g_making_ui_camera;  // (0 no camera being made, 1 a UI one, 2 another)
+static uint64_t g_ui_projections[8];  // (the UI cameras' projection parameters; areas make theirs anew: the last 8)
+static _Atomic int g_n_ui_projections;
+
+void rt_camera_making(uint64_t settings) {
+    if (!settings) { g_making_ui_camera = 0; return; }
+    uint64_t name = *(volatile uint64_t *)(uintptr_t)settings;
+    char n[24] = "";
+    if (name >= MAIN_BASE && name < HEAP_BASE + HEAP_MAX) snprintf(n, sizeof n, "%s", (const char *)(uintptr_t)name);
+    g_making_ui_camera = !strcmp(n, "camera2d") || !strcmp(n, "btlCamera2d") ? 1 : 2;
+    static int log_cam = -1;  // (test) LARECOMP_LOG_CAM=1: each camera made
+    if (log_cam < 0) log_cam = getenv("LARECOMP_LOG_CAM") != NULL;
+    if (log_cam) LOG("[camera] making \"%s\"%s\n", n, g_making_ui_camera == 1 ? " (UI)" : "");
+}
+
+uint32_t rt_ortho_x(uint64_t params, uint32_t bits) {
+    static int off = -1;
+    if (off < 0) off = !getenv("LARECOMP_UI_WIDEN") || atoi(getenv("LARECOMP_UI_WIDEN")) == 0;
+    if (off) return bits;
+    int making = g_making_ui_camera, n = g_n_ui_projections, i = 0;
+    while (i < n && i < 8 && g_ui_projections[i] != params) i++;
+    bool known = i < n && i < 8;
+    if (known && making == 2) g_ui_projections[i] = 0, known = false;  // (its memory is another camera's now)
+    if (!known) {
+        if (making != 1) return bits;
+        g_ui_projections[n % 8] = params;
+        g_n_ui_projections = n + 1;
+        static int said;
+        if (said++ < 8) LOG("[camera] UI camera %d's 2D projection: %llx\n", n + 1, (unsigned long long)params);
+    }
+    float l, r, b, t;
+    memcpy(&l, (void *)(uintptr_t)(params + 8), 4), memcpy(&r, (void *)(uintptr_t)(params + 0xc), 4);
+    memcpy(&b, (void *)(uintptr_t)(params + 0x10), 4), memcpy(&t, (void *)(uintptr_t)(params + 0x14), 4);
+    if (!(r > 0 && t > 0 && l == -r && b == -t && fabsf(r / t - 16.0f / 9.0f) < 1e-3f)) return bits;
+    extern double output_scale_shape(void);
+    double k = widescreen_allowed() ? output_scale_shape() : 1.0;
+    if (!(k > 1.005)) k = 1.0;
+    float kf = (float)k;
+    uint32_t kb;
+    memcpy(&kb, &kf, 4);
+    if (atomic_exchange(&g_ui_k_bits, kb) != kb) {
+        if (k > 1.0) LOG("[camera] 2D projections widened by %.3f (%.0f by %.0f)\n", k, 2 * r * k, 2 * t);
+        else LOG("[camera] 2D projections as the game has them\n");
+    }
+    if (k == 1.0) return bits;
+    float v;
+    memcpy(&v, &bits, 4);
+    v *= kf;
+    memcpy(&bits, &v, 4);
+    return bits;
+}
+
+// The widening the game's UI was last drawn with (1: none, or not yet)
+double game_ui_widened(void) {
+    uint32_t kb = g_ui_k_bits;
+    float k;
+    memcpy(&k, &kb, 4);
+    return kb && k > 1.0f ? k : 1.0;
+}
+
+// Reboot: the UI cameras are made again
+RT_ON_RESET(ui_cameras_reset) {
+    g_n_ui_projections = 0;
+    g_making_ui_camera = 0;
+    g_ui_k_bits = 0;
+}
