@@ -2039,6 +2039,16 @@ static void translate_program(void *arg) {
     save_glsl(p->vi->msl, p->code[0], "vs");
     save_glsl(p->fi->msl, p->code[1], "fs");
     if (p->has_gs) save_glsl(p->gi->msl, p->code[2], "gs");
+    if (p->pre && getenv("LARECOMP_SAVE_PRE_GLSL")) {  // (debug) a pre-loaded program's, by its ckey: build/glsl/c<ckey>_*
+        mkdir("build/glsl", 0755);
+        const char *src[2] = {p->vi->msl, p->fi->msl}, *sfx[2] = {"vs", "fs"};
+        for (int i = 0; i < 2; i++) {
+            char path[96];
+            snprintf(path, sizeof path, "build/glsl/c%016llx_%s.glsl", (unsigned long long)p->ckey, sfx[i]);
+            FILE *f = src[i] ? fopen(path, "w") : NULL;
+            if (f) { fputs(src[i], f); fclose(f); }
+        }
+    }
     run_job(compile_program, p);
 }
 
@@ -2741,6 +2751,10 @@ static void build_pipeline(void *arg) {
         if (took > 250000000ull && !pp->pre && atomic_fetch_add(&nslow, 1) < 40)
             LOG("[vk] slow pipeline build: %.2f s (vs %llx fs %llx)\n", took / 1e9, (unsigned long long)k->prog->code[0],
                 (unsigned long long)k->prog->code[1]);
+        static int pre_log = -1;  // (debug) LARECOMP_LOG_PRE_SLOW=1: the pre-load's too, by program (its ckey)
+        if (pre_log < 0) pre_log = getenv("LARECOMP_LOG_PRE_SLOW") != NULL;
+        if (pre_log && pp->pre && took > 250000000ull)
+            LOG("[vk] slow pipeline build (pre-load): %.2f s (program %016llx)\n", took / 1e9, (unsigned long long)k->prog->ckey);
     }
     atomic_fetch_add(&stat_compiles, 1);
     atomic_store(&vk_last_build_ns, plat_now_ns());
@@ -2826,6 +2840,19 @@ static void rec_note(void *ctx, uint32_t type, const uint8_t *p, uint32_t size) 
 }
 
 static bool rec_ready;  // vk_shader_record_init found or made the record
+// compute programs' record (cache/compute.bin): its entries' layout here, the rest with the compute code below
+typedef struct {  // a compute program's record, then its code (len bytes)
+    uint64_t ckey;
+    ShaderKey key;      // as compute_program made it (cb1_at: where its jump tables are)
+    uint32_t local[3];  // the workgroup's size (NVN control section 0x748)
+    uint32_t smem;      // its shared memory in bytes (0x754)
+    uint32_t len, zero;
+} RecCs;
+#define CS_REC_SIZE ((uint32_t)sizeof(RecCs))
+static void cs_rec_init(bool put_aside);
+static int cs_preload(void);
+static int cs_preload_count(int *built);
+static void cs_list_seed(const uint8_t *b, size_t n, uint32_t ncs, char **files, uint32_t nfiles, void *gf);
 
 // At start (ui_window_init): what the record has, its file opened to append to. A cut-off end (the process ended
 // in a write) is dropped, another build's layout starts a new record.
@@ -2833,12 +2860,14 @@ void vk_shader_record_init(void) {
     if (getenv("LARECOMP_NO_SHADER_RECORD")) return;
     mkdir("cache", 0755);
     struct stat sb;
-    if (stat(REC_MARKER, &sb) == 0) {  // (the process ended inside the last pre-load: don't do that again)
+    bool put_aside = stat(REC_MARKER, &sb) == 0;
+    if (put_aside) {  // (the process ended inside the last pre-load: don't do that again)
         LOG("[shader] the last shader pre-load didn't finish: its record is put aside (%s) and a new one starts\n",
             REC_BAD_PATH);
         plat_replace_file(REC_PATH, REC_BAD_PATH);
         remove(REC_MARKER);
     }
+    cs_rec_init(put_aside);
     size_t n;
     uint8_t *b = read_file(REC_PATH, &n);
     size_t good = b ? rec_parse(b, n, rec_note, NULL) : 0;
@@ -2987,9 +3016,9 @@ static const char shader_list_b64[] =
 #include "../shader_list.inc"
     ;
 #define LIST_MAGIC 0x4C535250u  // "PRSL"
-#define LIST_VERSION 1
+#define LIST_VERSION 2  // (2: compute programs after the pipelines - cs_size, ncs)
 #define LIST_DONE "cache/shader_list.done"
-typedef struct { uint32_t magic, version, key_size, prog_size, pipe_size, nfiles, nprogs, npipes; } ListHdr;
+typedef struct { uint32_t magic, version, key_size, prog_size, pipe_size, nfiles, nprogs, npipes, cs_size, ncs; } ListHdr;
 typedef struct { uint16_t file, kind; uint32_t outer_size; uint64_t outer_off; uint32_t inner_off, code_off; } ListLoc;
 static atomic_int seed_done, seed_total;  // (the start screen's progress: programs looked at / to look at)
 
@@ -3089,7 +3118,8 @@ static void shader_list_seed(void) {
     free(z), free(text);
     ListHdr lh;
     if (!b || n < sizeof lh || (memcpy(&lh, b, sizeof lh), lh.magic != LIST_MAGIC) || lh.version != LIST_VERSION ||
-        lh.key_size != sizeof(ShaderKey) || lh.prog_size != sizeof(RecProg) || lh.pipe_size != sizeof(RecPipe)) {
+        lh.key_size != sizeof(ShaderKey) || lh.prog_size != sizeof(RecProg) || lh.pipe_size != sizeof(RecPipe) ||
+        lh.cs_size != CS_REC_SIZE) {
         LOG("[shader] shipped shader list: not this build's layout - not used\n");
         free(b);
         return;
@@ -3221,6 +3251,7 @@ static void shader_list_seed(void) {
         if (has_twin) pipes_added += list_pipe_add(&twin);
         pthread_mutex_unlock(&rec_lock);
     }
+    if (at <= n) cs_list_seed(b + at, n - at, lh.ncs, files, lh.nfiles, gf);  // (then its compute programs)
     for (uint32_t i = 0; i < lh.nfiles; i++) free(files[i]);
     free(files), free(lp), free(b);
     game_files_close(gf);
@@ -3294,31 +3325,33 @@ static void *preload_thread(void *arg) {
     }
     free(seen.v);
     free(pp.pipes);
-    atomic_store(&pre_total, pre_n + npipes);
+    int ncs = cs_preload();  // (the compute programs: translated, their builds queued - before the graphics ones)
+    atomic_store(&pre_total, pre_n + npipes + ncs);
     atomic_store(&pre_published, true);
-    LOG("[shader] pre-loading %d programs, %d pipelines\n", pre_n, npipes);
+    LOG("[shader] pre-loading %d programs, %d pipelines, %d compute programs\n", pre_n, npipes, ncs);
     // translated here one by one (the translator isn't re-entrant), compiled and built on the workers
     for (int i = 0; i < pre_n; i++) {
         Prog *t = pre_all[i]->prog;
         translate_program(t);
         if (atomic_load(&t->state) == 2)  // (translation failed: no compile, its pipelines go too)
             for (int j = 0; j < pre_all[i]->npipes; j++) atomic_store(&pre_all[i]->pipes[j]->state, 2);
-        if (i % 16 == 0) atomic_store(&pre_done, preload_count());
+        if (i % 16 == 0) atomic_store(&pre_done, preload_count() + cs_preload_count(NULL));
     }
     uint64_t t1 = plat_now_ns();
     int d;
-    while ((d = preload_count()) < pre_n + npipes) {
+    while ((d = preload_count() + cs_preload_count(NULL)) < pre_n + npipes + ncs) {
         atomic_store(&pre_done, d);
         plat_sleep_until_ns(plat_now_ns() + 10000000);
     }
     atomic_store(&pre_done, d);
-    int bad_progs = 0, built = 0;
+    int bad_progs = 0, built = 0, cs_built = 0;
     for (int i = 0; i < pre_n; i++) {
         bad_progs += atomic_load(&pre_all[i]->prog->state) != 1;
         for (int j = 0; j < pre_all[i]->npipes; j++) built += atomic_load(&pre_all[i]->pipes[j]->state) == 1;
     }
-    LOG("[shader] pre-loaded in %.1f s (translated in %.1f s): %d programs (%d failed), %d of %d pipelines built\n",
-        (plat_now_ns() - t0) / 1e9, (t1 - t0) / 1e9, pre_n, bad_progs, built, npipes);
+    cs_preload_count(&cs_built);
+    LOG("[shader] pre-loaded in %.1f s (translated in %.1f s): %d programs (%d failed), %d of %d pipelines built, %d of "
+        "%d compute programs\n", (plat_now_ns() - t0) / 1e9, (t1 - t0) / 1e9, pre_n, bad_progs, built, npipes, cs_built, ncs);
     remove(REC_MARKER);
     atomic_store(&pre_running, false);
     atomic_store(&vk_save_soon, true);  // (device.c pc_saver: what it built into the pipeline cache's file)
@@ -4916,7 +4949,219 @@ static VkDescriptorSet stage_set(Prog *p, VkDescriptorSetLayout layout, uint32_t
 }
 
 // ================================================================== compute
-typedef struct { Prog p; ShaderInfo *si; VkPipeline pipe; uint32_t local[3]; bool said_skip; int waits; } CsProg;
+typedef struct CsIn CsIn;
+typedef struct { Prog p; ShaderInfo *si; VkPipeline pipe; uint32_t local[3]; bool said_skip; int waits; CsIn *in; uint64_t in_addr; } CsProg;
+
+// ---- compute programs recorded (cache/compute.bin) and pre-built
+// As the graphics programs' record (cache/shaders.bin, above): each compute program's inputs - its code as far as the
+// translator reads it (jump tables too), the key, the workgroup's size and shared memory - appended once it builds;
+// the pre-load translates and builds them all on the start screen, and compute_program takes the built one when the
+// game's has the same code and key. Until now a compute program was built the first time it ran, and TTYD's light
+// culling has variants met mid-game: one new as Grubba's scene began took 0.43 s, the arena nearly black meanwhile
+// (dispatch_compute now waits instead: a hitch). A file of its own: an older build stops reading shaders.bin at a record
+// type it doesn't know, and drops the rest. The shipped shader list adds the ones it names (cs_list_seed).
+#define CSREC_PATH "cache/compute.bin"
+#define CSREC_BAD_PATH "cache/compute.bad.bin"
+#define CSREC_MAGIC 0x31534352u  // "RCS1"
+#define CSREC_VERSION 1
+enum { REC_CS = 'C' };
+typedef struct { uint32_t magic, version, key_size, rec_size; } CsFileHdr;  // (then records: RecHdr, RecCs, code)
+struct CsIn { RecCs r; uint8_t *code; };  // (code: a copy)
+
+static uint64_t cs_ckey(const RecCs *r, const uint8_t *code) {  // (the inputs' hash: key, workgroup, code)
+    uint64_t h = hash_words(0x452821E638D01377ull, &r->key, sizeof r->key);
+    h = hash_words(h, r->local, sizeof r->local);
+    h = hash_words(h ^ r->smem, code, r->len);
+    return h ? h : 1;
+}
+
+static pthread_mutex_t cs_rec_lock = PTHREAD_MUTEX_INITIALIZER;
+static FILE *cs_rec_file;
+static U64Set cs_rec_set;  // the ckeys it has
+
+static bool cs_rec_valid(const RecHdr *h, const uint8_t *p) {
+    if (h->type != REC_CS || h->size < sizeof(RecCs)) return false;
+    RecCs r;
+    memcpy(&r, p, sizeof r);
+    if (!r.ckey || r.len < 16 || r.len > 0x90000 || sizeof r + r.len != h->size) return false;
+    return hash_words(hash_words(0, p, sizeof r), p + sizeof r, r.len) == h->sum;
+}
+
+typedef void (*CsRecFn)(void *ctx, const RecCs *r, const uint8_t *code);
+static size_t cs_rec_parse(const uint8_t *b, size_t n, CsRecFn fn, void *ctx) {  // (how much of it is good)
+    CsFileHdr fh;
+    if (n < sizeof fh) return 0;
+    memcpy(&fh, b, sizeof fh);
+    if (fh.magic != CSREC_MAGIC || fh.version != CSREC_VERSION || fh.key_size != sizeof(ShaderKey) || fh.rec_size != CS_REC_SIZE)
+        return 0;
+    size_t at = sizeof fh;
+    while (n - at >= sizeof(RecHdr)) {
+        RecHdr h;
+        memcpy(&h, b + at, sizeof h);
+        if (h.size > n - at - sizeof h || !cs_rec_valid(&h, b + at + sizeof h)) break;
+        RecCs r;
+        memcpy(&r, b + at + sizeof h, sizeof r);
+        if (fn) fn(ctx, &r, b + at + sizeof h + sizeof r);
+        at += sizeof h + h.size;
+    }
+    return at;
+}
+
+static void cs_rec_note(void *ctx, const RecCs *r, const uint8_t *code) { (void)ctx, (void)code; set_add(&cs_rec_set, r->ckey); }
+
+static void cs_rec_init(bool put_aside) {  // (vk_shader_record_init: the same start, the same rules)
+    if (put_aside) plat_replace_file(CSREC_PATH, CSREC_BAD_PATH);
+    size_t n;
+    uint8_t *b = read_file(CSREC_PATH, &n);
+    size_t good = b ? cs_rec_parse(b, n, cs_rec_note, NULL) : 0;
+    if (!good || good < n) {
+        if (n) LOG("[shader] compute record: %zu of its %zu bytes dropped (cut off, or another version's)\n", n - good, n);
+        FILE *f = fopen(CSREC_PATH ".tmp", "wb");
+        CsFileHdr fh = {CSREC_MAGIC, CSREC_VERSION, sizeof(ShaderKey), CS_REC_SIZE};
+        bool ok = f && (good ? fwrite(b, good, 1, f) : fwrite(&fh, sizeof fh, 1, f)) == 1;
+        if (f) ok = fclose(f) == 0 && ok;
+        if (!ok || !plat_replace_file(CSREC_PATH ".tmp", CSREC_PATH)) {
+            LOG("[shader] can't write %s: no compute record\n", CSREC_PATH);
+            free(b);
+            return;
+        }
+    }
+    free(b);
+    cs_rec_file = fopen(CSREC_PATH, "ab");
+    LOG("[shader] compute record: %zu programs\n", cs_rec_set.n);
+}
+
+static bool cs_rec_write(const RecCs *r, const uint8_t *code) {  // (once each; cs_rec_lock held)
+    if (!cs_rec_file || set_has(&cs_rec_set, r->ckey)) return false;
+    RecHdr h = {REC_CS, (uint32_t)(sizeof *r + r->len), hash_words(hash_words(0, r, sizeof *r), code, r->len)};
+    bool ok = fwrite(&h, sizeof h, 1, cs_rec_file) == 1 && fwrite(r, sizeof *r, 1, cs_rec_file) == 1 &&
+              fwrite(code, r->len, 1, cs_rec_file) == 1;
+    if (!ok || fflush(cs_rec_file)) {
+        LOG("[shader] can't write %s: the compute record stops here\n", CSREC_PATH);
+        fclose(cs_rec_file);
+        cs_rec_file = NULL;
+        return false;
+    }
+    set_add(&cs_rec_set, r->ckey);
+    return true;
+}
+
+// translated from code (the game's or a record's copy): as compute_program has always done it
+static void cs_translate(CsProg *cp, const uint8_t *code, size_t cmax, const ShaderKey *key, uint32_t smem) {
+    maxwell_gmem_base = HEAP_BASE;
+    maxwell_gmem_size = HEAP_MAX;
+    maxwell_gmem_window = gmem_windowed();
+    pthread_mutex_lock(&translate_lock);
+    maxwell_smem_size = smem;
+    cp->si = maxwell_translate(code, cmax, STAGE_COMPUTE, key);
+    pthread_mutex_unlock(&translate_lock);
+    cp->p.vi = cp->si;
+}
+
+static void build_compute(void *arg);
+
+// the pre-load's compute programs (cs_preload; fixed once published but for their states)
+typedef struct { RecCs r; uint8_t *code; CsProg *cp; } CsPre;
+static CsPre *cs_pre;
+static int cs_pre_n, cs_pre_cap;
+static atomic_bool cs_pre_published;
+
+static void cs_pre_note(void *ctx, const RecCs *r, const uint8_t *code) {
+    (void)ctx;
+    for (int i = 0; i < cs_pre_n; i++) if (cs_pre[i].r.ckey == r->ckey) return;  // (recorded twice: two processes)
+    if (cs_pre_n == cs_pre_cap) cs_pre = realloc(cs_pre, (cs_pre_cap = cs_pre_cap ? cs_pre_cap * 2 : 64) * sizeof *cs_pre);
+    CsPre *e = &cs_pre[cs_pre_n++];
+    e->r = *r;
+    e->code = malloc(r->len);  // (aligned for the translator's 64-bit reads)
+    memcpy(e->code, code, r->len);
+    e->cp = calloc(1, sizeof *e->cp);
+}
+
+static int cs_preload(void) {  // (preload_thread: each recorded compute program translated, its build queued)
+    size_t n;
+    pthread_mutex_lock(&cs_rec_lock);
+    if (cs_rec_file) fflush(cs_rec_file);
+    uint8_t *b = read_file(CSREC_PATH, &n);
+    pthread_mutex_unlock(&cs_rec_lock);
+    if (b) cs_rec_parse(b, n, cs_pre_note, NULL);
+    free(b);
+    for (int i = 0; i < cs_pre_n; i++) {
+        CsPre *e = &cs_pre[i];
+        cs_translate(e->cp, e->code, e->r.len, &e->r.key, e->r.smem);
+        memcpy(e->cp->local, e->r.local, sizeof e->cp->local);
+        if (e->cp->si->msl) run_job(build_compute, e->cp);
+        else atomic_store(&e->cp->p.state, 2);
+    }
+    atomic_store(&cs_pre_published, true);
+    return cs_pre_n;
+}
+
+static int cs_preload_count(int *built) {  // (finished, or built when asked)
+    int d = 0, ok = 0;
+    for (int i = 0; i < cs_pre_n; i++) {
+        int st_ = atomic_load(&cs_pre[i].cp->p.state);
+        d += st_ != 0, ok += st_ == 1;
+    }
+    if (built) *built = ok;
+    return d;
+}
+
+// the pre-loaded program with these inputs (one still building too: the dispatch waits for it)
+static CsProg *cs_pre_find(const RecCs *r, const uint8_t *code) {
+    if (!r->ckey || !atomic_load(&cs_pre_published)) return NULL;
+    for (int i = 0; i < cs_pre_n; i++) {
+        CsPre *e = &cs_pre[i];
+        if (e->r.ckey == r->ckey && e->r.len == r->len && e->r.smem == r->smem &&
+            !memcmp(e->r.local, r->local, sizeof r->local) && !memcmp(&e->r.key, &r->key, sizeof r->key) &&
+            !memcmp(e->code, code, r->len) && atomic_load(&e->cp->p.state) != 2)
+            return e->cp;
+    }
+    return NULL;
+}
+
+// The shipped list's compute section (shader_list_seed, after its pipelines): ncs x {RecCs, ListLoc}. Each one this
+// player's record doesn't have: its code from the game's files (one archive unpacked at a time), checked against its
+// ckey, into the record - the pre-load then builds it.
+static void cs_list_seed(const uint8_t *b, size_t n, uint32_t ncs, char **files, uint32_t nfiles, void *gfv) {
+    GameFiles *gf = gfv;
+    size_t each = sizeof(RecCs) + sizeof(ListLoc);
+    int added = 0, had = 0, missing = 0;
+    uint8_t *data = NULL;
+    size_t data_n = 0;
+    int data_file = -1, data_kind = -1;
+    for (uint32_t i = 0; i < ncs && (size_t)(i + 1) * each <= n; i++) {
+        RecCs r;
+        ListLoc L;
+        memcpy(&r, b + i * each, sizeof r);
+        memcpy(&L, b + i * each + sizeof r, sizeof L);
+        pthread_mutex_lock(&cs_rec_lock);
+        bool have = set_has(&cs_rec_set, r.ckey);
+        pthread_mutex_unlock(&cs_rec_lock);
+        if (have) { had++; continue; }
+        if (L.file >= nfiles || (L.kind != 0 && L.kind != 2)) { missing++; continue; }
+        if (data_file != L.file || data_kind != L.kind) {  // (TTYD's: kind 2, a .bfsha.zst whole)
+            free(data);
+            data = NULL, data_n = 0, data_file = L.file, data_kind = L.kind;
+            int64_t fsz = game_files_size(gf, files[L.file]);
+            uint8_t *raw = fsz > 0x20 ? malloc((size_t)fsz) : NULL;
+            if (raw && game_files_read(gf, files[L.file], 0, raw, (uint64_t)fsz)) {
+                if (L.kind == 2) data = zstd_whole(raw, (size_t)fsz, &data_n), free(raw);
+                else data = raw, data_n = (size_t)fsz;
+            } else free(raw);
+        }
+        if (!data || L.code_off > data_n || r.len > data_n - L.code_off) { missing++; continue; }
+        uint8_t *code = malloc(r.len);
+        memcpy(code, data + L.code_off, r.len);
+        if (cs_ckey(&r, code) == r.ckey) {
+            pthread_mutex_lock(&cs_rec_lock);
+            added += cs_rec_write(&r, code);
+            pthread_mutex_unlock(&cs_rec_lock);
+        } else missing++;
+        free(code);
+    }
+    free(data);
+    LOG("[shader] shipped shader list: %d compute programs added (%d recorded already, %d not found)\n", added, had, missing);
+}
 
 static void build_compute(void *arg) {
     CsProg *cp = arg;
@@ -4935,12 +5180,22 @@ static void build_compute(void *arg) {
                                                 .pSpecializationInfo = &spec},
                                       .layout = cp->p.layout};
     uint64_t t0 = SDL_GetTicksNS();
+    static int slow_ms = -1;  // (test) LARECOMP_SLOW_CS_MS=<ms>: each compute build that much longer (dispatch_compute's wait)
+    if (slow_ms < 0) slow_ms = getenv("LARECOMP_SLOW_CS_MS") ? atoi(getenv("LARECOMP_SLOW_CS_MS")) : 0;
+    if (slow_ms > 0) plat_sleep_until_ns(plat_now_ns() + (uint64_t)slow_ms * 1000000);
     VkResult r = vkCreateComputePipelines(g_vk.dev, g_vk.pcache, 1, &ci, NULL, &cp->pipe);
     atomic_fetch_add(&stat_compiles, 1);
+    if (cp->in) {  // (a new one: into the record once it builds)
+        pthread_mutex_lock(&cs_rec_lock);
+        if (r == VK_SUCCESS) cs_rec_write(&cp->in->r, cp->in->code);
+        pthread_mutex_unlock(&cs_rec_lock);
+        free(cp->in->code), free(cp->in), cp->in = NULL;
+    }
     atomic_store(&cp->p.state, r == VK_SUCCESS ? 1 : 2);
     if (r != VK_SUCCESS) LOG("[compute] pipeline failed: %d\n", r);
     double ms = (SDL_GetTicksNS() - t0) / 1e6;
-    if (ms > 200) LOG("[compute] slow pipeline build: %.2f s\n", ms / 1e3);
+    if (ms > 200 && cp->in_addr) LOG("[compute] slow pipeline build: %.2f s (code %llx)\n", ms / 1e3, (unsigned long long)cp->in_addr);
+    else if (ms > 200) LOG("[compute] slow pipeline build: %.2f s (pre-load)\n", ms / 1e3);
 }
 
 // compute programs by their code's address and contents (as get_program's: issue #26); full, the oldest goes
@@ -4953,25 +5208,51 @@ static CsProg *compute_program(NvnProgram *np) {
     struct CsEnt *tab = g_cs_tab;
     int n = g_cs_n;
     for (int i = 0; i < n; i++) if (tab[i].addr == ss->code_addr && tab[i].hash == ss->code_hash) return tab[i].cp;
-    CsProg *cp = calloc(1, sizeof *cp);
     int e = n < 256 ? n : g_cs_next++ % 256;  // (a replaced one stays alive: dispatches recorded may use it)
-    tab[e].addr = ss->code_addr, tab[e].hash = ss->code_hash, tab[e].cp = cp;
-    if (n < 256) g_cs_n = n + 1;
-    maxwell_gmem_base = HEAP_BASE;
-    maxwell_gmem_size = HEAP_MAX;
-    maxwell_gmem_window = gmem_windowed();
     ShaderKey k = {0}, kj;
     k.glsl = 1;
     // its BRX jump tables read as a graphics stage's are (with_jump_tables): TTYD's light culling (Glitz Pit) has one,
     // and with every instruction a case (850 of them, two barriers among them) the driver took 25 s to build it -
     // its dispatches skipped meanwhile, and the room nearly black
     const ShaderKey *kp = with_jump_tables(&kj, &k, np, 5, STAGE_COMPUTE);
-    pthread_mutex_lock(&translate_lock);
-    // the workgroup's shared memory in bytes (NVN control section word 0x754)
-    maxwell_smem_size = ss->control ? *(const uint32_t *)(ss->control + 0x754) : 0;
-    cp->si = maxwell_translate((const uint8_t *)(uintptr_t)ss->code_addr, ss->const_offset ? ss->const_offset : 0x10000, STAGE_COMPUTE, kp);
-    pthread_mutex_unlock(&translate_lock);
-    cp->p.vi = cp->si;
+    // its inputs (as the record keeps them): the code as far as the translator reads it, the key, the workgroup's size
+    // (NVN control section words 0x748..) and shared memory in bytes (0x754)
+    const uint8_t *code = (const uint8_t *)(uintptr_t)ss->code_addr;
+    size_t cmax = ss->const_offset ? ss->const_offset : 0x10000;
+    RecCs in = {0};
+    in.key = *kp;
+    for (int i = 0; i < 3; i++) {
+        in.local[i] = ss->control ? *(const uint32_t *)(ss->control + 0x748 + 4 * i) : 1;
+        if (!in.local[i]) in.local[i] = 1;
+    }
+    in.smem = ss->control ? *(const uint32_t *)(ss->control + 0x754) : 0;
+    size_t len = maxwell_code_size(code, cmax, STAGE_COMPUTE, kp);
+    in.len = len >= 16 && len <= 0x90000 ? (uint32_t)len : 0;
+    in.ckey = in.len ? cs_ckey(&in, code) : 0;
+    CsProg *cp = cs_pre_find(&in, code);  // (pre-loaded: that one)
+    if (cp) {
+        tab[e].addr = ss->code_addr, tab[e].hash = ss->code_hash, tab[e].cp = cp;
+        if (n < 256) g_cs_n = n + 1;
+        static int nlog;
+        if (nlog++ < 20) LOG("[compute] %llx: pre-loaded\n", (unsigned long long)ss->code_addr);
+        return cp;
+    }
+    cp = calloc(1, sizeof *cp);
+    cp->in_addr = ss->code_addr;
+    tab[e].addr = ss->code_addr, tab[e].hash = ss->code_hash, tab[e].cp = cp;
+    if (n < 256) g_cs_n = n + 1;
+    cs_translate(cp, code, cmax, kp, in.smem);
+    if (in.ckey && cp->si->msl) {  // (new to the record: its inputs kept till it builds - build_compute writes them)
+        pthread_mutex_lock(&cs_rec_lock);
+        bool want = cs_rec_file && !set_has(&cs_rec_set, in.ckey);
+        pthread_mutex_unlock(&cs_rec_lock);
+        if (want) {
+            cp->in = malloc(sizeof *cp->in);
+            cp->in->r = in;
+            cp->in->code = malloc(in.len);
+            memcpy(cp->in->code, code, in.len);
+        }
+    }
     if (!cp->si->msl) {
         LOG("[compute] translate failed: %s (code %llx)\n", cp->si->error, (unsigned long long)ss->code_addr);
         if (getenv("LARECOMP_DUMP_CS")) {  // (debug) the code and control section as the game gave them
@@ -4987,19 +5268,32 @@ static CsProg *compute_program(NvnProgram *np) {
         atomic_store(&cp->p.state, 2);
         return cp;
     }
-    for (int i = 0; i < 3; i++) {
-        cp->local[i] = ss->control ? *(const uint32_t *)(ss->control + 0x748 + 4 * i) : 1;
-        if (!cp->local[i]) cp->local[i] = 1;
-    }
+    memcpy(cp->local, in.local, sizeof cp->local);
     save_glsl(cp->si->msl, ss->code_addr, "cs");
     run_job(build_compute, cp);
     return cp;
 }
 
+static bool wait_built(_Atomic int *state, void *job);
+
 static void dispatch_compute(uint32_t gx, uint32_t gy, uint32_t gz) {
     snap_reason = "compute"; snapshots_invalidate(NULL);
     if (!st.program || !gx || !gy || !gz) return;
     CsProg *cp = compute_program(st.program);
+    // A compute shader still being built is waited for, not skipped: what it makes is data the frame's later passes
+    // read. TTYD's light culling has variants; one first used as Grubba's scene began took 0.43 s to build, its
+    // dispatches were skipped meanwhile and the arena went nearly black for half a second (user's Steam clip,
+    // 2026-12-02; Eden stays lit). Now a hitch the first time, once per install (the pipeline cache keeps it);
+    // skipped only if the build fails or takes over 5 s (wait_built). (test) LARECOMP_CS_NO_WAIT=1: skipped as before.
+    static int no_wait = -1;
+    if (no_wait < 0) no_wait = getenv("LARECOMP_CS_NO_WAIT") != NULL;
+    if (cp && !no_wait && atomic_load(&cp->p.state) == 0) {
+        uint64_t w0 = plat_now_ns();
+        wait_built(&cp->p.state, cp);
+        double ms = (plat_now_ns() - w0) / 1e6;
+        if (ms > 30) LOG("[compute] waited %.0f ms for %llx's build (first use)\n", ms,
+                         (unsigned long long)st.program->stages[5].code_addr);
+    }
     if (cp && atomic_load(&cp->p.state) != 1 && !cp->said_skip &&
         (atomic_load(&cp->p.state) == 2 || ++cp->waits == 300)) {  // (once: why its dispatches don't run)
         cp->said_skip = true;
