@@ -335,6 +335,17 @@ uint64_t game_player(void) { return 0; }
 // widened (rt_cam_aspect) and the game's 2D boxed into the 16:9 middle (exec.c ui_boxed). Original: 16:9 with bars.
 bool widescreen_allowed(void) { return g_settings.aspect == ASPECT_UNLOCKED; }
 
+// The game's 2D with the wider picture: stretched with it to the window, as Fl4sh's ultrawide mods have it on an
+// emulator - the HUD, menus, text and speech bubbles included (exec.c ui_boxed). Boxing them into the middle 16:9
+// instead put some of the game's 3D effects there too: a second Save Block beside it, a guard as a dark ghost, the
+// wall lamps' light cut off at the box's sides (user, 2026-12-02, after the Ultrawide mod setting became the way the
+// port widens; with the mod on, which the user played with, nothing was boxed). (test) LARECOMP_UI_BOX=1: boxed.
+bool ui_stretched(void) {
+    static int box = -1;
+    if (box < 0) box = getenv("LARECOMP_UI_BOX") != NULL;
+    return !box && widescreen_allowed();
+}
+
 void game_hooks_init(void) {  // (each boot, after dispatch_init)
     extern void motion_hooks_init(void);  // runtime/hle/motion.c
     motion_hooks_init();
@@ -403,6 +414,9 @@ static bool is_pic(uint32_t bits) {  // (a shape rt_pic_aspect handed out: a cam
     return false;
 }
 uint32_t rt_pic_aspect(void) {
+    static int keep = -1;  // (test) LARECOMP_PIC_16_9=1: the game's 16:9 there, as before 2026-12-02 (v0.0.1x)
+    if (keep < 0) keep = getenv("LARECOMP_PIC_16_9") != NULL;
+    if (keep) return 0x3FE38E39u;
     uint32_t bits = pic_aspect(NULL);
     if (bits != 0x3FE38E39u && !is_pic(bits)) {  // (each new shape, once: kept for the cameras made with it)
         int n = atomic_load(&g_pic_n);
@@ -530,7 +544,7 @@ static _Thread_local uint64_t g_proj_cam;  // (the camera of the projection runn
 
 void rt_proj_out(uint64_t cam, uint64_t ret, uint64_t out_addr) {
     double k = g_cam_k;
-    if (k == 1.0) return;
+    if (k == 1.0 || ui_stretched()) return;  // (the UI stretched with the picture: already over the characters)
     uint64_t lr = ret - 0x7000000000ull;
     size_t lo = 0, hi = sizeof proj_ui_callers / sizeof proj_ui_callers[0];
     while (lo < hi) {

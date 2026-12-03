@@ -5472,6 +5472,8 @@ static bool ui_boxed(Prog *pr, CmdRec *r, bool indexed) {
         if (ui_draw_extent(pr, r, indexed, e))
             LOG("[draw]   extent: x %.1f .. %.1f, y %.1f .. %.1f\n", e[0], e[1], e[2], e[3]);
     }
+    extern bool ui_stretched(void);  // (the 2D stretched with the wider picture, as on an emulator: runtime/hle/game.c)
+    if (ui_stretched()) return false;
     // Depth-only draws into a presented image's depth buffer: boxed as the draws that then test against them are. TTYD
     // draws its stage curtain (as a file starts and the curtain opens) into the depth buffer first, then in color with
     // an EQUAL test: boxed color over depth stretched across the window, the depths met only down the middle - at 21:9
