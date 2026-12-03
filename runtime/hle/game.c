@@ -94,7 +94,8 @@ int game_frame_rate(void) {
 // instructions in the game's code beside the game's own, and the game runs the mod's while this says so - checked
 // each time, so a setting applies at once. The ids are patches.py's MOD_*.
 enum { MOD_FPS60 = 1, MOD_LOD, MOD_LIGHT, MOD_TEXT, MOD_NO_COLOR_FILTER, MOD_NO_SHARPEN, MOD_SUPERGUARD, MOD_FPS_FREE,
-       MOD_N };
+       MOD_RES, MOD_RES4K, MOD_RES720, MOD_RES1440, MOD_RES3440, MOD_RES8K, MOD_UW_16_10, MOD_UW_20_9, MOD_UW_21_9,
+       MOD_UW_32_9, MOD_N };
 // The instructions those mods put in the game's code (as tools/patches.py VARIANTS has them): a mod folder in mods/
 // whose code patches are all among these turns their mods on (runtime/mods.c mods_code_mask) - Lighting Fix V3 only
 // that way, as it needs its own lamp files too (its code alone took the light off Glitz Pit's hallway walls).
@@ -105,11 +106,25 @@ static const struct { uint64_t addr; uint32_t word; int id; } known_patches[] = 
     {0x70002967c8, 0x1e211000, MOD_TEXT}, {0x7000299ed4, 0x52800020, MOD_TEXT},
     {0x700032d74c, 0xd503201f, MOD_NO_COLOR_FILTER}, {0x7000385084, 0x528000a3, MOD_NO_SHARPEN},
     {0x700072472c, 0x528000b4, MOD_SUPERGUARD},
+    {0x700030eecc, 0x52808709, MOD_RES}, {0x700030eed0, 0x5280f008, MOD_RES}, {0x700030f044, 0x52808709, MOD_RES},
+    {0x700030f048, 0x5280f008, MOD_RES}, {0x700030ee84, 0x5280f009, MOD_RES}, {0x700030ee90, 0x5280870a, MOD_RES},
+    {0x700030ef80, 0x5280f009, MOD_RES}, {0x700030ef8c, 0x5280870a, MOD_RES}, {0x700030ede0, 0x52805a09, MOD_RES},
+    {0x700030ede4, 0x5280a008, MOD_RES}, {0x700030f080, 0x52805a09, MOD_RES}, {0x700030f084, 0x5280a008, MOD_RES},
+    {0x700030ed98, 0x5280a009, MOD_RES}, {0x700030eda4, 0x52805a0a, MOD_RES}, {0x700030effc, 0x5280a009, MOD_RES},
+    {0x700030f008, 0x52805a0a, MOD_RES},
 };
 int rt_known_patch(uint64_t addr, uint32_t word) {
     for (unsigned i = 0; i < sizeof known_patches / sizeof known_patches[0]; i++)
-        if (known_patches[i].addr == addr) return known_patches[i].word == word ? known_patches[i].id : 0;
+        if (known_patches[i].addr == addr && known_patches[i].word == word) return known_patches[i].id;
     return 0;
+}
+
+// The game's own resolution (Video: Game resolution, GAME_RES_*) as this run started: the game sizes its targets once,
+// and a change halfway would mix sizes - the setting applies from the next start
+int game_resolution(void) {
+    static int at_start = -1;
+    if (at_start < 0) at_start = g_settings.mod_res;
+    return at_start;
 }
 
 int rt_mod(int id) {
@@ -125,13 +140,26 @@ int rt_mod(int id) {
     case MOD_NO_COLOR_FILTER: on = !g_settings.color_filter; break;
     case MOD_NO_SHARPEN: on = !g_settings.sharpening; break;
     case MOD_SUPERGUARD: on = g_settings.easy_superguard; break;
+    case MOD_RES: on = game_resolution() == GAME_RES_1080; break;
+    case MOD_RES4K: on = game_resolution() == GAME_RES_4K; break;
+    case MOD_RES720: on = game_resolution() == GAME_RES_720; break;
+    case MOD_RES1440: on = game_resolution() == GAME_RES_1440; break;
+    case MOD_RES3440: on = game_resolution() == GAME_RES_3440; break;
+    case MOD_RES8K: on = game_resolution() == GAME_RES_8K; break;
+    case MOD_UW_16_10: on = g_settings.mod_ultrawide == UW_16_10; break;
+    case MOD_UW_20_9: on = g_settings.mod_ultrawide == UW_20_9; break;
+    case MOD_UW_21_9: on = g_settings.mod_ultrawide == UW_21_9; break;
+    case MOD_UW_32_9: on = g_settings.mod_ultrawide == UW_32_9; break;
     default: return 0;
     }
     if (mods_code_mask() & (1u << id)) on = 1;  // (a mod folder's code patches)
     if (!(seen & (1 << id))) {
         static const char *const names[MOD_N] = {"", "60 FPS", "level of detail", "lighting fix", "faster text",
                                                  "color filter off", "sharpening off", "easy Superguard",
-                                                 "frame step as measured (above 60 FPS)"};
+                                                 "frame step as measured (above 60 FPS)", "1920x1080",
+                                                 "3840x2160", "1280x720", "2560x1440", "3440x1440", "7680x4320",
+                                                 "16:10 ultrawide", "20:9 ultrawide", "21:9 ultrawide",
+                                                 "32:9 ultrawide"};
         seen |= 1 << id;
         LOG("[mods] built-in %s: the game's code reached, %s\n", names[id], on ? "on" : "off");
     }
@@ -312,7 +340,12 @@ uint64_t game_player(void) { return 0; }
 // would be stretched. LARECOMP_NO_WIDE=1 keeps 16:9 then too.
 // The picture as wide as the window (Video tab "Aspect ratio": Unlocked, the default): the 3D camera's projection is
 // widened (rt_cam_aspect) and the game's 2D boxed into the 16:9 middle (exec.c ui_boxed). Original: 16:9 with bars.
-bool widescreen_allowed(void) { return g_settings.aspect == ASPECT_UNLOCKED; }
+// With one of Fl4sh's ultrawide mods the game's own cameras have the wider aspect, and the picture is stretched to the
+// window as the emulators he made them for do ("stretch to window"): the render targets take the window's shape, the
+// 2D goes with them (not boxed: the speech bubbles the game places from those cameras stay over the characters), and
+// a camera still at 16:9 is widened as with Unlocked.
+bool fl4sh_ultrawide(void) { return g_settings.mod_ultrawide != UW_OFF; }
+bool widescreen_allowed(void) { return g_settings.aspect == ASPECT_UNLOCKED || fl4sh_ultrawide(); }
 
 void game_hooks_init(void) {  // (each boot, after dispatch_init)
     extern void motion_hooks_init(void);  // runtime/hle/motion.c

@@ -37,6 +37,8 @@ Settings g_settings = {
     .frame_rate = 30,
     .color_filter = true,
     .sharpening = true,
+    .mod_res = GAME_RES_SWITCH,
+    .mod_ultrawide = UW_OFF,
     .vsync = true,
     .vsync_mode = VSYNC_MAILBOX,
     .hint_on_l3 = true,
@@ -239,6 +241,9 @@ void settings_load(void) {
             g_settings.frame_rate = r == 90 || r == 120 || r == 0 ? 60 : 30;
         }
         else if (!strcmp(key, "mod_lod")) g_settings.mod_lod = atoi(val) != 0;
+        else if (!strcmp(key, "mod_res"))  // (8K not yet: the game stops in the Glitz Pit - menu.mm)
+            g_settings.mod_res = atoi(val) >= 0 && atoi(val) < GAME_RES_N && atoi(val) != GAME_RES_8K ? atoi(val) : 0;
+        else if (!strcmp(key, "mod_ultrawide")) g_settings.mod_ultrawide = atoi(val) >= 0 && atoi(val) < UW_N ? atoi(val) : 0;
         else if (!strcmp(key, "mod_light_fix")) g_settings.mod_light_fix = atoi(val) != 0;
         else if (!strcmp(key, "color_filter")) g_settings.color_filter = atoi(val) != 0;
         else if (!strcmp(key, "sharpening")) g_settings.sharpening = atoi(val) != 0;
@@ -428,6 +433,8 @@ static void write_settings(void *o) {
     put(o, "movie_audio = %d\n", g_settings.movie_audio);
     put(o, "show_fps = %d\n", g_settings.show_fps);
     put(o, "game_fps = %d\n", g_settings.frame_rate);
+    put(o, "mod_res = %d\n", g_settings.mod_res);
+    put(o, "mod_ultrawide = %d\n", g_settings.mod_ultrawide);
     put(o, "mod_lod = %d\nmod_light_fix = %d\ncolor_filter = %d\nsharpening = %d\n", g_settings.mod_lod,
         g_settings.mod_light_fix, g_settings.color_filter, g_settings.sharpening);
     put(o, "fast_text = %d\neasy_superguard = %d\ncheat_999 = %d\n", g_settings.fast_text, g_settings.easy_superguard,

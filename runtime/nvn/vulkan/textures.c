@@ -189,13 +189,18 @@ uint64_t renderer_present_count(void);
 // 480 wide: the 1600x900 frame's 400x225 to 50x28): its glow (bloom) and exposure chains, whose blurs step a texel
 // of the game's size at a time. Scaled, each step skipped texels, so a small bright light's glow broke into a grid
 // of copies (a player's report, 2026-11-13: the frigate's strings of lights at 2160p); at the game's size they're
-// what the Switch draws. (test) LARECOMP_SCALE_SMALL=1: scaled as before.
+// what the Switch draws. (test) LARECOMP_SCALE_SMALL=1: scaled as before. With a game resolution of Fl4sh's
+// (runtime/hle/game.c game_resolution) the quarter size is a quarter of his 3D width: those stay too.
 static bool tex_scalable(const NvnTexture *t) {
     if (getenv("LARECOMP_NO_SCALE")) return false;
     if (t->target != 1 || t->samples > 1 || !(t->flags & 8) || t->width < 32 || t->height < 16) return false;
     static int small = -1;
     if (small < 0) small = getenv("LARECOMP_SCALE_SMALL") != NULL;
-    if (t->width < 480 && !small) return false;
+    extern int game_resolution(void);
+    int gr = game_resolution();
+    int quarter = gr == GAME_RES_720 ? 320 : gr == GAME_RES_1080 ? 480 : gr == GAME_RES_1440 ? 640 :
+                  gr == GAME_RES_3440 ? 860 : gr == GAME_RES_4K ? 960 : gr == GAME_RES_8K ? 1920 : 479;
+    if (t->width <= (uint32_t)quarter && !small) return false;
     float a = (float)t->width / (float)t->height;
     return a > 1.74f && a < 1.81f;
 }
