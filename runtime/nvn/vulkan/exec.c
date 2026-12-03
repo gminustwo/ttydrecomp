@@ -5330,9 +5330,9 @@ static void dispatch_compute(uint32_t gx, uint32_t gy, uint32_t gz) {
     }
     if (!cp || atomic_load(&cp->p.state) != 1) SKIP(SKIP_CS);
     {   // LARECOMP_SKIP_CS=<code address hex> (debug): skip that compute shader's dispatches, to see what it does
-        static uint64_t skip = ~0ull;
-        if (skip == ~0ull) { const char *e = getenv("LARECOMP_SKIP_CS"); skip = e ? strtoull(e, NULL, 16) : 0; }
-        if (skip && st.program->stages[5].code_addr == skip) SKIP(SKIP_LIST);
+        static uint64_t skip = ~0ull;  // (=all: every dispatch)
+        if (skip == ~0ull) { const char *e = getenv("LARECOMP_SKIP_CS"); skip = e ? (!strcmp(e, "all") ? 1 : strtoull(e, NULL, 16)) : 0; }
+        if (skip && (skip == 1 || st.program->stages[5].code_addr == skip)) SKIP(SKIP_LIST);
     }
     if (cp->si->uses_gmem && getenv("LARECOMP_LOG_CS_SBUF")) {  // (debug) the storage buffers bound to gmem dispatches
         static uint64_t seen_cs[16];
@@ -6151,6 +6151,21 @@ static uint64_t prof_tp_;
 static void draw_(CmdRec *r, bool indexed) {
     if (prof) prof_tp_ = SDL_GetTicksNS();
     if (!st.program) SKIP(SKIP_NOPROG);
+    {   // (debug) LARECOMP_SKIP_FS=<fragment code address>[,...]: those draws left out (which draw makes what)
+        static uint64_t skip_fs[8];
+        static int nskip = -1;
+        if (nskip < 0) {
+            nskip = 0;
+            const char *e = getenv("LARECOMP_SKIP_FS");
+            while (e && *e && nskip < 8) {
+                char *end;
+                skip_fs[nskip++] = strtoull(e, &end, 16);
+                e = *end == ',' ? end + 1 : "";
+            }
+        }
+        for (int i = 0; i < nskip; i++)
+            if (st.program->stages[1].code_addr == skip_fs[i]) return;
+    }
     ShaderKey vkey = {0}, fkey = {0};
     vkey.glsl = fkey.glsl = 1;
     vkey.flip_y = fkey.flip_y = nvn_window_origin() == 0;
@@ -6812,6 +6827,9 @@ static void debug_draw(Prog *pr, CmdRec *r, bool indexed) {
     LOG(" | vp %.0f %.0f %.0f %.0f | attrs %#x blend %#x ds %02x%02x%02x poly %02x%02x chmask %08x%s\n", st.viewport[0][0], st.viewport[0][1],
         st.viewport[0][2], st.viewport[0][3], pr->vi->attr_mask, st.color_state[0], st.ds[0], st.ds[1], st.ds[2], st.poly[0], st.poly[1],
         st.channel_mask, st.raster_discard ? " RASTERIZER-DISCARD" : "");
+    if (st.ds[3])  // stencil test: compare (front | back << 4), ops, reference / compare mask / write mask per face
+        LOG("[draw]   stencil: cmp %02x ops %02x%02x%02x | ref %u/%u mask %#x/%#x write %#x/%#x\n", st.ds[4], st.ds[5], st.ds[6],
+            st.ds[7], st.stencil_ref[0], st.stencil_ref[1], st.stencil_vmask[0], st.stencil_vmask[1], st.stencil_mask[0], st.stencil_mask[1]);
     if (st.color_state[0] & 1) {  // blending on target 0: its state (target, src/dst color, src/dst alpha, eq color/alpha, advanced)
         const uint8_t *bl = st.blend[0];
         LOG("[draw]   blend0: %u | c %u %u a %u %u | eq %u %u | adv %u\n", bl[0], bl[1], bl[2], bl[3], bl[4], bl[5], bl[6], bl[7]);
