@@ -4815,7 +4815,25 @@ static void texture_info_elem(int stage, const ShaderTexture *st_, uint32_t elem
                 }
         }
     }
-    if (h && st.spool && tsc < (uint32_t)st.spool->count) smp = vk_sampler(&((NvnSamplerDesc *)st.spool->entries)[tsc]);
+    if (h && st.spool && tsc < (uint32_t)st.spool->count) {
+        NvnSamplerDesc *sd = &((NvnSamplerDesc *)st.spool->entries)[tsc];
+        // A slot the shader samples only at levels it gives (textureLod; translate.c glsl_sample) takes the sampler
+        // without its LOD bias: Vulkan adds a sampler's bias to a given level too, the Switch to the levels it picks
+        // itself. Fl4sh's Level of Detail mod biases the game's samplers by -15 (always the sharpest level), and the
+        // glossy floors' reflections of the paper characters - a blur level that grows with the distance from them
+        // (the background's fs 745a7eeb00) - came out at level 0: a sharp, orange copy of Mario under him, flickering
+        // as he walked (user's Steam clip, 2026-12-02; Eden shows none). (test) LARECOMP_KEEP_LOD_BIAS=1: as before.
+        static int keep = -1;
+        if (keep < 0) keep = getenv("LARECOMP_KEEP_LOD_BIAS") != NULL;
+        if (!keep && st_->lod_uses == 2 && sd->lod_bias != 0.0f) {
+            NvnSamplerDesc d = *sd;
+            d.lod_bias = 0.0f;
+            d.backend = NULL;  // (its own sampler: vk_sampler keeps one per settings)
+            smp = vk_sampler(&d);
+        } else {
+            smp = vk_sampler(sd);
+        }
+    }
     if (!view) view = vk_dummy_view(st_->type);
     if (!smp) smp = vk_default_sampler(true);
     *out = (VkDescriptorImageInfo){smp, view, VK_IMAGE_LAYOUT_GENERAL};

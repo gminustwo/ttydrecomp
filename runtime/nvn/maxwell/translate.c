@@ -750,6 +750,7 @@ static const char *alayer(Ctx *c, const char *r, int slot, char *buf) {
 static void glsl_sample(Ctx *c, char *out, int slot, const char *const *co, const char *layer, const char *dref,
                         int lod_kind, const char *lod, const char *off) {
     if (c->fail) { strcpy(out, "vec4(0.0f)"); return; }  // e.g. a type conflict: tex[slot] is not this lookup's type
+    c->info->tex[slot].lod_uses |= lod_kind == 1 ? 2 : 1;  // (the lookup's own kind: exec.c texture_info_elem)
     const ShaderTexture *t = &c->info->tex[slot];
     int type = t->type;
     bool cube = type == TEXTYPE_CUBE || type == TEXTYPE_CUBE_ARRAY;

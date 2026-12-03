@@ -90,6 +90,9 @@ typedef struct {
     bool ind;
     uint8_t ind_sbuf, ind_shift;
     int32_t ind_add;
+    // (GLSL) how its lookups pick a mip level: 1 the hardware's (from the derivatives, a bias added), 2 one the shader
+    // gives (textureLod) - a slot with only those takes its sampler without the LOD bias (exec.c texture_info_elem)
+    uint8_t lod_uses;
 } ShaderTexture;
 
 typedef struct {
