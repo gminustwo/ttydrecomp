@@ -57,6 +57,7 @@ typedef struct {
     bool occlusion_precise;  // occlusion queries count samples (occlusionQueryPrecise), not just any-passed
     bool geometry;  // geometry shaders (geometryShader): programs with one are translated with it (else exec.c gs_emul)
     bool logic_op;  // logical operations in color blending (logicOp): the game's ColorState logic op (exec.c)
+    bool depth_bounds;  // the depth bounds test (depthBounds), set per draw (extended dynamic state): nvnCommandBufferSetDepthBounds
     bool clip_distance;  // gl_ClipDistance (shaderClipDistance): vertex shaders' clip distances kept (maxwell_clip_distances)
     bool radv_rdna3;  // Mesa's RADV on an RDNA 3 GPU (GFX11: NAVI3x, the 7x0M APUs): exec.c leaves out the map's FXAA pass
     // Vulkan 1.1 / 1.2 drivers (compat.c): the version the device is used at, and which of the 1.2 / 1.3 parts the
@@ -110,6 +111,7 @@ typedef struct {
     PFN_vkCmdSetDepthBiasEnable CmdSetDepthBiasEnable;
     PFN_vkCmdSetPrimitiveRestartEnable CmdSetPrimitiveRestartEnable;
     PFN_vkCmdSetRasterizerDiscardEnable CmdSetRasterizerDiscardEnable;
+    PFN_vkCmdSetDepthBoundsTestEnable CmdSetDepthBoundsTestEnable;
 } VkFns;
 extern VkFns g_vkf;
 void vk_compat_load(void);  // (device.c, once the device is made) fills g_vkf
@@ -141,6 +143,7 @@ void vk_compat_destroy_image_view(VkDevice dev, VkImageView v, const VkAllocatio
 #define vkCmdSetDepthBiasEnable(...) g_vkf.CmdSetDepthBiasEnable(__VA_ARGS__)
 #define vkCmdSetPrimitiveRestartEnable(...) g_vkf.CmdSetPrimitiveRestartEnable(__VA_ARGS__)
 #define vkCmdSetRasterizerDiscardEnable(...) g_vkf.CmdSetRasterizerDiscardEnable(__VA_ARGS__)
+#define vkCmdSetDepthBoundsTestEnable(...) g_vkf.CmdSetDepthBoundsTestEnable(__VA_ARGS__)
 #define vkCreateGraphicsPipelines(...) vk_compat_create_graphics_pipelines(__VA_ARGS__)
 #define vkDestroyImageView(...) vk_compat_destroy_image_view(__VA_ARGS__)
 // (begin and end rendering by vk_begin_rendering / vk_end_rendering: a render pass needs the formats)

@@ -1041,6 +1041,8 @@ static struct {
     uint32_t channel_mask;
     uint8_t color_state[4], ds[8], ms[0x18], poly[4];
     float poly_offset[3];
+    bool depth_bounds_on;  // nvnCommandBufferSetDepthBounds: the test, and its range of stored depths
+    float depth_bounds[2];
     uint32_t attrib[16];
     int nattrib;
     uint32_t stream[16][2];
@@ -1248,7 +1250,7 @@ void vk_debug_capture_dir(const char *dir) {
 // LARECOMP_VK_STATE_FILTER=0: every draw sets everything, as before.
 enum { SS_PIPE = 1 << 0, SS_DT = 1 << 1, SS_DW = 1 << 2, SS_DOP = 1 << 3, SS_STEN = 1 << 4, SS_SFACE0 = 1 << 5, SS_SFACE1 = 1 << 6,
        SS_BC = 1 << 7, SS_CULL = 1 << 8, SS_FF = 1 << 9, SS_TOPO = 1 << 10, SS_PRE = 1 << 11, SS_DBE = 1 << 12, SS_DB = 1 << 13,
-       SS_VP = 1 << 14, SS_SC = 1 << 15, SS_IB = 1 << 16, SS_RD = 1 << 17 };
+       SS_VP = 1 << 14, SS_SC = 1 << 15, SS_IB = 1 << 16, SS_RD = 1 << 17, SS_DBT = 1 << 18, SS_DBV = 1 << 19 };
 static struct {
     uint32_t known;  // SS_* bits: the value below is what the command buffer has
     uint32_t vb_known;  // per vertex binding
@@ -1256,7 +1258,8 @@ static struct {
     VkBool32 dt, dw, sten, pre, dbe, rd;
     VkCompareOp dop;
     uint32_t sface[2][7];  // fail, pass, depth fail, compare, compare mask, write mask, reference
-    float bc[4], db[3];
+    float bc[4], db[3], dbv[2];
+    VkBool32 dbt;
     VkCullModeFlags cull;
     VkFrontFace ff;
     VkPrimitiveTopology topo;
@@ -1680,7 +1683,9 @@ static const VkDynamicState DYN[] = {
     VK_DYNAMIC_STATE_CULL_MODE, VK_DYNAMIC_STATE_FRONT_FACE, VK_DYNAMIC_STATE_PRIMITIVE_TOPOLOGY,
     VK_DYNAMIC_STATE_DEPTH_TEST_ENABLE, VK_DYNAMIC_STATE_DEPTH_WRITE_ENABLE, VK_DYNAMIC_STATE_DEPTH_COMPARE_OP,
     VK_DYNAMIC_STATE_STENCIL_TEST_ENABLE, VK_DYNAMIC_STATE_STENCIL_OP, VK_DYNAMIC_STATE_DEPTH_BIAS_ENABLE,
-    VK_DYNAMIC_STATE_PRIMITIVE_RESTART_ENABLE, VK_DYNAMIC_STATE_RASTERIZER_DISCARD_ENABLE};
+    VK_DYNAMIC_STATE_PRIMITIVE_RESTART_ENABLE, VK_DYNAMIC_STATE_RASTERIZER_DISCARD_ENABLE, VK_DYNAMIC_STATE_DEPTH_BOUNDS,
+    VK_DYNAMIC_STATE_DEPTH_BOUNDS_TEST_ENABLE};  // (without extended dynamic state compat.c keeps those up to stencil
+                                                 // reference: the depth bounds' values, its test then off)
 #define NDYN (sizeof DYN / sizeof DYN[0])
 
 // Fixed-function state that isn't part of a pipeline is set explicitly on every bind (it persists across pipelines).
@@ -1698,6 +1703,10 @@ static void dyn_defaults(VkCommandBuffer cb) {
     vkCmdSetDepthTestEnable(cb, VK_FALSE);
     vkCmdSetDepthWriteEnable(cb, VK_FALSE);
     vkCmdSetDepthCompareOp(cb, VK_COMPARE_OP_ALWAYS);
+    if (g_vk.depth_bounds) {  // (not on every device: OpenGL's has no vkCmdSetDepthBounds)
+        vkCmdSetDepthBounds(cb, 0.0f, 1.0f);
+        if (g_vk.eds) vkCmdSetDepthBoundsTestEnable(cb, VK_FALSE);
+    }
     vkCmdSetStencilTestEnable(cb, VK_FALSE);
     vkCmdSetStencilOp(cb, VK_STENCIL_FACE_FRONT_AND_BACK, VK_STENCIL_OP_KEEP, VK_STENCIL_OP_KEEP, VK_STENCIL_OP_KEEP,
                       VK_COMPARE_OP_ALWAYS);
@@ -6478,6 +6487,18 @@ static void draw_(CmdRec *r, bool indexed) {
     if (dw && st.rt.depth) dlss_note_draw(st.rt.depth, st.ds[2]);
     if (ss_need(SS_DOP, ss.dop == dop)) { ss.dop = dop; vkCmdSetDepthCompareOp(cb, dop); }
     if (ss_need(SS_STEN, ss.sten == (VkBool32)sten)) { ss.sten = sten; vkCmdSetStencilTestEnable(cb, sten); }
+    if (g_vk.depth_bounds && g_vk.eds) {  // (the depth bounds test: draws limited to what's in a range of stored
+        // depths - TTYD's decals, the Save Block's shadow among them, which without it fell on Mario under the block too
+        // (user's Steam clip, 2026-12-02). (test) LARECOMP_NO_DEPTH_BOUNDS=1: never on, as before.)
+        static int off = -1;
+        if (off < 0) off = getenv("LARECOMP_NO_DEPTH_BOUNDS") != NULL;
+        VkBool32 dbt = !off && st.depth_bounds_on && st.rt.depth;
+        if (ss_need(SS_DBT, ss.dbt == dbt)) { ss.dbt = dbt; vkCmdSetDepthBoundsTestEnable(cb, dbt); }
+        if (dbt) {
+            float lo = fminf(fmaxf(st.depth_bounds[0], 0.0f), 1.0f), hi = fminf(fmaxf(st.depth_bounds[1], 0.0f), 1.0f);
+            if (ss_need(SS_DBV, ss.dbv[0] == lo && ss.dbv[1] == hi)) { ss.dbv[0] = lo, ss.dbv[1] = hi; vkCmdSetDepthBounds(cb, lo, hi); }
+        }
+    }
     // (without extended dynamic state a pipeline with rasterizer discard baked in has no depth / stencil or blend state:
     // none of it may be set while it's bound - VUID-vkCmdDraw-None-08608. The next draw sets it again.)
     bool no_frag_state = !g_vk.eds && rd;
@@ -8029,6 +8050,15 @@ static void exec_list(uint64_t handle, int depth) {
             break;
         }
         case CMD_SET_POLYGON_OFFSET: memcpy(st.poly_offset, r->f, sizeof st.poly_offset); break;
+        case CMD_SET_DEPTH_BOUNDS: {  // (enable, min, max)
+            st.depth_bounds_on = r->x[0] != 0;
+            st.depth_bounds[0] = r->f[0], st.depth_bounds[1] = r->f[1];
+            static int said;
+            if (st.depth_bounds_on && !said++)
+                LOG("[vk] depth bounds test first used: %.4f .. %.4f%s\n", r->f[0], r->f[1],
+                    g_vk.depth_bounds && g_vk.eds ? "" : " (not on this device: drawn without it)");
+            break;
+        }
         case CMD_SET_PRIMITIVE_RESTART: st.prim_restart = r->x[0] != 0; st.restart_index = (uint32_t)r->x[1]; break;
         case CMD_SET_RASTERIZER_DISCARD: st.raster_discard = r->x[0] != 0; break;
         case CMD_SET_COPY_STRIDES: st.copy_row_stride = r->x[0]; st.copy_image_stride = r->x[1]; break;
