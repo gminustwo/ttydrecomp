@@ -15,8 +15,8 @@ CPU). Set it up once in Desktop Mode; play it from Game Mode afterwards:
    `chmod +x` in Konsole).
 2. Copy your own game files (the folder holding `exefs` and `romfs`) onto the Deck or its SD card.
 3. Start the AppImage. On the start screen pick that folder under Game files folder, then **Set up game files**. It
-   copies the game files to `~/.local/share/ttydrecomp` (about 8 GB on the internal drive) and recompiles the
-   game for the Deck; that takes several minutes. Your copied game files can be deleted afterwards.
+   copies the game files into `extracted/` next to the AppImage (about 8 GB) and recompiles the game for the Deck;
+   that takes several minutes. Your copied game files can be deleted afterwards.
 4. Add it to Steam: Steam (desktop) -> Games -> Add a Non-Steam Game to My Library -> Browse, set the file type to
    "All Files", pick the AppImage. It then shows up in Game Mode.
 5. In Game Mode the Deck's controls arrive as Steam's Xbox controller: A confirms in menus, and in play the bottom
@@ -28,10 +28,10 @@ CPU). Set it up once in Desktop Mode; play it from Game Mode afterwards:
    controller with a gyro of its own (DualSense, Switch Pro, Steam Controller...) takes over while it's the one in
    use, through Steam Input too (its own gyro is read the same way).
 
-To keep those 8 GB on the SD card instead, move `~/.local/share/ttydrecomp` there before the setup and leave a
-link in its place (`ln -s /run/media/deck/<card name>/ttydrecomp ~/.local/share/ttydrecomp`). The folder picker is a
-desktop file dialog, which is why the setup is done in Desktop Mode. The log is
-`~/.local/share/ttydrecomp/ttydrecomp.log`: attach it to bug reports.
+Everything TTYDRecomp writes stays in the AppImage's folder: to keep those 8 GB on the SD card, put the AppImage in a
+folder there (e.g. `/run/media/deck/<card name>/TTYDRecomp/`) before the setup. The folder picker is a desktop file
+dialog, which is why the setup is done in Desktop Mode. Each session writes its log to `user/logs/` next to the
+AppImage: attach the one from the session with the problem to bug reports.
 
 ### Performance on the Deck
 On its first start on a Deck (no `ttydrecomp.ini` yet) TTYDRecomp picks its **steady 30 fps** preset: 30 fps at
@@ -71,10 +71,13 @@ Needs: a distribution with glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 
 with AVX2, 2013 or newer, the game code is built to run faster).
 The start screen asks for the folder with your own game files and sets them up.
 
-Everything the app writes lives in `~/.local/share/ttydrecomp` (`$XDG_DATA_HOME/ttydrecomp`): game files (`extracted/`),
-saves, settings (`ttydrecomp.ini`), shader caches, imported fonts. Started without a terminal the log is
-`~/.local/share/ttydrecomp/ttydrecomp.log` (from a terminal it prints there instead; the run before is
-`ttydrecomp.previous.log`). `LARECOMP_DATA_ROOT=<dir>` uses another folder.
+Everything the app writes lives in the folder the AppImage is in, as on Windows: game files (`extracted/`), shader
+caches, imported fonts, and in `user/` saves, settings (`user/ttydrecomp.ini`) and a log for each session
+(`user/logs/`, the newest 10 kept; from a terminal it prints there too). The app uses `~/.local/share/ttydrecomp`
+(`$XDG_DATA_HOME/ttydrecomp`) instead where that folder can't be written (an AppImage in `/opt`), or where the
+AppImage's folder holds no setup yet and that one holds one from before 2026-12-02; the log's `[paths] data:` line
+says which folder and why.
+`LARECOMP_DATA_ROOT=<dir>` uses another folder.
 
 Controllers work as on the other systems (SDL3's gamepad support, bundled): Xbox, PlayStation (DualShock 4,
 DualSense), Switch Pro / Joy-Con, 8BitDo and other pads through the kernel's drivers, plugged in or paired while the
@@ -100,7 +103,7 @@ Then from the repo root:
     make -j         # -> build/ttydrecomp and the game code library build/ttydgame.so
 
 Run `./build/ttydrecomp` from the repo root: with `extracted/` in the starting folder it uses that folder for
-everything (dev mode) instead of `~/.local/share/ttydrecomp`.
+everything (dev mode) instead of the program's own folder (`build/`).
 
 `ARCH` picks the target, separately from the OS: the generated code differs per arch (aarch64 runs the guest's
 FP/SIMD as inline asm, like Apple Silicon; x86-64 lowers it to C with `-march=x86-64-v3`, like Windows). `make gen`
@@ -155,12 +158,13 @@ The aarch64 AppImage is experimental: built on x86-64, only its start screen has
    `deviceName`, `driverName` and `driverInfo`.
 3. **What happened**: start screen? extraction? in game? where it stopped, any visual problems (screenshots help).
    With a controller: its model, and whether it works (the log names it: `[input] gamepad: ...`).
-4. **The log**: `~/.local/share/ttydrecomp/ttydrecomp.log` (or the terminal output when started from a terminal).
-   A crash writes `*** signal ...` and a backtrace there; attach the whole file.
+4. **The log**: the session's file in `user/logs/` next to the AppImage (each start writes a new one, named by
+   date and time; the newest 10 are kept). A crash writes `*** signal ...` and a backtrace there; attach the whole
+   file.
 5. **A crash backtrace with gdb** when the log's isn't enough:
 
        ./TTYDRecomp-<version>-linux-aarch64.AppImage --appimage-extract    # -> squashfs-root/
-       cd ~/.local/share/ttydrecomp
+       cd <the folder the AppImage is in>    # (it has extracted/: the app uses this folder)
        gdb -batch -ex 'handle SIGSEGV nostop noprint pass' -ex run -ex 'thread apply all bt 20' \
            --args ~/squashfs-root/usr/bin/ttydrecomp > gdb.txt 2>&1
 

@@ -8,7 +8,9 @@
 //      extracted`, the test scripts) - used as is
 //   3. macOS: ~/Library/Application Support/<RT_BUNDLE_ID> (the .app bundle itself is never written to)
 //      Windows: the folder of the .exe (portable, no installer); refuses to start, with a message, if not writable
-//      Linux: $XDG_DATA_HOME/ttydrecomp (~/.local/share/ttydrecomp)
+//      Linux: the AppImage's folder (portable, as Windows), the program's outside an AppImage; $XDG_DATA_HOME/
+//      ttydrecomp (~/.local/share/ttydrecomp) where that can't be written, or where it holds no setup yet and that
+//      one holds one from before 2026-12-02
 //
 // Resources: files that ship with the app (helper programs, the window icon) - next to the executable (the
 // Windows folder, the .app's Contents/MacOS), in the .app's Contents/Resources, or in the source tree.

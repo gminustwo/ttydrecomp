@@ -58,6 +58,11 @@ static inline void plat_thread_perf_core(int role) { (void)role; }
 // ---- process
 void plat_init(void);                                // first thing in main()
 bool plat_exe_path(char *buf, size_t size);
+#if defined(__linux__)
+// The data folder runtime/paths.c uses by default on Linux: the AppImage's (or program's) folder, else
+// ~/.local/share/ttydrecomp (runtime/platform/linux.c). Returns why, for the log.
+const char *linux_data_root(char *buf, size_t size);
+#endif
 void plat_exec(char *const argv[]);  // replace the process (NULL = same command line); returns only on failure
 void plat_terminate(void);  // end the process now, skipping DLL teardown (exit status 0)
 // The log file this run writes (ttydrecomp.log; the run before's is ttydrecomp.previous.log beside it), or "" when
