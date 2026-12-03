@@ -2802,6 +2802,45 @@ static const char *glsl_sampler_type(const ShaderTexture *t) {
     return names[ty][t->shadow ? 1 : 0];
 }
 
+// Texture slot i read as a depth-stencil texture's stencil (ShaderKey.attr_kind, fragment and compute): an unsigned
+// int texture, its reads' values given to the shader as their bits (stencil_reads) - TTYD's light mask tests bit 0 of
+// the stencil its depth-stencil view reads. Read as depth, that bit was the depth's lowest bit: speckles along the
+// walls' seams that moved with the camera (user report, 2026-12-02).
+static bool tex_stencil(const Ctx *c, int i) {
+    return c->key && (c->stage == STAGE_FRAGMENT || c->stage == STAGE_COMPUTE) && i < 32 &&
+           c->key->attr_kind[i] == TEX_KIND_STENCIL && c->info->tex[i].count <= 1 && !c->info->tex[i].shadow &&
+           (c->info->tex[i].type == TEXTYPE_2D || c->info->tex[i].type == TEXTYPE_2D_ARRAY);
+}
+
+// Each `vec4 t = <a read of t<slot>>;` of the body as `vec4 t = uintBitsToFloat(<the read>);` (the uvec4 an unsigned
+// texture's reads give, as the bits Maxwell's registers would hold)
+static void stencil_reads(Str *body, int slot) {
+    if (!body->buf) return;
+    char tok[16];
+    snprintf(tok, sizeof tok, "(t%d,", slot);
+    Str out = {0};
+    const char *p = body->buf;
+    while (*p) {
+        const char *eol = strchr(p, '\n');
+        size_t n = eol ? (size_t)(eol - p) + 1 : strlen(p);
+        const char *v = strstr(p, "vec4 t = ");
+        const char *semi = NULL;
+        if (v && v < p + n) {
+            for (const char *q = p + n - 1; q > v; q--) if (*q == ';') { semi = q; break; }
+        }
+        const char *hit = v && semi ? strstr(v, tok) : NULL;
+        if (hit && hit < semi) {
+            const char *rhs = v + 9;
+            sp(&out, "%.*suintBitsToFloat(%.*s)%.*s", (int)(rhs - p), p, (int)(semi - rhs), rhs, (int)(p + n - semi), semi);
+        } else {
+            sp(&out, "%.*s", (int)n, p);
+        }
+        p += n;
+    }
+    free(body->buf);
+    *body = out;
+}
+
 // Declarations + entry point around the (rewritten) body; mirrors the MSL assembly in maxwell_translate.
 static ShaderInfo *glsl_finish(Ctx *c, bool any_branch, bool dbg) {
     ShaderInfo *info = c->info;
@@ -2809,6 +2848,7 @@ static ShaderInfo *glsl_finish(Ctx *c, bool any_branch, bool dbg) {
     int stage = c->stage;
     Str body = {0};
     glsl_rewrite(c, &body, c->body.buf ? c->body.buf : "");
+    for (int i = 0; i < info->ntex; i++) if (tex_stencil(c, i)) stencil_reads(&body, i);
     if (info->uses_gmem && (info->cbuf_mask & (1u << GMEM_BUFFER_INDEX))) fail(c, "cbuf %d clashes with gmem", GMEM_BUFFER_INDEX);
     if (info->cbuf_mask >> 18) fail(c, "cbuf index out of range");
     for (int i = 0; i < info->ntex; i++)
@@ -2883,7 +2923,8 @@ static ShaderInfo *glsl_finish(Ctx *c, bool any_branch, bool dbg) {
             sp(&s, "layout(set = %d, binding = %d) uniform %s ta%d[%u];\n#define t%d ta%d[nonuniformEXT(min(hix%d, %uu))]\n",
                set, 32 + i, glsl_sampler_type(t), i, t->count, i, i, c->tex_hix[i], t->count - 1);
         else
-            sp(&s, "layout(set = %d, binding = %d) uniform %s t%d;\n", set, 32 + i, glsl_sampler_type(t), i);
+            sp(&s, "layout(set = %d, binding = %d) uniform %s%s t%d;\n", set, 32 + i, tex_stencil(c, i) ? "u" : "",
+               glsl_sampler_type(t), i);
         // size of level l as (width, height, depth or layers)
         switch (t->type) {
         case TEXTYPE_1D: sp(&s, "ivec3 tsize%d(int l) { return ivec3(textureSize(t%d, l), 1, 1); }\n", i, i); break;

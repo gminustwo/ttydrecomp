@@ -237,6 +237,7 @@ TexBackend *vk_tex(NvnTexture *t, bool for_render);  // backend image (uploads C
 VkFormat vk_format(uint32_t nvn_format);
 // View of t (optionally through an NVN texture view) for rendering or sampling.
 VkImageView vk_view(NvnTexture *t, const NvnTextureView *v, bool has_view, bool render, int want_textype);
+bool vk_view_is_stencil(const NvnTexture *t, const NvnTextureView *v, bool has_view);  // (its stencil, not its depth)
 uint32_t vk_render_layers(NvnTexture *t, const NvnTextureView *v, bool has_view);  // layers a render view binds
 int vk_live_textures(void);  // NVN textures with a backend (stats)
 int vk_live_images(void);    // their images (shared ones count once)

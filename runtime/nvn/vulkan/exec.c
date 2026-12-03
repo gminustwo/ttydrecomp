@@ -3401,6 +3401,28 @@ static NvnTexture *shader_texture_object(int stage, ShaderTexture *st_) {
     return ((NvnTexEntry *)st.tpool->entries)[tic].tex;
 }
 
+// A stage's texture slots bound to a depth-stencil texture's stencil (textures.c vk_view_is_stencil: the view's
+// depth-stencil mode) marked in its key (ShaderKey.attr_kind = TEX_KIND_STENCIL: translate.c tex_stencil reads them
+// as unsigned int textures). TTYD's light mask reads the stencil so. true: one is.
+static bool stencil_slots(int stage, const ShaderInfo *si, ShaderKey *k) {
+    if (!si || !st.tpool) return false;
+    bool any = false;
+    int n = si->ntex < 32 ? si->ntex : 32;
+    for (int i = 0; i < n; i++) {
+        uint64_t h = shader_tex_handle(stage, &si->tex[i]);
+        uint32_t tic = h & 0xFFFFF;
+        if (!h || tic >= (uint32_t)st.tpool->count) continue;
+        const NvnTexEntry *e = &((const NvnTexEntry *)st.tpool->entries)[tic];
+        if (vk_view_is_stencil(e->tex, &e->view, e->has_view)) {
+            k->attr_kind[i] = TEX_KIND_STENCIL;
+            any = true;
+            static int said;
+            if (!said++) LOG("[vk] a shader reads a depth-stencil texture's stencil (%ux%u, slot %d)\n", e->tex->width, e->tex->height, i);
+        }
+    }
+    return any;
+}
+
 static bool is_attachment(NvnTexture *t) {
     if (!t) return false;
     if (t == st.rt.depth) return true;
@@ -5803,6 +5825,10 @@ static void draw_(CmdRec *r, bool indexed) {
     topology((uint32_t)r->x[0], &topo0, &cls0);
     if (xfb_active && xfb_layout(st.program, xfb_cur)) vkey.xfb = 1;  // (transform feedback: the capturing variant)
     Prog *pr = get_program(st.program, &vkey, &fkey, cls0);
+    // Fragment texture slots bound to a depth-stencil texture's stencil: the variant that reads them as unsigned int
+    // textures (stencil_slots; slots are known once the program is translated - the plain variant's are the same)
+    if (pr && atomic_load(&pr->state) == 1 && pr->fi && stencil_slots(1, pr->fi, &fkey))
+        pr = get_program(st.program, &vkey, &fkey, cls0);
     if (pr && atomic_load(&pr->state) == 0 && small_targets()) wait_built(&pr->state, pr);
     if (!pr || atomic_load(&pr->state) != 1) {
         if (g_debug_frame)
