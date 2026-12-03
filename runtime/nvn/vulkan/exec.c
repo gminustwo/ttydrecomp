@@ -6488,8 +6488,7 @@ static void draw_(CmdRec *r, bool indexed) {
     if (ss_need(SS_DOP, ss.dop == dop)) { ss.dop = dop; vkCmdSetDepthCompareOp(cb, dop); }
     if (ss_need(SS_STEN, ss.sten == (VkBool32)sten)) { ss.sten = sten; vkCmdSetStencilTestEnable(cb, sten); }
     if (g_vk.depth_bounds && g_vk.eds) {  // (the depth bounds test: draws limited to what's in a range of stored
-        // depths - TTYD's decals, the Save Block's shadow among them, which without it fell on Mario under the block too
-        // (user's Steam clip, 2026-12-02). (test) LARECOMP_NO_DEPTH_BOUNDS=1: never on, as before.)
+        // depths, as NVN's nvnCommandBufferSetDepthBounds asks. (test) LARECOMP_NO_DEPTH_BOUNDS=1: never on, as before.)
         static int off = -1;
         if (off < 0) off = getenv("LARECOMP_NO_DEPTH_BOUNDS") != NULL;
         VkBool32 dbt = !off && st.depth_bounds_on && st.rt.depth;

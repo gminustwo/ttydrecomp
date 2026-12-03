@@ -243,3 +243,18 @@ for _a, _r in ((0x70009db71c, 9), (0x7000359d1c, 9), (0x70009db458, 8), (0x70009
                (0x700035d12c, 8), (0x700035aca4, 8), (0x700035a698, 8), (0x700035a084, 8), (0x7000359d7c, 8),
                (0x70002f291c, 8), (0x70002f27dc, 8), (0x700035b698, 25), (0x70009bdff0, 20), (0x70003fc6e4, 10)):
     PATCHES[_a] = (lambda r: lambda gen, a: '{ extern uint32_t rt_pic_aspect(void); c->x[%d] = rt_pic_aspect(); }' % r)(_r)
+
+# The game's light lists (2 KB a 16 x 16 tile of its 3D image) as big as the game resolution's tiles need, and the
+# 61 MB memory pool they're made in bigger by the difference: its two buffers of 0xff0000 bytes hold 1920 x 1080's
+# 120 x 68 tiles, and with Fl4sh's bigger resolutions the lists ran past them over the Save Block's shadow volume
+# (runtime/hle/game.c rt_light_list_size). Each site the game's constant (checked: the lift has it).
+def _light_lists(const, code):
+    def patch(gen, a):
+        assert const in gen.lift(a).code, '%x: expected %s there' % (a, const)
+        return '{ extern uint64_t rt_light_list_size(void); %s }' % code
+    return patch
+PATCHES[0x700030a1c8] = _light_lists('0x3d00000', 'c->x[8] = (uint32_t)(0x3d00000ull + 2 * (rt_light_list_size() - 0xff0000ull));')  # pool
+PATCHES[0x700037afdc] = _light_lists('0xff0000', 'c->x[8] = (uint32_t)rt_light_list_size();')        # the size it keeps
+PATCHES[0x700037afec] = _light_lists('0xff0000', 'c->x[8] = rt_light_list_size();')                  # the buffer's
+PATCHES[0x700037b02c] = _light_lists('0xff0000', 'c->x[8] = c->x[4] + rt_light_list_size();')       # the pool's next free byte
+PATCHES[0x700037f3e4] = _light_lists('0xff0000', 'c->x[2] = (uint32_t)rt_light_list_size();')       # emptied (0xff) each time
