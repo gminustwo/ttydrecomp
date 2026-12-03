@@ -49,6 +49,7 @@ Settings g_settings = {
     .hdr_hud = 100,
     .upscaler = UPSCALE_FSR1,
     .fsr_sharpness = 90,
+    .gamma = 1.0f,
     .gamecube = GC_LAYOUT_AUTO,
     .gc_prev_scheme = -1,
     .res_lines = 2160,
@@ -328,6 +329,10 @@ void settings_load(void) {
         else if (!strcmp(key, "aniso")) { int a = atoi(val); g_settings.aniso = a >= 16 ? 16 : a >= 8 ? 8 : a >= 4 ? 4 : a >= 2 ? 2 : 0; }
         else if (!strcmp(key, "antialias"))
             g_settings.antialias = !strcmp(val, "off") ? AA_OFF : !strcmp(val, "fxaa") ? AA_FXAA : AA_SMAA;
+        else if (!strcmp(key, "gamma")) {
+            float g = (float)atof(val);
+            g_settings.gamma = g >= GAMMA_MIN && g <= GAMMA_MAX ? g : 1.0f;
+        }
         else if (!strcmp(key, "fsr_sharpness")) g_settings.fsr_sharpness = atoi(val) < 0 ? 0 : atoi(val) > 100 ? 100 : atoi(val);
         // (before the bind_pad_* lines, which settings_save writes last: they're the differences from its defaults)
         else if (!strcmp(key, "face_buttons")) {  // (anything else: labels)
@@ -474,6 +479,7 @@ static void write_settings(void *o) {
         static const char *const up[] = {"bilinear", "fsr1", "fsr1", "fsr3", "fsr4", "nearest", "bicubic", "zero_tangent",
                                          "bspline", "mitchell", "spline16", "gaussian", "lanczos", "area"};
         int u = g_settings.upscaler;
+        put(o, "gamma = %.2f\n", g_settings.gamma);
         put(o, "upscaler = %s\nfsr_sharpness = %d\n", u >= 0 && u <= UPSCALE_AREA ? up[u] : "fsr1", g_settings.fsr_sharpness);
     }
     put(o, "dlss = %d\n", g_settings.dlss);

@@ -642,6 +642,9 @@ static void tab_display(void) {
                "The game's own sharpening of the picture. Off: Fl4sh's Disabled Sharpening Filter - softer, without "
                "the sharpening's halos.");
     opt_section("Rendering");
+    opt_slider("Gamma", &g_settings.gamma, GAMMA_MIN, GAMMA_MAX, 0.01f, 1.0f, "%.2f",
+               "The picture's brightness curve. Above 1.00: the middle tones darker; below: lighter. Black and white "
+               "stay as they are, and this menu doesn't change. 1.00: the game's own.");
     // display order -> RES_* (the ini / enum order predates the menu order)
     // (Match display in the middle: left from it 75% / 50% / 25%, right Dynamic then the fixed heights; user
     // 2026-10-11 in LAS Recomp. MPR's own image is 1600 x 900, so LAS's "1x-4x" of 1080p became heights: 4K asked
