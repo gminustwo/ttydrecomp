@@ -35,7 +35,7 @@ bool opt_check(const char *label, bool on, const char *value, const char *desc, 
 bool opt_text(const char *label, char *buf, size_t cap, const char *hint, const char *desc);
 // that text row is being edited (its buffer is the user's: don't overwrite it)
 bool opt_text_editing(const char *label);
-// the next row is shown greyed out and can't be changed (e.g. not used with the current choice above)
+// the next row is shown grayed out and can't be changed (e.g. not used with the current choice above)
 void opt_disable_next(void);
 // rows after this sit one step in (+1) or back out (-1): options that belong to the row above
 void opt_indent(int step);

@@ -45,7 +45,7 @@ const char *kProjectId = "d3a1c7f2-6b54-4e0e-9c58-1f7a2b9e4d61";
 NVSDK_NGX_Parameter *g_caps;      // NGX's parameter map, allocated once
 NVSDK_NGX_Parameter *g_params;    // the feature's
 NVSDK_NGX_Handle *g_feature;
-bool g_ready;                    // NGX initialised and DLSS available
+bool g_ready;                    // NGX initialized and DLSS available
 bool g_tried;
 std::string g_status = "not started";
 std::wstring g_dir;              // where nvngx_dlss.dll is looked for: next to the executable

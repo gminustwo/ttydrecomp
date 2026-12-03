@@ -5,7 +5,7 @@
 // protocol (wiibrew.org/wiki/Wiimote) on a thread of its own.
 //
 // Into the game (runtime/hle/input.c, motion.c): the buttons and the Nunchuk as the Switch controller's (laid out as
-// Metroid Prime: Trilogy's on the game's Pointer control scheme, which is modelled on it), the pointer
+// Metroid Prime: Trilogy's on the game's Pointer control scheme, which is modeled on it), the pointer
 // as the controller's orientation - the game's own Pointer scheme turns it into its cursor (CNXSixAxisAnalysis::
 // UpdateCursor), and wiimote_pin_cursor keeps the game's reference on the screen's middle so the cursor goes where the
 // remote points - the accelerometer as the controller's.
@@ -62,7 +62,7 @@ static bool status_request(void) { const uint8_t r[2] = {0x15, 0x00}; return out
 static float g_acc_zero[3] = {512, 512, 512}, g_acc_g[3] = {104, 104, 104};
 static int g_stick_mid[2] = {128, 128};
 static uint8_t g_ext_id[6];
-static int g_ext_state;  // 0 none, 1 initialising, 2 Nunchuk, 3 something else
+static int g_ext_state;  // 0 none, 1 initializing, 2 Nunchuk, 3 something else
 
 static void parse_core(const uint8_t *d, bool has_accel) {
     uint16_t b = (uint16_t)(d[0] & 0x1F) | (uint16_t)((d[1] & 0x9F) << 8);

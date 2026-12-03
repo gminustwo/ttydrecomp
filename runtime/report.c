@@ -54,7 +54,7 @@ extern SDL_Window *ui_window(void);      // runtime/nvn/vulkan/device.c
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static ReportState g_st;      // (g_lock)
 static char g_token[256];     // the sign-in (g_lock): in memory only
-static bool g_cancel;         // the sign-in was cancelled (g_lock)
+static bool g_cancel;         // the sign-in was canceled (g_lock)
 static int g_seq;             // (curl's files: one name each)
 
 const char *report_repo(void) {
@@ -291,7 +291,7 @@ static bool http(const char *method, const char *url, const char *form, const ch
 }
 
 // ------------------------------------------------------------------ sign-in (GitHub's device flow)
-static bool cancelled(void) {
+static bool canceled(void) {
     pthread_mutex_lock(&g_lock);
     bool c = g_cancel;
     pthread_mutex_unlock(&g_lock);
@@ -336,7 +336,7 @@ static void *sign_in_thread(void *arg) {
              client_id(), device);
     for (;;) {
         for (long long w = 0; w < interval * 4; w++) {  // (the wait, a quarter second at a time: Cancel acts at once)
-            if (cancelled()) { fail(REP_SIGNED_OUT, ""); return NULL; }
+            if (canceled()) { fail(REP_SIGNED_OUT, ""); return NULL; }
             SDL_Delay(250);
         }
         if (time(NULL) > until) { fail(REP_SIGNED_OUT, "The sign-in code ran out: sign in again."); return NULL; }

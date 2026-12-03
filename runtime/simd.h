@@ -1,10 +1,10 @@
 // Portable C lowering of AArch64 FP / AdvSIMD / crypto / CRC32 (tools/simd_c.py emits calls with constant
 // fields; everything is always_inline so the size/lane/op switches fold at -O1).
-// Semantics follow the ARM pseudocode, not the host: NaN propagation (first signalling NaN quietened, then
+// Semantics follow the ARM pseudocode, not the host: NaN propagation (first signaling NaN quietened, then
 // first quiet NaN), FPCR.DN default NaN, FPCR.FZ flushing (inputs and pre-rounding-tiny results), FPCR.RMode
 // for arithmetic / conversions / FRINTX/I, saturating FP->int conversions, fused multiply-add, ARM estimate
-// tables. Not modelled: FPSR cumulative exception bits and QC, FPCR trap enables, FP16 arithmetic (ARMv8.2).
-// FPCR.AHP is honoured by the half-precision conversions. Host assumptions: IEEE binary32/64, MXCSR (or the
+// tables. Not modeled: FPSR cumulative exception bits and QC, FPCR trap enables, FP16 arithmetic (ARMv8.2).
+// FPCR.AHP is honored by the half-precision conversions. Host assumptions: IEEE binary32/64, MXCSR (or the
 // host FPU) in round-to-nearest with denormals enabled; fma must be correctly rounded (build x86 with -mfma).
 #pragma once
 #include <fenv.h>

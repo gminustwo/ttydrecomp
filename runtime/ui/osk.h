@@ -9,8 +9,8 @@
 // on the on-screen keyboard; with ImGuiInputTextFlags_EnterReturnsTrue: Enter / OK). title heads the keyboard.
 bool ui_input_text(const char *label, char *buf, size_t size, ImGuiInputTextFlags flags = 0, const char *hint = NULL,
                    const char *title = NULL);
-// true (once) after the on-screen keyboard of the field just drawn with ui_input_text was cancelled
-bool ui_input_text_cancelled(void);
+// true (once) after the on-screen keyboard of the field just drawn with ui_input_text was canceled
+bool ui_input_text_canceled(void);
 
 // Once per frame, after the rest of the UI, at the root (outside any window), in the context the field was drawn in.
 void osk_draw(ImFont *big, float scale);

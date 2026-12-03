@@ -1,4 +1,4 @@
-// The guest kernel's condition variables, CancelSynchronization and address arbiter against Horizon's behaviour
+// The guest kernel's condition variables, CancelSynchronization and address arbiter against Horizon's behavior
 // (adapted from LAS Recomp's tools/test_condvar.c, MIT). Each check runs and reports by itself; the exit status is
 // the number that failed.
 //   clang -O2 -pthread -Iruntime tools/test_condvar.c -o build/test-condvar.exe && build/test-condvar.exe
@@ -131,7 +131,7 @@ int main(void) {
         }
         check(ok, "a timed condition variable wait that runs out returns without the mutex (the SDK takes it again)");
     }
-    for (contended = 0; contended <= 1; contended++) {  // A signalled wait returns holding the mutex
+    for (contended = 0; contended <= 1; contended++) {  // A signaled wait returns holding the mutex
         mutex_word = waiter.handle;
         signaler_saw_mutex_wait = 0;
         pthread_t signaler;
@@ -139,12 +139,12 @@ int main(void) {
         uint32_t r = svc_wait_process_wide_key((uint64_t)&mutex_word, (uint64_t)&condition_word, waiter.handle, -1);
         pthread_join(signaler, NULL);
         bool ok = r == R_OK && mutex_word == waiter.handle && g_waitlist == NULL && (!contended || signaler_saw_mutex_wait);
-        check(ok, contended ? "a signalled wait whose mutex is held gets it when it is let go"
-                            : "a signalled wait returns holding the mutex");
+        check(ok, contended ? "a signaled wait whose mutex is held gets it when it is let go"
+                            : "a signaled wait returns holding the mutex");
         mutex_word = 0;
     }
     {   // A pending CancelSynchronization is for WaitSynchronization only: a condition variable wait and a polling
-        // WaitSynchronization (timeout 0) leave it, and the next blocking WaitSynchronization returns cancelled.
+        // WaitSynchronization (timeout 0) leave it, and the next blocking WaitSynchronization returns canceled.
         KObject *ev = calloc(1, sizeof *ev);
         ev->type = KOBJ_EVENT;
         uint32_t h = kernel_new_handle(ev);
@@ -159,7 +159,7 @@ int main(void) {
         check(r == R_TIMEOUT && waiter.cancel, "a polling WaitSynchronization (timeout 0) leaves a pending cancel");
         waiter.cancel = true;
         r = svc_wait_synchronization((uint64_t)&h, 1, -1, &idx);
-        check(r == R_CANCELLED && !waiter.cancel, "the next blocking WaitSynchronization is cancelled by it");
+        check(r == R_CANCELED && !waiter.cancel, "the next blocking WaitSynchronization is canceled by it");
         waiter.cancel = false;
     }
     check(arbiter_race(dec_then_inc),

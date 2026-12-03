@@ -1,6 +1,6 @@
 """Contact sheet of screenshots: montage.py <out.png> <columns> <thumbnail width> <png>...
 
-Each thumbnail is labelled with its file name. Needs Pillow (the user's Python: `py -E tools/montage.py ...`; it isn't
+Each thumbnail is labeled with its file name. Needs Pillow (the user's Python: `py -E tools/montage.py ...`; it isn't
 in tools/venv).
 """
 import os

@@ -192,7 +192,7 @@ NVN(nvnSyncWait) {  // NVN_SYNC_WAIT_RESULT_ALREADY_SIGNALED (0), or TIMEOUT_EXP
     static uint64_t n;
     if (flush < 0) flush = getenv("LARECOMP_SYNC_FLUSH") ? 1 : 0;
     if (getenv("LARECOMP_LOG_SYNC") && n++ % 60 == 0) LOG("[nvn] SyncWait #%llu (lr %llx)\n", (unsigned long long)n, c->x[30]);
-    static int whole = -1;  // LARECOMP_SYNC_ALL=1: old behaviour, wait for all submitted work
+    static int whole = -1;  // LARECOMP_SYNC_ALL=1: old behavior, wait for all submitted work
     if (whole < 0) whole = getenv("LARECOMP_SYNC_ALL") ? 1 : 0;
     // A poll (no timeout: the game's NVNUtil::is_sync_complete, each frame for its frame fences and staging buffers)
     // gets the GPU's answer now instead of a wait for it (runtime/nvn/vulkan/exec.c renderer_poll_seq): waiting held

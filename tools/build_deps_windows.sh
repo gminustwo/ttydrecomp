@@ -3,7 +3,7 @@
 # built from pinned sources into build/deps-win. MSYS2's FFmpeg is a GPLv3 build (x264, x265, xvid, ...); the
 # release uses an LGPL-only FFmpeg with just what the game's movies need - WebM: VP9 video + Vorbis audio, plus
 # VP8 / Opus / H.264 / AAC in WebM or MP4 (the same configuration as tools/build_deps_macos.sh) - and swscale.
-# SDL3 (zlib licence) and the compiler runtime DLLs still come from MSYS2.
+# SDL3 (zlib license) and the compiler runtime DLLs still come from MSYS2.
 # Needs: the packages from tools/setup_windows.ps1 (clang, make, nasm). Skipped when its output exists
 # (delete build/deps-win to redo).
 set -euo pipefail

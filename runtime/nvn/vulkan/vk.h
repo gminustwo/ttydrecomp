@@ -2,9 +2,9 @@
 // renderer: comments that compare with Metal refer to that.
 // Files: device.c (instance, window, swapchain, present, screenshots, ImGui hooks), textures.c (images, uploads,
 // views), exec.c (command execution: passes, draws, clears, copies, compute), shaders.c (GLSL -> SPIR-V, programs,
-// pipelines). Mirrors the Metal backend's behaviour; differences are noted where they happen.
+// pipelines). Mirrors the Metal backend's behavior; differences are noted where they happen.
 //
-// Synchronisation model: every image lives in VK_IMAGE_LAYOUT_GENERAL, and a full memory barrier separates
+// Synchronization model: every image lives in VK_IMAGE_LAYOUT_GENERAL, and a full memory barrier separates
 // render passes, copies and dispatches (Metal tracks these hazards itself). Submissions are numbered; a timeline
 // semaphore signals each number, which is what NVN fences (renderer_fence_seq / renderer_wait_seq) wait for.
 #pragma once
@@ -226,7 +226,7 @@ typedef struct TexBackend {
     // shaders' texel lookups), or one is loading (mod_img); mod_key: the name of the data last uploaded
     bool mod;
     uint64_t mod_key;
-    bool suit;            // one of Samus' suits (suitmods.c): its replacement is made here, for suit_gen's colours
+    bool suit;            // one of Samus' suits (suitmods.c): its replacement is made here, for suit_gen's colors
     uint32_t suit_gen;
     float mod_sx, mod_sy;
     struct ModImage *mod_img;

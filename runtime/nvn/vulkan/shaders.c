@@ -122,7 +122,7 @@ static void cache_store(uint64_t h, const uint32_t *spv, size_t nwords) {
 }
 
 // Vertex shaders: every float add/sub/mul/div/fma gets NoContraction, so no compiler fuses or splits them. Depth
-// pre-pass and colour pass are different shaders computing the same position, and the colour pass tests EQUAL:
+// pre-pass and color pass are different shaders computing the same position, and the color pass tests EQUAL:
 // any difference in fusing leaves holes (foliage flickered black). GLSL's `precise gl_Position` only covers what
 // glslang traces back from the position, which the translated register code defeats.
 static bool float_arith(const uint32_t *w, uint32_t wc, uint32_t op) {
@@ -176,10 +176,10 @@ static uint32_t *no_contraction(uint32_t *spv, size_t *nwords) {
 }
 
 // SPIR-V words of src, or NULL (error logged with the source). *nwords set on success. Thread-safe: one shaderc
-// compiler per thread (a shared one behind a lock serialised all the pipeline workers).
-// No spirv-opt by default: it rewrote the depth pre-pass and colour-pass vertex shaders differently enough that
+// compiler per thread (a shared one behind a lock serialized all the pipeline workers).
+// No spirv-opt by default: it rewrote the depth pre-pass and color-pass vertex shaders differently enough that
 // their depths stopped matching (EQUAL test: black holes in foliage), and it was most of the compile time; the
-// driver optimises anyway. LARECOMP_VK_OPT=1 turns it back on (experiments).
+// driver optimizes anyway. LARECOMP_VK_OPT=1 turns it back on (experiments).
 uint32_t *vk_glsl_to_spirv(const char *src, int stage, const char *name, size_t *nwords) {
     uint64_t h = src_hash(src, stage);
     static int nocache = -1;
@@ -384,8 +384,8 @@ static const char *builtin_src(const char *name, int *stage) {
     }
     // SMAA 1x (third_party/smaa, runtime/nvn/smaa_data.c): the reference SMAA.hlsl in its GLSL mode, High preset,
     // with an entry point per pass. a = SMAA_RT_METRICS (1 / size, size). The vertex-stage offset helpers run per
-    // pixel here. Luma edges (t0 = colour) -> blending weights (t0 = edges, t1 = area, t2 = search) -> neighbourhood
-    // blending (t0 = colour, t1 = weights). Vulkan's texture origin is top-left, as SMAA expects (no flips).
+    // pixel here. Luma edges (t0 = color) -> blending weights (t0 = edges, t1 = area, t2 = search) -> neighborhood
+    // blending (t0 = color, t1 = weights). Vulkan's texture origin is top-left, as SMAA expects (no flips).
     if (!strncmp(name, "smaa_", 5)) {
         *stage = STAGE_FRAGMENT;
         static char *src[3];
@@ -505,7 +505,7 @@ static const char *builtin_src(const char *name, int *stage) {
                "}\n";
     }
     // FSR 1 RCAS: contrast-adaptive sharpening of the EASU output (same size). a.x = sharpness (exp2(-stops)),
-    // b.xy = image size. The lobe is limited so the result stays inside the neighbours' range; noise is damped.
+    // b.xy = image size. The lobe is limited so the result stays inside the neighbors' range; noise is damped.
     if (!strcmp(name, "rcas.frag")) {
         *stage = STAGE_FRAGMENT;
         return "#version 450\n"
@@ -585,9 +585,9 @@ static const char *builtin_src(const char *name, int *stage) {
                "}\n";
     }
     // Video tab "Anti-aliasing" FXAA (exec.c): fast approximate anti-aliasing at the game image's size. a.xy = 1 / size.
-    // A pixel on a luma edge (its neighbours' contrast past a threshold) is blended across the edge: the edge's
-    // direction from the 3x3 neighbourhood, its ends searched for along it, the pixel moved toward the edge by how
-    // near an end it is; subpixel aliasing blended by the neighbourhood's average.
+    // A pixel on a luma edge (its neighbors' contrast past a threshold) is blended across the edge: the edge's
+    // direction from the 3x3 neighborhood, its ends searched for along it, the pixel moved toward the edge by how
+    // near an end it is; subpixel aliasing blended by the neighborhood's average.
     if (!strcmp(name, "fxaa.frag")) {
         *stage = STAGE_FRAGMENT;
         return "#version 450\n"
@@ -774,7 +774,7 @@ static const char *builtin_src(const char *name, int *stage) {
                "  gl_Position = vec4(p * 2.0 - 1.0, pc.d.x, 1.0);\n"
                "}\n";
     }
-    // clear.frag.<f|i|u><index>: writes the push-constant colour to colour target <index>
+    // clear.frag.<f|i|u><index>: writes the push-constant color to color target <index>
     if (!strncmp(name, "clear.frag.", 11)) {
         *stage = STAGE_FRAGMENT;
         static __thread char buf[512];

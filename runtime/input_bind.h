@@ -77,7 +77,7 @@ bool bind_capture_active(int *dev, int *slot, int *ms_left);
 int bind_capture_keys(int keys[BIND_COMBO]);
 // Main thread, before anything else sees the event: true = consumed by a capture
 bool bind_capture_event(const SDL_Event *e);
-// Last change for the UI: 0 none, 1 set, 2 swapped (with *other), 3 cancelled, 4 timed out, 5 reset; *serial bumps
+// Last change for the UI: 0 none, 1 set, 2 swapped (with *other), 3 canceled, 4 timed out, 5 reset; *serial bumps
 int bind_last_result(int *dev, int *slot, int *other, int *serial);
 
 // ttydrecomp.ini: bind_pad_<input> / bind_key_<input>, a combo's other keys bind_keymod1_<input> / bind_keymod2_<input>
@@ -92,7 +92,7 @@ int bind_pad_from_name(const char *name);
 
 
 // Face buttons (Controls tab, g_settings.face_buttons, FACE_*):
-// - Labels (the default): in menus by what they're labelled on the controller, not where they sit - the button marked
+// - Labels (the default): in menus by what they're labeled on the controller, not where they sit - the button marked
 //   A (Cross) is A, B (Circle) is B, X (Square) is X, Y (Triangle) is Y: on an Xbox or PlayStation controller A is the
 //   bottom one, on a Switch controller the right one. In play they go through the bindings above (by position by
 //   default, as on a Switch: the bottom one jumps).
@@ -101,7 +101,7 @@ int bind_pad_from_name(const char *name);
 // bind_face_label: the Switch input (BIND_A .. BIND_Y) a face button means in menus, -1 for another button. which: the
 // controller it came from (0: the game's - runtime/hle/input.c).
 int bind_face_label(uint32_t which, int host);
-// The face button labelled as Switch input `slot` (BIND_A .. BIND_Y) on the game's controller
+// The face button labeled as Switch input `slot` (BIND_A .. BIND_Y) on the game's controller
 int bind_label_host(int slot);
 extern const char *const g_face_names[];  // ttydrecomp.ini's face_buttons: "labels", "nintendo", "xbox"
 // set swaps the face buttons in the current bindings (and the defaults they're compared with) going to or from Xbox;

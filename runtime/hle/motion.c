@@ -8,8 +8,8 @@
 // counter-clockwise seen from the axis' end; the accelerometer in G, -1 on z lying level (it reads gravity, not the
 // push against it); angle: the angular velocity summed up (turns); direction: the controller's axes in the world (rows
 // x, y, z), the identity when it lies level pointing ahead - integrated from the gyro, its tilt pulled toward the
-// measured gravity (a Mahony filter's proportional term), its heading free (the game recentres its cursor itself).
-// The gyro's bias is learnt while the controller is still (SDL passes the raw sensor).
+// measured gravity (a Mahony filter's proportional term), its heading free (the game recenters its cursor itself).
+// The gyro's bias is learned while the controller is still (SDL passes the raw sensor).
 //
 // Sources: the controller in use, through SDL; or, when it has no gyro (Steam Input's virtual pad), the real controller
 // behind it - DualSense, DualShock 4, Switch Pro Controller, Joy-Con, Steam Controller, the Steam Deck's own - read
@@ -139,9 +139,9 @@ static void sensor_sample(int sensor, const float *d, uint64_t ts, bool direct) 
         // still = lying on something, not held: the gyro's reading steady (within ~0.3 deg/s of its quarter-second
         // mean - a hand always trembles more), that mean small (a bias, not a turn) and the accelerometer steady at
         // 1 G. A second of it teaches the bias (the mean: slowly); a second and a half is "at rest" - the game's "put
-        // down" (picked up again, it recentres the pointer; a gyro reading exactly 0 between moves made it ask every
+        // down" (picked up again, it recenters the pointer; a gyro reading exactly 0 between moves made it ask every
         // few seconds). (Judged by steadiness, not by closeness to the bias: a bias larger than the threshold would
-        // never have been learnt.) "1 G" within 0.1: accelerometers are off by a few percent (a Steam Deck read 0.958
+        // never have been learned.) "1 G" within 0.1: accelerometers are off by a few percent (a Steam Deck read 0.958
         // lying still).
         float k = fminf(1, dt / 0.25f), dev = 0, mean = 0;
         for (int i = 0; i < 3; i++) {
@@ -751,7 +751,7 @@ void motion_frame(uint64_t frame) {
 // side at the screen's edge, tilted WM_PITCH_EDGE up or down - what the game's Pointer scheme turns into its cursor
 // (CNXSixAxisAnalysis::UpdateCursor: the forward axis' heading and pitch from a reference, 2 / pi of a radian per
 // unit). The reference is kept straight ahead (wiimote_pin_cursor) so the cursor goes where the remote points
-// whenever the game recentres. Its accelerometer is the controller's (the game's shake / flick gestures); the turning
+// whenever the game recenters. Its accelerometer is the controller's (the game's shake / flick gestures); the turning
 // rate comes from the pointer's motion. The sensor bar out of sight: the last orientation stays.
 // (measured at the game's default aim sensitivity: 0.35 put the reticle 1.33 times as far out as the pointer, both ways)
 #define WM_YAW_EDGE 0.26f    // radians at the screen's edge (LARECOMP_WIIMOTE_EDGE=<x>:<y> for measuring)
@@ -795,7 +795,7 @@ static void wiimote_motion(SixAxisState *s, uint64_t frame) {
     s->sampling = ++wm.sampling;
     s->attributes = 1;
     // at rest: lying still (the accelerometer steady at 1 G for 1.5 s) and not pointing at the screen - the game's
-    // "put down" (its calibration waits for it; picked up again, it recentres, which the pinned reference makes
+    // "put down" (its calibration waits for it; picked up again, it recenters, which the pinned reference makes
     // harmless). A remote that sees the sensor bar is in a hand.
     float an = sqrtf(r.accel[0] * r.accel[0] + r.accel[1] * r.accel[1] + r.accel[2] * r.accel[2]), j = 0;
     for (int i = 0; i < 3; i++) j = fmaxf(j, fabsf(r.accel[i] - wm.last_accel[i]));
@@ -806,7 +806,7 @@ static void wiimote_motion(SixAxisState *s, uint64_t frame) {
 // Before the game reads its controller each frame (CNXJoyCon_NPad::Poll, a virtual call: hle_override): player 1's
 // six-axis analysis (pad + 0x2908 + slot * 0xE0, the slot at pad + 0x1C: CNXJoyCon_NPad::ResetRightCursor) gets its
 // cursors' reference set straight ahead - heading (0, 0, 1) at +0xC0 / +0xCC in its x' = -x, z' = y frame, pitch
-// acos(0) at +0xD8 / +0xDC - and its recentre requests (+0x9C / +0x9D) dropped, while the Wii Remote points.
+// acos(0) at +0xD8 / +0xDC - and its recenter requests (+0x9C / +0x9D) dropped, while the Wii Remote points.
 static GuestFn g_npad_poll;
 static void rt_npad_poll(Cpu *c) {
     uint64_t pad = c->x[0];

@@ -198,7 +198,7 @@ extern "C" void controls_bindings_draw(float scale) {
         else if (kind == 2)
             snprintf(msg, sizeof msg, "%s is now %s; %s moved to %s (swapped).", bind_input_name(rslot), now,
                      bind_input_name(rother), other);
-        else if (kind == 3) snprintf(msg, sizeof msg, "Cancelled: %s unchanged.", bind_input_name(rslot));
+        else if (kind == 3) snprintf(msg, sizeof msg, "Canceled: %s unchanged.", bind_input_name(rslot));
         else if (kind == 4) snprintf(msg, sizeof msg, "Nothing pressed: %s unchanged.", bind_input_name(rslot));
         if ((kind == 1 || kind == 2) && rdev == BIND_DEV_KEY) {  // a combo's first keys bound by themselves too
             int k[BIND_COMBO], nk = bind_key_combo(rslot, k);

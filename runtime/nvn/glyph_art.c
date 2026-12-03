@@ -1,4 +1,4 @@
-// Button prompt icons, redrawn (see glyph_art.h): decode the game's icon (bcdec), measure its colours, take its
+// Button prompt icons, redrawn (see glyph_art.h): decode the game's icon (bcdec), measure its colors, take its
 // symbol out, draw the new one with 4x4 supersampling, encode it back to BC7 (mode 6). Everything here works on the
 // icon upright, in its own pixels; the game's 36 x 36 icons are the reference size the shapes are laid out for.
 #include <math.h>
@@ -23,8 +23,8 @@ static float lum(const float *c) { return 0.3f * c[0] + 0.59f * c[1] + 0.11f * c
 
 // ------------------------------------------------------------------ BC7 mode 6 encoder
 // One subset, RGBA endpoints of 7 bits + a shared low bit each, 4-bit indices. Endpoints from the block's principal
-// axis, then refined by least squares on the chosen indices; colour errors count by the pixel's alpha (a transparent
-// pixel's colour doesn't show).
+// axis, then refined by least squares on the chosen indices; color errors count by the pixel's alpha (a transparent
+// pixel's color doesn't show).
 static const int k_w4[16] = {0, 4, 9, 13, 17, 21, 26, 30, 34, 38, 43, 47, 51, 55, 60, 64};
 
 static void quantize(const float e[4], int q[4], int *p) {  // -> 7-bit values and the shared bit, best of both bits
@@ -143,7 +143,7 @@ typedef struct {
     int w, h;
     Px px[MAXW * MAXW];
     float cov[MAXW * SS * MAXW * SS];  // the symbol being drawn, supersampled
-    float fill[4], ring[3], glyph[3];  // the icon's colours: its inside (with its alpha), its rim, its symbol
+    float fill[4], ring[3], glyph[3];  // the icon's colors: its inside (with its alpha), its rim, its symbol
 } Icon;
 
 static stbtt_fontinfo g_font;
@@ -186,7 +186,7 @@ static bool in_tri(float x, float y, const float *t) {
     return (d0 >= 0 && d1 >= 0 && d2 >= 0) || (d0 <= 0 && d1 <= 0 && d2 <= 0);
 }
 
-// a label, centred on cx, cy, its capitals cap pixels tall, no wider than maxw
+// a label, centered on cx, cy, its capitals cap pixels tall, no wider than maxw
 static void draw_text(Icon *ic, const char *s, float cx, float cy, float cap, float maxw) {
     if (!g_font_ok || !*s) return;
     int x0, y0, x1, y1;
@@ -226,7 +226,7 @@ static void draw_text(Icon *ic, const char *s, float cx, float cy, float cap, fl
     }
 }
 
-// the supersampled coverage, downsampled, laid over the icon in colour c (a: its opacity); glow: a soft halo first
+// the supersampled coverage, downsampled, laid over the icon in color c (a: its opacity); glow: a soft halo first
 static void composite(Icon *ic, const float *c, float a, float glow) {
     int cw = ic->w * SS;
     float *k = malloc(sizeof(float) * ic->w * ic->h);
@@ -261,7 +261,7 @@ static void composite(Icon *ic, const float *c, float a, float glow) {
     free(k);
 }
 
-// replaces the icon where the coverage is, with colour c and alpha a (a shape's own body, not laid over)
+// replaces the icon where the coverage is, with color c and alpha a (a shape's own body, not laid over)
 static void paint(Icon *ic, const float *c, float a) {
     int cw = ic->w * SS;
     for (int y = 0; y < ic->h; y++)
@@ -277,7 +277,7 @@ static void paint(Icon *ic, const float *c, float a) {
         }
 }
 
-// ------------------------------------------------------------------ the icon's own colours, and its symbol taken out
+// ------------------------------------------------------------------ the icon's own colors, and its symbol taken out
 // to the nearest transparent pixel (or the image's edge), up to 8 pixels (all that's asked: is it 2.5 / 5 inside)
 static float edge_dist(const Icon *ic, int x, int y) {
     float best = fminf(fminf(fminf(x + 0.5f, y + 0.5f), fminf(ic->w - x - 0.5f, ic->h - y - 0.5f)), 8);
@@ -304,7 +304,7 @@ static void measure(Icon *ic, bool *letter, float inner_d) {
     float lmed = ni ? ls[ni / 2] : 0, thr = lmed + 0.3f * (lmax - lmed);
     bool *raw = calloc(n, 1);
     for (int i = 0; i < n; i++) raw[i] = d[i] >= inner_d && lum(ic->px[i].c) > thr;
-    // the colours: the symbol's (its brightest), the inside's (the middle of the rest), the rim's (bright, at the edge)
+    // the colors: the symbol's (its brightest), the inside's (the middle of the rest), the rim's (bright, at the edge)
     float g[3] = {0}, f[4] = {0}, r[3] = {0};
     int ng = 0, nf = 0, nr = 0;
     for (int i = 0; i < n; i++) {
@@ -356,7 +356,7 @@ static void erase(Icon *ic, const bool *letter) {
 }
 
 // ------------------------------------------------------------------ the symbols
-// (k: the icon's size over the reference 36 pixels; cx, cy: where the symbol is centred)
+// (k: the icon's size over the reference 36 pixels; cx, cy: where the symbol is centered)
 static void draw_symbol(Icon *ic, const GaSpec *s, int shape, float k, float cx, float cy) {
     float hw = 1.3f * k;  // stroke half-width (the game's letters: about 2.6 pixels)
     switch (s->sym) {
@@ -416,7 +416,7 @@ static void draw_symbol(Icon *ic, const GaSpec *s, int shape, float k, float cx,
     }
 }
 
-// a key: its body in the icon's colours (rim around, a deeper lower edge), its label in the symbol's
+// a key: its body in the icon's colors (rim around, a deeper lower edge), its label in the symbol's
 static void draw_key(Icon *ic, float cx, float cy, float hx, float hy, float r, float rim, const char *label,
                      float cap, int arrow, bool lit) {
     float k = ic->w / 36.0f;
@@ -545,7 +545,7 @@ bool glyph_art_render(uint8_t *bc7, int w, int h, int shape, int dot_lit, const 
                     ic->px[((int)(org[from][1] * k) + y) * w + (int)(org[from][0] * k) + x] = dark[y * n + x];
                 }
         }
-    } else {  // the symbol replaced, in the shape's own colours
+    } else {  // the symbol replaced, in the shape's own colors
         if (shape == GA_DOTS || shape == GA_STICK) {  // (no letter to take out: a round button drawn over it)
             memset(ic->px, 0, sizeof(Px) * w * h);
             cov_clear(ic);
@@ -564,7 +564,7 @@ bool glyph_art_render(uint8_t *bc7, int w, int h, int shape, int dot_lit, const 
         composite(ic, ic->glyph, 1, 0.45f);
     }
     free(letter);
-    // encoded back, rows bottom first again; colour under fully transparent pixels black, as the game's
+    // encoded back, rows bottom first again; color under fully transparent pixels black, as the game's
     Px *flip = malloc(sizeof(Px) * w * h);
     for (int y = 0; y < h; y++)
         for (int x = 0; x < w; x++) {

@@ -349,7 +349,7 @@ SDL_Gamepad *input_gamepad(void) { return host_test ? NULL : pad; }  // (binding
 // bottom one jumps on every controller). As with the menu keys, a button keeps the meaning it was pressed with until
 // it's let go (A starting the game isn't also a jump). Nintendo / Xbox: the bindings everywhere, as before.
 // The game's paused messages (an item's "acquired" text: game.c game_message_screen) are play's: their icons show the
-// buttons for play (glyphs.c; issue #52), so there the face buttons are their bindings - but the one labelled A
+// buttons for play (glyphs.c; issue #52), so there the face buttons are their bindings - but the one labeled A
 // confirms as in every menu, so both it and play's A (the right button) close a message.
 static uint8_t pad_menu[4];  // SDL_GAMEPAD_BUTTON_SOUTH, EAST, WEST, NORTH: pressed in a menu
 static uint32_t pad_was;
@@ -955,8 +955,8 @@ static int32_t clamp_axis(int32_t v) { return v > 32767 ? 32767 : v < -32767 ? -
 // trigger) = B, Z = ZL, C = Y, + = X (missile), 2 = Plus (the map), 1 = Minus (the pause menu), the d-pad = the d-pad, the
 // Nunchuk's stick = the left stick; - held turns the stick into the right stick (the beams: a push snaps to its
 // direction, Samus stands still meanwhile; the user's layout, 2026-10-29). (ZR / R, the Pointer scheme's "reset
-// gyro", aren't needed: the IR pointer doesn't drift.) Home: the pointer centred where the remote points now (the Controls tab's
-// "Centre the pointer" from the couch: with the sensor bar above or below the screen, an uncentred pointer reads
+// gyro", aren't needed: the IR pointer doesn't drift.) Home: the pointer centered where the remote points now (the Controls tab's
+// "Center the pointer" from the couch: with the sensor bar above or below the screen, an uncentered pointer reads
 // off the middle - seen with the real remote, the view kept turning down).
 static uint64_t wiimote_buttons(int32_t *lx, int32_t *ly, int32_t *rx, int32_t *ry) {
     WiimoteState w;

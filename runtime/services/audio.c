@@ -11,7 +11,7 @@
 #include "../settings.h"
 #include "../ipc.h"
 
-// ------------------------------------------------------------------ audren: a CPU mixer modelled on
+// ------------------------------------------------------------------ audren: a CPU mixer modeled on
 // Ryujinx's AudioRenderer (VoiceState / DataSourceHelper / StateUpdater, copies in notes/ryujinx_audio).
 // Voices decode PCM16 / ADPCM wave buffers, resample to 48 kHz, and mix into their destination mix's
 // buffers (or a splitter's destinations); sub mixes route into their destination; the final mix feeds the
@@ -56,7 +56,7 @@ typedef struct {
     uint32_t splitter_id;
     uint32_t chan_ids[6];
     uint64_t ds_addr;
-    uint16_t behaviour;
+    uint16_t behavior;
     uint8_t bq_on[2], bq_reset[2];
     uint8_t bq_was[2];  // the filter was applied last frame (switched on or off: faded over a frame, mix_voices)
     float bq[2][5];  // a0 a1 a2 b1 b2 (the last enabled ones: a filter switched off fades out with them)
@@ -196,7 +196,7 @@ static int decode_voice(Voice *v, int ch, ChanState *cs, int16_t *out, int need)
                 cs->loop_count++;
                 if (wb->loop_count >= 0 && (n == 0 || cs->loop_count > wb->loop_count)) mark_end(cs, wb, &idx);
                 if (n == 0) break;
-                if (v->behaviour & 1) cs->played = 0;  // PlayedSampleCountResetWhenLooping
+                if (v->behavior & 1) cs->played = 0;  // PlayedSampleCountResetWhenLooping
             } else {
                 mark_end(cs, wb, &idx);
             }
@@ -621,7 +621,7 @@ static void reverb3d_process(Reverb3d *rv, float *const *in, float *const *out, 
     static const int8_t oe4[20] = {0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 1, 1, 1, 0, 0, 0, 0, 3, 3, 3};
     static const int8_t oe6[40] = {4, 5, 0, 5, 0, 5, 1, 5, 1, 5, 1, 5, 1, 5, 2, 5, 2, 5, 2, 5, 1, 5, 1, 5, 1, 5, 0, 5,
                                    0, 5, 0, 5, 0, 5, 3, 5, 3, 5, 3, 5};
-    static const int8_t tf6[6] = {0, 1, 2, 3, -1, 3};  // FDN line per output channel (front centre: its own delay)
+    static const int8_t tf6[6] = {0, 1, 2, 3, -1, 3};  // FDN line per output channel (front center: its own delay)
     int ch = rv->p.ch, ne = ch == 6 ? 40 : 20;
     const int8_t *oe = ch == 1 ? oe1 : ch == 2 ? oe2 : ch == 4 ? oe4 : oe6;
     float dry = rv->p.dry_gain;
@@ -1115,7 +1115,7 @@ static void render_frame(Renderer *r, float *sink) {
 }
 
 // The sink's 5.1 (FL FR FC LFE BL BR, SDL's order for 6 channels too) as n interleaved output channels. 2: folded to
-// stereo, the centre and surrounds at -3 dB and the LFE at -12 dB in both sides. 6: as it is. 8 (SDL's 7.1: FL FR FC
+// stereo, the center and surrounds at -3 dB and the LFE at -12 dB in both sides. 6: as it is. 8 (SDL's 7.1: FL FR FC
 // LFE BL BR SL SR): each surround spread over its back and side speakers at -3 dB, heard between them - about where
 // a 5.1 surround speaker stands (the game has no 7.1 mix: the Switch's sink takes 6 channels at most).
 static void speaker_layout(const float *s, float *o, int n, uint32_t N) {
@@ -1282,7 +1282,7 @@ static void update_voice(Renderer *r, Voice *v, const uint8_t *p, uint8_t *out) 
     memcpy(&v->splitter_id, p + 92, 4);
     memcpy(v->chan_ids, p + 320, 24);
     v->flush += p[345];
-    memcpy(&v->behaviour, p + 348, 2);
+    memcpy(&v->behavior, p + 348, 2);
     if (p[344]) v->drop = 0;
     for (int f = 0; f < 2; f++) {  // BiquadFilterParameter: enable, reserved, s16 numerator[3], denominator[2] (Q14)
         const uint8_t *b = p + 36 + f * 12;

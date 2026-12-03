@@ -525,7 +525,7 @@ static void dec_start(Cpu *c) {
 // decoders and nulls its pointers to them, and only then tells its decoder thread (0x70009114b0) to exit: an event
 // of ours still set by then wakes that thread into a virtual call through the null decoder (signal 11 after the
 // title's attract movie, when the thread was slow to run). A stopped hardware decoder signals nothing, so stop
-// signalling here and clear what is still set.
+// signaling here and clear what is still set.
 static void dec_stop(Cpu *c) {
     Decoder *d = self_state(c);
     static uint64_t clear_event;

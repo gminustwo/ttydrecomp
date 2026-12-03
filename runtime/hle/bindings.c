@@ -155,7 +155,7 @@ int bind_face_label(uint32_t which, int host) {
     case SDL_GAMEPAD_BUTTON_LABEL_B: case SDL_GAMEPAD_BUTTON_LABEL_CIRCLE: return BIND_B;
     case SDL_GAMEPAD_BUTTON_LABEL_X: case SDL_GAMEPAD_BUTTON_LABEL_SQUARE: return BIND_X;
     case SDL_GAMEPAD_BUTTON_LABEL_Y: case SDL_GAMEPAD_BUTTON_LABEL_TRIANGLE: return BIND_Y;
-    default: return xbox_place(host);  // (unlabelled: as an Xbox controller, as most PC controllers are)
+    default: return xbox_place(host);  // (unlabeled: as an Xbox controller, as most PC controllers are)
     }
 }
 

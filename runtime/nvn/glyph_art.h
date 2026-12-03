@@ -1,5 +1,5 @@
 // Button prompt icons redrawn for the controller in use (runtime/hle/glyphs.c decides what, this draws it): the
-// game's own icon decoded, its symbol taken out and another drawn in its colours, then encoded back to BC7.
+// game's own icon decoded, its symbol taken out and another drawn in its colors, then encoded back to BC7.
 #pragma once
 #include <stdbool.h>
 #include <stdint.h>

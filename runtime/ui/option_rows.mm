@@ -71,7 +71,7 @@ static int row(const char *label, const std::string &value, bool changed, const 
         ImGui::SetNavCursorVisible(true);
         ImGui::SetScrollHereY(0);
     }
-    bool off = g_next_disabled;  // (greyed out: still selectable, so its description shows, but it can't change)
+    bool off = g_next_disabled;  // (grayed out: still selectable, so its description shows, but it can't change)
     g_next_disabled = false;
     bool hov = ImGui::IsItemHovered(), foc = ImGui::IsItemFocused() && ImGui::GetCurrentContext()->NavCursorVisible;
     int step = clicked && !off ? 2 : 0;
@@ -108,7 +108,7 @@ static int row(const char *label, const std::string &value, bool changed, const 
     if (upper)
         for (char &c : t) c = (char)toupper((unsigned char)c);
     float ty = p.y + (h - fs) * 0.5f;
-    ImU32 label_col = off ? IM_COL32(135, 110, 90, 255) : theme::u32(theme::mp_text);  // (greyed out: clearly dim)
+    ImU32 label_col = off ? IM_COL32(135, 110, 90, 255) : theme::u32(theme::mp_text);  // (grayed out: clearly dim)
     dl->AddText(ImVec2(p.x + pad, ty), label_col, t.c_str());
     float right = p.x + w - pad;  // (the value's right edge)
     if (check >= 0) {  // a check box at the right end; the value (a number, say) before it
@@ -230,7 +230,7 @@ bool opt_text(const char *label, char *buf, size_t cap, const char *hint, const 
     if (focus > 0) ImGui::SetKeyboardFocusHere(), focus--;
     bool done = ui_input_text("##text", buf, cap, ImGuiInputTextFlags_EnterReturnsTrue, hint, label);
     if (ImGui::IsItemFocused()) g_desc_focus = desc ? desc : "";
-    if (done || ui_input_text_cancelled() || (focus == 0 && !ImGui::IsItemActive() && !osk_is_open())) editing = 0;
+    if (done || ui_input_text_canceled() || (focus == 0 && !ImGui::IsItemActive() && !osk_is_open())) editing = 0;
     ImGui::PopID();
     return done;
 }

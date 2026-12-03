@@ -53,7 +53,7 @@ def is_mem(w):
 
 
 def classify(w):
-    """Skip instructions whose single-step behaviour can't be compared."""
+    """Skip instructions whose single-step behavior can't be compared."""
     if (w & 0xFC000000) == 0x94000000 or (w & 0xFC000000) == 0x14000000:
         return 'branch'
     if (w & 0xFFC00000) == 0xD5000000:  # system

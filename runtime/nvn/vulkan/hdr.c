@@ -228,7 +228,7 @@ void vk_hdr_menu_end(VkCommandBuffer cb) {
 }
 
 // device.c vk_frame_end: the composite (its rendering ended) into the swapchain image (in COLOR_ATTACHMENT_OPTIMAL),
-// in its colour space
+// in its color space
 void vk_hdr_frame_finish(VkCommandBuffer cb, VkImageView sc_view) {
     vk_full_barrier(cb);
     begin_in(cb, sc_view, g_vk.sc_format, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, g_vk.sc_extent, VK_ATTACHMENT_LOAD_OP_DONT_CARE, NULL);
@@ -334,14 +334,14 @@ void vk_hdr_shot_check(const VkSpan *s, uint32_t w, uint32_t h) {
 }
 
 // ------------------------------------------------------------------ the game's tonemapper
-// The tonemap pass (one shader: the scene, sampler2D t0, and two colour LUTs, sampler3D t1 / t2): per channel the
-// exposed scene colour x goes through a curve - a toe below cb3[2].z, a line, a shoulder from cb3[2].w,
+// The tonemap pass (one shader: the scene, sampler2D t0, and two color LUTs, sampler3D t1 / t2): per channel the
+// exposed scene color x goes through a curve - a toe below cb3[2].z, a line, a shoulder from cb3[2].w,
 // u = x * cb3[3].y + cb3[3].z, y = u / (u + 1) * cb3[3].x + cb3[3].w, which flattens out at white -, and y (a
 // gamma-like encoding: shown as is, it looks washed out) indexes the LUTs (t1 at y * cb3[4].y + cb3[4].x), which give
-// the graded linear colour. Patched: the LUT coordinates are kept; at the end, for the brightest channel past the
+// the graded linear color. Patched: the LUT coordinates are kept; at the end, for the brightest channel past the
 // shoulder's start, x is recovered from y (the shoulder inverted) and taken on by a shoulder of the same value and
 // slope there that rises, in linear light, to the peak over paper white (rscale[64].z) instead of 1 - the graded
-// colour scaled by how much brighter that is. Below the shoulder nothing changes; with HDR off (0) neither does
+// color scaled by how much brighter that is. Below the shoulder nothing changes; with HDR off (0) neither does
 // anything else.
 // Then Wide color (rscale[64].w, 0..1; 0 with HDR off): the game's colors are all inside BT.709 (sRGB textures, the
 // scene in R11G11B10). The color's channels are taken as BT.2020's - as a wide-gamut screen shows an ordinary
