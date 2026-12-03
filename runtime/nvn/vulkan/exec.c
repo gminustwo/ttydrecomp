@@ -2039,6 +2039,16 @@ static void translate_program(void *arg) {
     save_glsl(p->vi->msl, p->code[0], "vs");
     save_glsl(p->fi->msl, p->code[1], "fs");
     if (p->has_gs) save_glsl(p->gi->msl, p->code[2], "gs");
+    if (p->pre && getenv("LARECOMP_SAVE_PRE_GLSL")) {  // (debug) a pre-loaded program's, by its ckey: build/glsl/c<ckey>_*
+        mkdir("build/glsl", 0755);
+        const char *src[2] = {p->vi->msl, p->fi->msl}, *sfx[2] = {"vs", "fs"};
+        for (int i = 0; i < 2; i++) {
+            char path[96];
+            snprintf(path, sizeof path, "build/glsl/c%016llx_%s.glsl", (unsigned long long)p->ckey, sfx[i]);
+            FILE *f = src[i] ? fopen(path, "w") : NULL;
+            if (f) { fputs(src[i], f); fclose(f); }
+        }
+    }
     run_job(compile_program, p);
 }
 
@@ -2741,6 +2751,10 @@ static void build_pipeline(void *arg) {
         if (took > 250000000ull && !pp->pre && atomic_fetch_add(&nslow, 1) < 40)
             LOG("[vk] slow pipeline build: %.2f s (vs %llx fs %llx)\n", took / 1e9, (unsigned long long)k->prog->code[0],
                 (unsigned long long)k->prog->code[1]);
+        static int pre_log = -1;  // (debug) LARECOMP_LOG_PRE_SLOW=1: the pre-load's too, by program (its ckey)
+        if (pre_log < 0) pre_log = getenv("LARECOMP_LOG_PRE_SLOW") != NULL;
+        if (pre_log && pp->pre && took > 250000000ull)
+            LOG("[vk] slow pipeline build (pre-load): %.2f s (program %016llx)\n", took / 1e9, (unsigned long long)k->prog->ckey);
     }
     atomic_fetch_add(&stat_compiles, 1);
     atomic_store(&vk_last_build_ns, plat_now_ns());
