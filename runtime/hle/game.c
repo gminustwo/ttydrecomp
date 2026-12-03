@@ -126,6 +126,31 @@ int game_resolution(void) {
     return at_start;
 }
 
+// The game's light lists - a 2 KB list of the lights on each 16 x 16 tile of its 3D image, which its compute shaders
+// fill - are two buffers of 0xff0000 bytes in its 61 MB graphics memory pool: 120 x 68 tiles, 1920 x 1080's. Fl4sh's
+// bigger resolutions draw more tiles (3840 x 2160: 240 x 135), and the lists ran on ~50 MB past each buffer, over what
+// follows it in the pool - the Save Block's shadow volume among it, two corners of its box broken: the shadow, meant
+// for everything under the block, fell on part of Mario as a black triangle (user's Steam clip, 2026-12-03). The
+// buffers are as big as the tiles need instead, the pool bigger by the difference (tools/patches.py).
+uint64_t rt_light_list_size(void) {
+    static uint64_t size;
+    if (!size) {
+        extern uint32_t mods_code_mask(void);
+        int r = game_resolution();
+        uint32_t m = mods_code_mask();  // (or a mod folder's code patches: the biggest size on)
+        int w = 1920, h = 1080;
+        if (r == GAME_RES_8K || (m & 1u << MOD_RES8K)) w = 7680, h = 4320;
+        else if (r == GAME_RES_4K || (m & 1u << MOD_RES4K)) w = 3840, h = 2160;
+        else if (r == GAME_RES_3440 || (m & 1u << MOD_RES3440)) w = 3440, h = 1440;
+        else if (r == GAME_RES_1440 || (m & 1u << MOD_RES1440)) w = 2560, h = 1440;
+        uint64_t need = (uint64_t)((w + 15) / 16) * (uint64_t)((h + 15) / 16) * 2048;
+        size = need > 0xff0000 ? need : 0xff0000;
+        LOG("[mods] light lists: %llu tiles, two buffers of %#llx bytes\n", (unsigned long long)(size / 2048),
+            (unsigned long long)size);
+    }
+    return size;
+}
+
 int rt_mod(int id) {
     static _Atomic int seen;  // (each mod's first look, logged: the game reached that code)
     int on;

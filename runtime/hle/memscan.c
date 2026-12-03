@@ -10,6 +10,7 @@
 //   poke:<hex address>=<n>        writes the 32-bit n there (to see what a value does)
 //   pdump:<hex global>[+<off>]    the 256 bytes at the pointer a global holds (plus off)
 //   pwatch:<global>+<off>/<len>   the functions touching those bytes from then on ([watch] lines)
+//   watch:<hex address>/<hex len> the same for an address
 //   cnt:snap / find / keep / reset  frame-counted timers: words growing a fixed amount a frame, then which reset
 //   mv:snap / find / same / still  positions: floats moving steadily while walking, then staying
 //   pokef:<hex address>=<float>   writes a float there
@@ -353,6 +354,16 @@ void memscan_frame(uint64_t frame) {
         else if (!strcmp(kind, "dump")) {
             uint64_t a = strtoull(arg, NULL, 16), end;
             if (readable(a, &end)) dump(a, 256);
+        }
+        else if (!strcmp(kind, "watch")) {  // watch:<hex address>/<hex length>: the accesses there from now on
+            unsigned long long a = 0, len = 4;
+            uint64_t end;
+            if (sscanf(arg, "%llx/%llx", &a, &len) < 1 || !readable(a, &end)) continue;
+            extern uint64_t g_watch_lo, g_watch_hi;
+            extern void watch_arm(void);
+            g_watch_lo = a, g_watch_hi = a + len;
+            LOG("[scan] watching %llx+%llx\n", a, len);
+            watch_arm();
         }
         else if (!strcmp(kind, "pdump") || !strcmp(kind, "pwatch")) {
             // pdump:<hex global>[+<hex offset>]: the 256 bytes at the pointer the global holds (plus the offset);

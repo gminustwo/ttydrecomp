@@ -2045,6 +2045,13 @@ static void translate_program(void *arg) {
     override_glsl(&p->fi->msl, p->code[1], "fs");
     if (p->has_gs) override_glsl(&p->gi->msl, p->code[2], "gs");  // (emulated: inside the vs source)
     p->vs_uses_vid = strstr(p->vi->msl, "gl_VertexIndex") != NULL;
+    {   // (a translation slow to build: in the log, so a hitch from one can be told apart)
+        static _Atomic int nlog;
+        for (int i = 0; i < 2; i++)
+            if ((i ? p->fi : p->vi)->every_case && atomic_fetch_add(&nlog, 1) < 10)
+                LOG("[shader] %s code %llx: indirect jumps not read as jump tables - every instruction a case, slow to "
+                    "build\n", i ? "fragment" : "vertex", (unsigned long long)p->code[i]);
+    }
     save_glsl(p->vi->msl, p->code[0], "vs");
     save_glsl(p->fi->msl, p->code[1], "fs");
     if (p->has_gs) save_glsl(p->gi->msl, p->code[2], "gs");
@@ -3031,6 +3038,32 @@ typedef struct { uint32_t magic, version, key_size, prog_size, pipe_size, nfiles
 typedef struct { uint16_t file, kind; uint32_t outer_size; uint64_t outer_off; uint32_t inner_off, code_off; } ListLoc;
 static atomic_int seed_done, seed_total;  // (the start screen's progress: programs looked at / to look at)
 
+// A list program recorded before its stages' jump tables were read (pre_old_tables would leave it out): its keys given
+// them now - the constants start at the code's end rounded up to 256 bytes (as with_jump_tables finds them in every
+// TTYD stage with tables), the tables read from the game file's bytes after the code (avail) - and its ckey made again,
+// as get_program makes it in play. False: nothing to do (no stage without them that has them now, or they don't fit).
+static bool list_rekey(RecProg *r, uint8_t *const code[3], const uint32_t avail[3]) {
+    static const int stage[2] = {STAGE_VERTEX, STAGE_FRAGMENT};
+    RecProg n = *r;
+    bool changed = false;
+    for (int i = 0; i < 2; i++) {
+        ShaderKey *k = i == 0 ? &n.vkey : &n.fkey;
+        if (k->cb1_at || !code[i]) continue;
+        uint32_t ext = maxwell_jump_tables(code[i], n.len[i], stage[i]);
+        size_t c1 = ((size_t)n.len[i] + 255) & ~(size_t)255;
+        if (!ext || c1 / 256 > 0xFFFF || c1 + ext > avail[i]) continue;
+        k->cb1_at = (uint16_t)(c1 / 256);
+        size_t len = maxwell_code_size(code[i], c1 + ext, stage[i], k);
+        if (len != c1 + ext) { k->cb1_at = 0; continue; }
+        n.len[i] = (uint32_t)len;
+        changed = true;
+    }
+    if (!changed) return false;
+    n.ckey = prog_ckey(&n, (const uint8_t *const *)code);
+    *r = n;
+    return true;
+}
+
 typedef struct GameFiles GameFiles;  // (services/fs.c)
 GameFiles *game_files_open(void);
 bool game_files_read(GameFiles *g, const char *path, uint64_t off, void *dst, uint64_t n);
@@ -3156,9 +3189,9 @@ static void shader_list_seed(void) {
         if (at + 2 + l <= n) memcpy(files[i], b + at + 2, l);
         at += 2 + l;
     }
-    typedef struct { RecProg r; ListLoc loc[3]; uint8_t *code[3]; bool want; } ListProg;
+    typedef struct { RecProg r; ListLoc loc[3]; uint8_t *code[3]; uint32_t avail[3]; bool want, had; } ListProg;
     ListProg *lp = calloc(lh.nprogs + 1, sizeof *lp);
-    int nwant = 0, have_already = 0, other_device = 0;
+    int nwant = 0, nnew = 0, have_already = 0, other_device = 0;  // (nwant: the code to read; nnew: not recorded)
     for (uint32_t i = 0; i < lh.nprogs && at + sizeof(RecProg) <= n; i++) {
         memcpy(&lp[i].r, b + at, sizeof(RecProg));
         at += sizeof(RecProg);
@@ -3170,10 +3203,12 @@ static void shader_list_seed(void) {
         pthread_mutex_lock(&rec_lock);
         bool had = set_has(&rec_progs, lp[i].r.ckey);
         pthread_mutex_unlock(&rec_lock);
-        lp[i].want = fits && !had;
-        nwant += lp[i].want, have_already += had, other_device += !fits;
+        // (one recorded before its jump tables were read, maybe - list_rekey: looked at again, from the game files)
+        lp[i].had = had;
+        lp[i].want = fits && (!had || !lp[i].r.vkey.cb1_at || !lp[i].r.fkey.cb1_at);
+        nwant += lp[i].want, nnew += lp[i].want && !had, have_already += had, other_device += !fits;
     }
-    atomic_store(&seed_total, nwant);
+    atomic_store(&seed_total, nnew);
     // the code of the programs to add, by location: each asset inflated once, each stream in it once
     ListRef *refs = malloc((size_t)(nwant * 3 + 1) * sizeof *refs);
     int nrefs = 0;
@@ -3204,8 +3239,10 @@ static void shader_list_seed(void) {
             ListProg *p = &lp[refs[i].prog];
             uint32_t len = p->r.len[refs[i].stage];
             if (L->code_off <= outer_n && len <= outer_n - L->code_off && len > 0x80) {
-                p->code[refs[i].stage] = malloc(len);
-                memcpy(p->code[refs[i].stage], outer + L->code_off, len);
+                size_t avail = outer_n - L->code_off < (size_t)len + 0x10000 ? outer_n - L->code_off : (size_t)len + 0x10000;
+                p->code[refs[i].stage] = malloc(avail);
+                memcpy(p->code[refs[i].stage], outer + L->code_off, avail);
+                p->avail[refs[i].stage] = (uint32_t)avail;
             }
             continue;
         }
@@ -3217,19 +3254,28 @@ static void shader_list_seed(void) {
         ListProg *p = &lp[refs[i].prog];
         uint32_t len = p->r.len[refs[i].stage];
         if (inner && L->code_off <= inner_n && len <= inner_n - L->code_off && len > 0x80) {
-            p->code[refs[i].stage] = malloc(len);
-            memcpy(p->code[refs[i].stage], inner + L->code_off, len);
+            size_t avail = inner_n - L->code_off < (size_t)len + 0x10000 ? inner_n - L->code_off : (size_t)len + 0x10000;
+            p->code[refs[i].stage] = malloc(avail);
+            memcpy(p->code[refs[i].stage], inner + L->code_off, avail);
+            p->avail[refs[i].stage] = (uint32_t)avail;
         }
     }
     free(outer), free(inner), free(refs);
     // each program whose code was all found and has its hash: into the record, then the pipelines of those it has
-    int added = 0, missing = 0, pipes_added = 0, pipes_skipped = 0;
+    int added = 0, missing = 0, pipes_added = 0, pipes_skipped = 0, rekeyed = 0;
+    uint64_t *old_ck = malloc((lh.nprogs + 1) * sizeof *old_ck), *new_ck = malloc((lh.nprogs + 1) * sizeof *new_ck);
     for (uint32_t i = 0; i < lh.nprogs; i++) {
         ListProg *p = &lp[i];
         if (!p->want) continue;
         bool all = true;
         for (int s = 0; s < p->r.nstages; s++) all = all && p->code[s];
         if (all && prog_ckey(&p->r, (const uint8_t *const *)p->code) == p->r.ckey) {
+            uint64_t was = p->r.ckey;
+            if (list_rekey(&p->r, p->code, p->avail)) old_ck[rekeyed] = was, new_ck[rekeyed++] = p->r.ckey;
+            else if (p->had) {  // (recorded already, and as it is now)
+                for (int s = 0; s < 3; s++) free(p->code[s]);
+                continue;
+            }
             ProgIn in = {.r = p->r, .owned = false};
             for (int s = 0; s < 3; s++) in.code[s] = p->code[s];
             pthread_mutex_lock(&rec_lock);
@@ -3244,6 +3290,8 @@ static void shader_list_seed(void) {
     for (uint32_t i = 0; i < lh.npipes && at + sizeof(RecPipe) <= n; i++, at += sizeof(RecPipe)) {
         RecPipe r;
         memcpy(&r, b + at, sizeof r);
+        for (int k = 0; k < rekeyed; k++)  // (a program looked at again: its pipelines are the new one's)
+            if (r.ckey == old_ck[k]) { r.ckey = new_ck[k]; break; }
         pthread_mutex_lock(&rec_lock);
         bool ours = set_has(&rec_progs, r.ckey);
         pthread_mutex_unlock(&rec_lock);
@@ -3265,11 +3313,16 @@ static void shader_list_seed(void) {
     free(files), free(lp), free(b);
     game_files_close(gf);
     LOG("[shader] shipped shader list: %d programs added from the game files (%d recorded already, %d for another kind "
-        "of device, %d not found), %d pipelines added (%d this device can't build); %.0f MB inflated in %.1f s\n",
-        added, have_already, other_device, missing, pipes_added, pipes_skipped, inflated / 1e6, (plat_now_ns() - t0) / 1e9);
+        "of device, %d not found; %d with jump tables read now), %d pipelines added (%d this device can't build); %.0f MB "
+        "inflated in %.1f s\n", added, have_already, other_device, missing, rekeyed, pipes_added, pipes_skipped,
+        inflated / 1e6, (plat_now_ns() - t0) / 1e9);
+    free(old_ck), free(new_ck);
 }
 
-void vk_preload_seed_progress(int *done, int *total) { *done = atomic_load(&seed_done), *total = atomic_load(&seed_total); }
+void vk_preload_seed_progress(int *done, int *total) {  // (programs looked at again count too: no more than all)
+    *done = atomic_load(&seed_done), *total = atomic_load(&seed_total);
+    if (*done > *total) *done = *total;
+}
 
 static void *preload_thread(void *arg) {
     (void)arg;
@@ -5083,6 +5136,10 @@ static void cs_translate(CsProg *cp, const uint8_t *code, size_t cmax, const Sha
     cp->si = maxwell_translate(code, cmax, STAGE_COMPUTE, key);
     pthread_mutex_unlock(&translate_lock);
     cp->p.vi = cp->si;
+    static _Atomic int nlog;
+    if (cp->si && cp->si->every_case && atomic_fetch_add(&nlog, 1) < 10)
+        LOG("[shader] compute code %llx: indirect jumps not read as jump tables - every instruction a case, slow to "
+            "build\n", (unsigned long long)(uintptr_t)code);
 }
 
 static void build_compute(void *arg);
@@ -5301,7 +5358,8 @@ static CsProg *compute_program(NvnProgram *np) {
     return cp;
 }
 
-static bool wait_built(_Atomic int *state, void *job);
+enum { WAIT_DRAW, WAIT_COMPUTE };  // (wait_built's budgets)
+static bool wait_built(_Atomic int *state, void *job, int kind);
 
 static void dispatch_compute(uint32_t gx, uint32_t gy, uint32_t gz) {
     snap_reason = "compute"; snapshots_invalidate(NULL);
@@ -5310,13 +5368,14 @@ static void dispatch_compute(uint32_t gx, uint32_t gy, uint32_t gz) {
     // A compute shader still being built is waited for, not skipped: what it makes is data the frame's later passes
     // read. TTYD's light culling has variants; one first used as Grubba's scene began took 0.43 s to build, its
     // dispatches were skipped meanwhile and the arena went nearly black for half a second (user's Steam clip,
-    // 2026-12-02; Eden stays lit). Now a hitch the first time, once per install (the pipeline cache keeps it);
-    // skipped only if the build fails or takes over 5 s (wait_built). (test) LARECOMP_CS_NO_WAIT=1: skipped as before.
+    // 2026-12-02; Eden stays lit). Now a hitch the first time, once per install (the pipeline cache keeps it), and the
+    // pre-load builds the recorded ones; skipped if the build fails or the frame's 500 ms of waiting is spent
+    // (wait_built). (test) LARECOMP_CS_NO_WAIT=1: skipped as before.
     static int no_wait = -1;
     if (no_wait < 0) no_wait = getenv("LARECOMP_CS_NO_WAIT") != NULL;
     if (cp && !no_wait && atomic_load(&cp->p.state) == 0) {
         uint64_t w0 = plat_now_ns();
-        wait_built(&cp->p.state, cp);
+        wait_built(&cp->p.state, cp, WAIT_COMPUTE);
         double ms = (plat_now_ns() - w0) / 1e6;
         if (ms > 30) LOG("[compute] waited %.0f ms for %llx's build (first use)\n", ms,
                          (unsigned long long)st.program->stages[5].code_addr);
@@ -5330,9 +5389,9 @@ static void dispatch_compute(uint32_t gx, uint32_t gy, uint32_t gz) {
     }
     if (!cp || atomic_load(&cp->p.state) != 1) SKIP(SKIP_CS);
     {   // LARECOMP_SKIP_CS=<code address hex> (debug): skip that compute shader's dispatches, to see what it does
-        static uint64_t skip = ~0ull;
-        if (skip == ~0ull) { const char *e = getenv("LARECOMP_SKIP_CS"); skip = e ? strtoull(e, NULL, 16) : 0; }
-        if (skip && st.program->stages[5].code_addr == skip) SKIP(SKIP_LIST);
+        static uint64_t skip = ~0ull;  // (=all: every dispatch)
+        if (skip == ~0ull) { const char *e = getenv("LARECOMP_SKIP_CS"); skip = e ? (!strcmp(e, "all") ? 1 : strtoull(e, NULL, 16)) : 0; }
+        if (skip && (skip == 1 || st.program->stages[5].code_addr == skip)) SKIP(SKIP_LIST);
     }
     if (cp->si->uses_gmem && getenv("LARECOMP_LOG_CS_SBUF")) {  // (debug) the storage buffers bound to gmem dispatches
         static uint64_t seen_cs[16];
@@ -6087,14 +6146,30 @@ static void job_to_front(Job **head, Job **tail, pthread_mutex_t *lock, void *ar
 // Waiting for `job`'s build (state: its Prog's or Pipe's). It goes first in its queues - as the jobs of a new area's
 // first frames queue up (191 at a Phendrana door), a waited-for one sat behind all of them: 19 ms for the water
 // simulation's program there. The translation is bumped once; its compile job is queued only when the translation is
-// done, so the workers' queue is looked at again while waiting. (true: ready; failed or over 5 s: skipped after all)
-static bool wait_built(_Atomic int *state, void *job) {
-    uint64_t t0 = plat_now_ns();
+// done, so the workers' queue is looked at again while waiting. (true: ready; failed or out of time: skipped after all)
+// A frame waits so long in all: 50 ms for draws (TTYD's small targets are its paper characters, drawn into their
+// textures every frame - a part left out comes back the next), 500 ms for compute work (Grubba's light culling: 0.43 s,
+// below). Once that's spent the frame
+// goes on and its draws are left out until their builds are done: three model shaders that took 4 s each to build held
+// the game 12 s (user's session 2026-12-03; their jump tables are read now, translate.c clamp_before), and a build
+// that slow for any other reason mustn't stop the game either.
+static bool wait_built(_Atomic int *state, void *job, int kind) {
+    static const uint64_t budget_ns[2] = {50000000ull, 500000000ull};
+    static uint64_t frame_of = ~0ull, spent_ns[2];
+    static int nlog;
+    if (renderer_present_count() != frame_of) frame_of = renderer_present_count(), spent_ns[0] = spent_ns[1] = 0;
+    if (spent_ns[kind] >= budget_ns[kind]) return atomic_load(state) == 1;
+    uint64_t t0 = plat_now_ns(), stop = t0 + budget_ns[kind] - spent_ns[kind];
     if (atomic_load(state) == 0) job_to_front(&tjobs_head, &tjobs_tail, &tjobs_lock, job);
-    for (int n = 0; atomic_load(state) == 0 && plat_now_ns() - t0 < 5000000000ull; n++) {
+    for (int n = 0; atomic_load(state) == 0 && plat_now_ns() < stop; n++) {
         if (n % 4 == 0) job_to_front(&jobs_head, &jobs_tail, &jobs_lock, job);
         plat_sleep_until_ns(plat_now_ns() + 250000);
     }
+    spent_ns[kind] += plat_now_ns() - t0;
+    if (atomic_load(state) == 0 && nlog++ < 20)
+        LOG("[slow] frame %llu: a %s build still running after the frame's %.0f ms of waiting: left out until it's done\n",
+            (unsigned long long)renderer_present_count(), kind == WAIT_DRAW ? "shader" : "compute shader",
+            budget_ns[kind] / 1e6);
     extern __thread uint64_t g_blocked_ns;
     g_blocked_ns += plat_now_ns() - t0;
     static int log = -1;  // (debug) LARECOMP_LOG_WAITS=1: waits over a millisecond
@@ -6151,6 +6226,21 @@ static uint64_t prof_tp_;
 static void draw_(CmdRec *r, bool indexed) {
     if (prof) prof_tp_ = SDL_GetTicksNS();
     if (!st.program) SKIP(SKIP_NOPROG);
+    {   // (debug) LARECOMP_SKIP_FS=<fragment code address>[,...]: those draws left out (which draw makes what)
+        static uint64_t skip_fs[8];
+        static int nskip = -1;
+        if (nskip < 0) {
+            nskip = 0;
+            const char *e = getenv("LARECOMP_SKIP_FS");
+            while (e && *e && nskip < 8) {
+                char *end;
+                skip_fs[nskip++] = strtoull(e, &end, 16);
+                e = *end == ',' ? end + 1 : "";
+            }
+        }
+        for (int i = 0; i < nskip; i++)
+            if (st.program->stages[1].code_addr == skip_fs[i]) return;
+    }
     ShaderKey vkey = {0}, fkey = {0};
     vkey.glsl = fkey.glsl = 1;
     vkey.flip_y = fkey.flip_y = nvn_window_origin() == 0;
@@ -6170,7 +6260,7 @@ static void draw_(CmdRec *r, bool indexed) {
     // textures (stencil_slots; slots are known once the program is translated - the plain variant's are the same)
     if (pr && atomic_load(&pr->state) == 1 && pr->fi && stencil_slots(1, pr->fi, &fkey))
         pr = get_program(st.program, &vkey, &fkey, cls0);
-    if (pr && atomic_load(&pr->state) == 0 && small_targets()) wait_built(&pr->state, pr);
+    if (pr && atomic_load(&pr->state) == 0 && small_targets()) wait_built(&pr->state, pr, WAIT_DRAW);
     if (!pr || atomic_load(&pr->state) != 1) {
         if (g_debug_frame)
             LOG("[draw] SKIPPED (program %s) mode %llu count %llu prog vs=%llx fs=%llx | rt %d %p\n",
@@ -6470,7 +6560,7 @@ static void draw_(CmdRec *r, bool indexed) {
         pipe_n++;
         run_job(build_pipeline, pp);
     }
-    if (atomic_load(&pp->state) == 0 && small_targets()) wait_built(&pp->state, pp);
+    if (atomic_load(&pp->state) == 0 && small_targets()) wait_built(&pp->state, pp, WAIT_DRAW);
     if (atomic_load(&pp->state) != 1) {
         free(hud_split.idx);
         free(hud_split.inst_side);
@@ -6488,8 +6578,7 @@ static void draw_(CmdRec *r, bool indexed) {
     if (ss_need(SS_DOP, ss.dop == dop)) { ss.dop = dop; vkCmdSetDepthCompareOp(cb, dop); }
     if (ss_need(SS_STEN, ss.sten == (VkBool32)sten)) { ss.sten = sten; vkCmdSetStencilTestEnable(cb, sten); }
     if (g_vk.depth_bounds && g_vk.eds) {  // (the depth bounds test: draws limited to what's in a range of stored
-        // depths - TTYD's decals, the Save Block's shadow among them, which without it fell on Mario under the block too
-        // (user's Steam clip, 2026-12-02). (test) LARECOMP_NO_DEPTH_BOUNDS=1: never on, as before.)
+        // depths, as NVN's nvnCommandBufferSetDepthBounds asks. (test) LARECOMP_NO_DEPTH_BOUNDS=1: never on, as before.)
         static int off = -1;
         if (off < 0) off = getenv("LARECOMP_NO_DEPTH_BOUNDS") != NULL;
         VkBool32 dbt = !off && st.depth_bounds_on && st.rt.depth;
@@ -6813,6 +6902,9 @@ static void debug_draw(Prog *pr, CmdRec *r, bool indexed) {
     LOG(" | vp %.0f %.0f %.0f %.0f | attrs %#x blend %#x ds %02x%02x%02x poly %02x%02x chmask %08x%s\n", st.viewport[0][0], st.viewport[0][1],
         st.viewport[0][2], st.viewport[0][3], pr->vi->attr_mask, st.color_state[0], st.ds[0], st.ds[1], st.ds[2], st.poly[0], st.poly[1],
         st.channel_mask, st.raster_discard ? " RASTERIZER-DISCARD" : "");
+    if (st.ds[3])  // stencil test: compare (front | back << 4), ops, reference / compare mask / write mask per face
+        LOG("[draw]   stencil: cmp %02x ops %02x%02x%02x | ref %u/%u mask %#x/%#x write %#x/%#x\n", st.ds[4], st.ds[5], st.ds[6],
+            st.ds[7], st.stencil_ref[0], st.stencil_ref[1], st.stencil_vmask[0], st.stencil_vmask[1], st.stencil_mask[0], st.stencil_mask[1]);
     if (st.color_state[0] & 1) {  // blending on target 0: its state (target, src/dst color, src/dst alpha, eq color/alpha, advanced)
         const uint8_t *bl = st.blend[0];
         LOG("[draw]   blend0: %u | c %u %u a %u %u | eq %u %u | adv %u\n", bl[0], bl[1], bl[2], bl[3], bl[4], bl[5], bl[6], bl[7]);
