@@ -551,6 +551,11 @@ static TexBackend *tex_backend_for(NvnTexture *t, bool gpu_write) {
     } else {
         b = calloc(1, sizeof *b);
         b->scalable = tex_scalable(t);
+        static int log_rt = -1;  // (debug) LARECOMP_LOG_RT=1: each render target the game makes, its size and scaling
+        if (log_rt < 0) log_rt = getenv("LARECOMP_LOG_RT") != NULL;
+        if (log_rt && (t->flags & 8))
+            LOG("[rt] frame %llu %ux%u f%#x samples %u levels %u%s\n", (unsigned long long)renderer_present_count(),
+                t->width, t->height, t->format, t->samples, t->levels, b->scalable ? " scaled" : "");
         extern uint64_t prof_up_ns, prof_img_ns;
         uint64_t pt0 = prof_up_ns != ~0ull ? SDL_GetTicksNS() : 0;
         create_image(t, b, gpu_write || b->scalable);

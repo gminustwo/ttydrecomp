@@ -1216,6 +1216,7 @@ bool renderer_texture_frame_fresh(NvnTexture *t);
 void renderer_texture_mark_presented(NvnTexture *t);
 uint64_t renderer_present_count(void);
 void renderer_save_texture_tex(TexBackend *b, const char *path);
+static void save_texture(TexBackend *b, const char *path, bool raw, bool alpha);
 static void renderer_save_texture_alpha(TexBackend *b, const char *path);
 static float pass_sx = 1, pass_sy = 1;
 static float vp_sx = 1, vp_sy = 1, vp_ox = 0, vp_oy = 0;
@@ -6501,6 +6502,19 @@ static void debug_draw(Prog *pr, CmdRec *r, bool indexed) {
                 (unsigned long long)st.sbuf[0][i].addr, (unsigned long long)st.sbuf[0][i].size,
                 (unsigned long long)st.sbuf[1][i].addr, (unsigned long long)st.sbuf[1][i].size,
                 (unsigned long long)(HEAP_BASE + gmem_base), (unsigned long long)gmem_size);
+    if (getenv("LARECOMP_DEBUG_SBUF")) {  // (debug) =<sbuf>:<byte offset hex>:<words>: the fragment stage's storage buffer
+        int sb = 0, words = 32;           // there, as the CPU sees it now (hex words and floats)
+        unsigned long long off = 0;
+        sscanf(getenv("LARECOMP_DEBUG_SBUF"), "%d:%llx:%d", &sb, &off, &words);
+        const char *only = getenv("LARECOMP_DEBUG_SAMPLED");  // (that shader only, when given)
+        if (only && strtoull(only, NULL, 16) > 1 && st.program->stages[1].code_addr != strtoull(only, NULL, 16)) sb = -1;
+        if (sb >= 0 && sb < 16 && st.sbuf[1][sb].addr && off + words * 4ull <= st.sbuf[1][sb].size) {
+            const uint32_t *w = (const uint32_t *)(uintptr_t)(st.sbuf[1][sb].addr + off);
+            LOG("[draw]   sbuf%d+%llx:", sb, off);
+            for (int k = 0; k < words; k++) { float f; memcpy(&f, &w[k], 4); LOG(" %08x(%.4g)", w[k], f); }
+            LOG("\n");
+        }
+    }
     const char *dd = getenv("LARECOMP_DUMP_DRAW");  // (test) <count>: that draw's indices, vertex streams and vertex
     if (dd && strtoull(dd, NULL, 10) == r->x[2]) {   // cbufs, as build/draw_<count>_*.bin (+ .txt: what they are)
         char path[160];
@@ -6622,11 +6636,15 @@ static void debug_draw(Prog *pr, CmdRec *r, bool indexed) {
                     (unsigned long long)t->addr, t->format, (unsigned long long)tegra_total_size(&t->layout));
             }
         }
-        if (b && getenv("LARECOMP_DEBUG_SAMPLED")) {  // (debug) each sampled texture as the draw sees it
-            static int nsaved;
-            char path[128];
-            snprintf(path, sizeof path, "build/sampled_%03d_tex%d.png", nsaved++, i);
-            renderer_save_texture_tex((TexBackend *)b, path);
+        if (b && getenv("LARECOMP_DEBUG_SAMPLED")) {  // (debug) each sampled texture as the draw sees it; =<fs address
+            static int nsaved;                          // hex>: only that fragment shader's draws
+            uint64_t only = strtoull(getenv("LARECOMP_DEBUG_SAMPLED"), NULL, 16);
+            if (only <= 1 || st.program->stages[1].code_addr == only) {
+                char path[128];
+                snprintf(path, sizeof path, "build/sampled_%03d_tex%d.png", nsaved++, i);
+                save_texture((TexBackend *)b, path, false, true);  // (with alpha)
+                LOG("[draw]     saved %s\n", path);
+            }
         }
         {   // its sampler (the handle's upper bits index the sampler pool) and the pool entry's view
             ShaderTexture *stx = &pr->fi->tex[i];
