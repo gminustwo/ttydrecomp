@@ -560,6 +560,8 @@ static void create_device(void) {
     b->shaderClipDistance = h->shaderClipDistance;
     b->logicOp = h->logicOp;
     g_vk.logic_op = h->logicOp;
+    b->depthBounds = h->depthBounds;  // (nvnCommandBufferSetDepthBounds: exec.c, with extended dynamic state)
+    g_vk.depth_bounds = h->depthBounds;
     g_vk.clip_distance = h->shaderClipDistance;
     b->shaderStorageImageWriteWithoutFormat = h->shaderStorageImageWriteWithoutFormat;  // (SUST: images of any format)
     if (fsr_feat) {  // (AMD FSR 3 / 4)
