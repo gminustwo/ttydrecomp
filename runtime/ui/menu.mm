@@ -620,17 +620,10 @@ static void tab_display(void) {
         if (opt_choice("Game resolution", &at, game_res, N, 0,
                        "The size the game itself draws at, which its effects are measured in - not the same as the "
                        "internal resolution below, which scales whatever it draws. Switch: its own 1600 x 900 3D. The "
-                       "others: Fl4sh's 1280x720, 1920x1080, 2560x1440, 3440x1440 (21:9: with his 21:9 mod below) "
+                       "others: Fl4sh's 1280x720, 1920x1080, 2560x1440, 3440x1440 (21:9: the view takes that shape) "
                        "and 3840x2160 mods. Takes effect the next time the game starts.",
                        false))
             g_settings.mod_res = order[at];
-        static const char *const uw[UW_N] = {"Off", "16:10", "20:9", "21:9", "32:9"};
-        opt_choice("Ultrawide mod", &g_settings.mod_ultrawide, uw, UW_N, UW_OFF,
-                   "Fl4sh's ultrawide mods: the game's own cameras at that shape, and the picture stretched to the "
-                   "window as an emulator does - the HUD and menus stretched with it. Off: the Aspect ratio setting "
-                   "above widens the picture to the window instead, the HUD kept to its shape. Pick the one nearest "
-                   "the window's shape.",
-                   false);
     }
     opt_toggle("Level of detail", &g_settings.mod_lod, false,
                "Fl4sh's Level of Detail mod: everything is drawn at its most detailed, however far away - no "

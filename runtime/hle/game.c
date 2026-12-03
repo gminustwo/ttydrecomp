@@ -94,8 +94,7 @@ int game_frame_rate(void) {
 // instructions in the game's code beside the game's own, and the game runs the mod's while this says so - checked
 // each time, so a setting applies at once. The ids are patches.py's MOD_*.
 enum { MOD_FPS60 = 1, MOD_LOD, MOD_LIGHT, MOD_TEXT, MOD_NO_COLOR_FILTER, MOD_NO_SHARPEN, MOD_SUPERGUARD, MOD_FPS_FREE,
-       MOD_RES, MOD_RES4K, MOD_RES720, MOD_RES1440, MOD_RES3440, MOD_RES8K, MOD_UW_16_10, MOD_UW_20_9, MOD_UW_21_9,
-       MOD_UW_32_9, MOD_N };
+       MOD_RES, MOD_RES4K, MOD_RES720, MOD_RES1440, MOD_RES3440, MOD_RES8K, MOD_N };
 // The instructions those mods put in the game's code (as tools/patches.py VARIANTS has them): a mod folder in mods/
 // whose code patches are all among these turns their mods on (runtime/mods.c mods_code_mask) - Lighting Fix V3 only
 // that way, as it needs its own lamp files too (its code alone took the light off Glitz Pit's hallway walls).
@@ -146,10 +145,6 @@ int rt_mod(int id) {
     case MOD_RES1440: on = game_resolution() == GAME_RES_1440; break;
     case MOD_RES3440: on = game_resolution() == GAME_RES_3440; break;
     case MOD_RES8K: on = game_resolution() == GAME_RES_8K; break;
-    case MOD_UW_16_10: on = g_settings.mod_ultrawide == UW_16_10; break;
-    case MOD_UW_20_9: on = g_settings.mod_ultrawide == UW_20_9; break;
-    case MOD_UW_21_9: on = g_settings.mod_ultrawide == UW_21_9; break;
-    case MOD_UW_32_9: on = g_settings.mod_ultrawide == UW_32_9; break;
     default: return 0;
     }
     if (mods_code_mask() & (1u << id)) on = 1;  // (a mod folder's code patches)
@@ -157,9 +152,7 @@ int rt_mod(int id) {
         static const char *const names[MOD_N] = {"", "60 FPS", "level of detail", "lighting fix", "faster text",
                                                  "color filter off", "sharpening off", "easy Superguard",
                                                  "frame step as measured (above 60 FPS)", "1920x1080",
-                                                 "3840x2160", "1280x720", "2560x1440", "3440x1440", "7680x4320",
-                                                 "16:10 ultrawide", "20:9 ultrawide", "21:9 ultrawide",
-                                                 "32:9 ultrawide"};
+                                                 "3840x2160", "1280x720", "2560x1440", "3440x1440", "7680x4320"};
         seen |= 1 << id;
         LOG("[mods] built-in %s: the game's code reached, %s\n", names[id], on ? "on" : "off");
     }
@@ -340,12 +333,7 @@ uint64_t game_player(void) { return 0; }
 // would be stretched. LARECOMP_NO_WIDE=1 keeps 16:9 then too.
 // The picture as wide as the window (Video tab "Aspect ratio": Unlocked, the default): the 3D camera's projection is
 // widened (rt_cam_aspect) and the game's 2D boxed into the 16:9 middle (exec.c ui_boxed). Original: 16:9 with bars.
-// With one of Fl4sh's ultrawide mods the game's own cameras have the wider aspect, and the picture is stretched to the
-// window as the emulators he made them for do ("stretch to window"): the render targets take the window's shape, the
-// 2D goes with them (not boxed: the speech bubbles the game places from those cameras stay over the characters), and
-// a camera still at 16:9 is widened as with Unlocked.
-bool fl4sh_ultrawide(void) { return g_settings.mod_ultrawide != UW_OFF; }
-bool widescreen_allowed(void) { return g_settings.aspect == ASPECT_UNLOCKED || fl4sh_ultrawide(); }
+bool widescreen_allowed(void) { return g_settings.aspect == ASPECT_UNLOCKED; }
 
 void game_hooks_init(void) {  // (each boot, after dispatch_init)
     extern void motion_hooks_init(void);  // runtime/hle/motion.c
@@ -390,6 +378,42 @@ void rt_game_alloc_done(Cpu *c) {
 // match). Other shapes - cameras of the game's own for something else - stay as they are. A change of the widening is
 // logged, and (test) LARECOMP_LOG_CAM=1 logs how many projections are worked out, every 300 frames.
 static double g_cam_k = 1.0;  // (the widening rt_cam_aspect last applied: rt_proj_out)
+
+// The picture's shape (width / height): the game's presented image's (16:9; 2.389 with Fl4sh's 3440x1440 game
+// resolution), times the window's widening when the picture is wider (Video tab "Aspect ratio": Unlocked) - what the
+// game's 16:9 becomes at the 20 places it gives its cameras their shape (tools/patches.py; what Fl4sh's ultrawide mods
+// change, made the window's), and what rt_cam_aspect gives a camera's projection. *k: the widening alone.
+static uint32_t g_pic_bits[16];  // (shapes handed out: rt_cam_aspect and rt_proj_out know a camera that has one)
+static _Atomic int g_pic_n;
+static uint32_t pic_aspect(double *kout) {
+    extern double output_scale_shape(void), output_scale_image_aspect(void);
+    double k = widescreen_allowed() ? output_scale_shape() : 1.0;
+    if (!(k > 1.005)) k = 1.0;
+    double img = output_scale_image_aspect();
+    if (!(img > 0.5 && img < 8.0) || fabs(img - 16.0 / 9.0) < 1e-3) img = 16.0 / 9.0;
+    if (kout) *kout = k;
+    float a = (float)(img * k);
+    uint32_t bits;
+    memcpy(&bits, &a, sizeof bits);
+    return bits;
+}
+static bool is_pic(uint32_t bits) {  // (a shape rt_pic_aspect handed out: a camera made with it)
+    int n = atomic_load(&g_pic_n);
+    for (int i = 0; i < n && i < 16; i++) if (g_pic_bits[i] == bits) return true;
+    return false;
+}
+uint32_t rt_pic_aspect(void) {
+    uint32_t bits = pic_aspect(NULL);
+    if (bits != 0x3FE38E39u && !is_pic(bits)) {  // (each new shape, once: kept for the cameras made with it)
+        int n = atomic_load(&g_pic_n);
+        g_pic_bits[n % 16] = bits;
+        if (n < 16) atomic_store(&g_pic_n, n + 1);
+        float a;
+        memcpy(&a, &bits, sizeof a);
+        LOG("[camera] the game's 16:9 given as %.4f:1 where its cameras get their shape\n", a);
+    }
+    return bits;
+}
 // 16:9 within a hair: cameras blended between two of them (a door's transition) work out 1.7777779 (0x3fe38e3a), one
 // float step past the game's 16:9 - taken as exactly 16:9, that frame wasn't widened and the picture jumped to 16:9
 // and back as a room was entered at 21:9 (user report, 2026-12-02; Origami King's port found it first)
@@ -449,8 +473,9 @@ uint32_t rt_cam_aspect(uint64_t cam, uint32_t aspect) {
             }
         }
     }
-    if (!is_16_9(aspect)) return aspect;
-    if (aspect != 0x3FE38E39u && log_cam) {  // (test) LARECOMP_LOG_CAM=1: near-16:9 shapes taken as it, once each
+    bool ours = is_pic(aspect);  // (made with the picture's shape: the window's now, if that changed since)
+    if (!ours && !is_16_9(aspect)) return aspect;
+    if (!ours && aspect != 0x3FE38E39u && log_cam) {  // (test) LARECOMP_LOG_CAM=1: near-16:9 shapes taken as it, once each
         static uint32_t told[16];
         static int ntold;
         int i = 0;
@@ -472,8 +497,8 @@ uint32_t rt_cam_aspect(uint64_t cam, uint32_t aspect) {
         }
         for (int i = 0; i < nkeep; i++) if (keep[i] == cam || keep[i] == 1) return aspect;  // (1: every camera)
     }
-    double k = widescreen_allowed() ? output_scale_shape() : 1.0;
-    if (!(k > 1.005)) k = 1.0;
+    double k;
+    uint32_t pic = pic_aspect(&k);
     if (k != last_k) {  // (a new window shape or setting: once)
         if (k > 1.0) LOG("[camera] 16:9 projections widened by %.3f (to %.3f:1; camera %#llx)\n", k, 16.0 / 9.0 * k,
                          (unsigned long long)cam);
@@ -481,11 +506,7 @@ uint32_t rt_cam_aspect(uint64_t cam, uint32_t aspect) {
         last_k = k;
     }
     g_cam_k = k;
-    if (k == 1.0) return aspect;
-    float a = (float)(16.0 / 9.0 * k);
-    uint32_t bits;
-    memcpy(&bits, &a, sizeof bits);
-    return bits;
+    return pic;
 }
 
 // The game's world-to-screen projections, as they store their result (tools/patches.py; the point's x and y on the screen,
@@ -530,7 +551,8 @@ void rt_proj_out(uint64_t cam, uint64_t ret, uint64_t out_addr) {
                 params ? *(uint32_t *)(uintptr_t)(params + 0x20) : 0u, out[0], out[1]);
         }
     }
-    if (!params || !is_16_9(*(uint32_t *)(uintptr_t)(params + 0x20))) return;  // (not a widened camera)
+    uint32_t asp = params ? *(uint32_t *)(uintptr_t)(params + 0x20) : 0;
+    if (!params || !(is_16_9(asp) || is_pic(asp))) return;  // (not a widened camera)
     out[0] = (float)(out[0] * k);
 }
 
