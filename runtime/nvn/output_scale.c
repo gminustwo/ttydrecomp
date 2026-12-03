@@ -62,6 +62,8 @@ static double g_render_w = 1920, g_render_h = 1080;
 static _Atomic double g_shape = 1;  // (read by the game thread: runtime/hle/game.c widens the projection by it)
 void output_scale_render_size(double *w, double *h) { *w = g_render_w; *h = g_render_h; }
 double output_scale_shape(void) { return g_shape; }
+static _Atomic double g_img_aspect = 16.0 / 9.0;  // (the game's presented image's shape: runtime/hle/game.c pic_aspect)
+double output_scale_image_aspect(void) { return g_img_aspect; }
 
 void output_scale(double dw, double dh, double bw, double bh, bool reshape_allowed, double now, double gpu_ms, OutScale *o) {
     if (bw < 1 || bh < 1) bw = 1920, bh = 1080;
@@ -92,6 +94,7 @@ void output_scale(double dw, double dh, double bw, double bh, bool reshape_allow
     if (cap < 1.0) { sx *= cap; sy *= cap; }
     o->sx = sx; o->sy = sy; o->shape = shape;
     g_shape = shape;
+    g_img_aspect = bw / bh;
     g_render_w = round(bw * sx); g_render_h = round(bh * sy);
     // where the image goes in the window: fills it when reshaped, else a fitted box of the game's shape
     if (reshape) { o->vw = dw; o->vh = dh; }

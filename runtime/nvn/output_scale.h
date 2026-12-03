@@ -16,3 +16,4 @@ double output_scale_dynamic_factor(void);
 void output_scale_render_size(double *w, double *h);
 // The window's shape over the game's (1: not reshaped - 16:9 kept): the game's projection is widened by it
 double output_scale_shape(void);
+double output_scale_image_aspect(void);  // the game's presented image's width / height
