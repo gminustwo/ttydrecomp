@@ -63,7 +63,7 @@ static const uint8_t BUILD_ID[8] = {0x0e, 0xff, 0xe4, 0xaf, 0x1d, 0xec, 0x3a, 0x
 // The release tag this build is (also names the release files; Makefile / tools/bundle_macos.sh / make_dmg.sh read
 // it): v<major>.<minor>.<patch>. (LAS Recomp's start screen asked its GitHub releases for updates; TTYDRecomp has none yet,
 // so nothing is asked.)
-#define LARECOMP_VERSION "v0.0.1o"
+#define LARECOMP_VERSION "v0.0.1q"
 extern "C" const char *rt_version(void) { return LARECOMP_VERSION; }  // (the log's first line: runtime/main.c)
 extern "C" void input_gamecube_update(void);  // runtime/hle/input.c
 // The project's Discord server (the README's invite): the start screen's DISCORD. Chat and news only - bug reports go
@@ -959,7 +959,7 @@ static void update_popup(float s) {
     ImGui::EndPopup();
 }
 
-// Start-screen text: a soft drop shadow, then the text with a top-to-bottom colour gradient (top == bottom: flat)
+// Start-screen text: a soft drop shadow, then the text with a top-to-bottom color gradient (top == bottom: flat)
 static void text_fx(ImDrawList *dl, ImFont *font, float size, ImVec2 p, ImU32 top, ImU32 bottom, const char *t,
                     float shadow) {
     if (shadow > 0)
@@ -1955,7 +1955,7 @@ extern "C" void launcher_run(const char *root) {
                     ImGui::Dummy(ImVec2(0, 14 * sc));
                     ImGui::PushTextWrapPos(0);
                     ImGui::TextColored(failed ? theme::bad : busy ? theme::accent : theme::good, "%s", job_line.c_str());
-                    if (failed && !job_hint.empty())  // (what to do next, in the rows' own text colour)
+                    if (failed && !job_hint.empty())  // (what to do next, in the rows' own text color)
                         ImGui::TextColored(ImVec4(0.86f, 0.85f, 0.80f, 1), "%s", job_hint.c_str());
                     ImGui::PopTextWrapPos();
                 }

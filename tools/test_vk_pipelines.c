@@ -1,7 +1,7 @@
 // GPU test of the Vulkan shader path without game data: programs synthesized by tools/test_translate.c are
 // translated to GLSL and pushed through the backend's own compile + SPIR-V reflection + descriptor layouts
 // (runtime/nvn/vulkan/shaders.c), then real pipelines are created on the device the way exec.c does
-// (vertex inputs per attr_kind, colour targets per rt_kind, D32S8 depth, the same dynamic state).
+// (vertex inputs per attr_kind, color targets per rt_kind, D32S8 depth, the same dynamic state).
 // The Khronos validation layer is on when available; any message counts as a failure.
 //
 // usage: test_vk_pipelines <translate.c> <count> <seed>     (tools/test_vk_pipelines.sh builds and runs it)

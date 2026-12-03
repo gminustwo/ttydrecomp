@@ -84,7 +84,7 @@ static void make_image(uint8_t *px, int w, int h, uint64_t seed) {
             }
         }
     }
-    // flat-coloured shapes with hard edges (and some exactly flat areas -> void-extent blocks)
+    // flat-colored shapes with hard edges (and some exactly flat areas -> void-extent blocks)
     int shapes = rnd(12);
     for (int s = 0; s < shapes; s++) {
         uint8_t col[4] = {(uint8_t)rnd(256), (uint8_t)rnd(256), (uint8_t)rnd(256),

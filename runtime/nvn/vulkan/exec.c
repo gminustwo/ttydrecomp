@@ -73,7 +73,7 @@ static char stats_text[2048];
 void vk_collect_dead(void);
 
 // ================================================================== submissions
-// A submission = optional upload command buffer + the main one, signalling the timeline with its number.
+// A submission = optional upload command buffer + the main one, signaling the timeline with its number.
 #define SUBS 8
 typedef struct {
     VkCommandBuffer main, upload;
@@ -273,7 +273,7 @@ static void cq_resolve(int i) {  // (cq_lock held) submission slot i is done: it
 // said 0: everything it tests was hidden. Now a Vulkan occlusion query covers the draws in between - a pass boundary
 // ends it and the next pass begins another segment, the report sums them - and the count is written when the
 // submission is done. Until then the report holds the previous count for that address (a new one: visible), as the
-// game may read it as soon as our early-signalled fence lets it.
+// game may read it as soon as our early-signaled fence lets it.
 #define OQ_MAX 1024
 typedef struct { uint64_t *out; uint16_t first, count; } OccRep;
 typedef struct { VkQueryPool pool; uint32_t n, nrep; uint64_t seq; OccRep rep[OQ_MAX]; } OccQ;
@@ -1280,7 +1280,7 @@ static inline bool ss_need(uint32_t bit, bool same) {
 static void vk_end_pass_at(int line);
 void vk_end_pass(void) { vk_end_pass_at(0); }
 #define vk_end_pass() vk_end_pass_at(__LINE__)
-static NvnTexture *pass_color0;  // (debug frame) the colour target the open pass renders to: st.rt may hold the next
+static NvnTexture *pass_color0;  // (debug frame) the color target the open pass renders to: st.rt may hold the next
                                  // pass's targets already when it ends
 static void vk_end_pass_at(int line) {
     if (!in_pass) return;
@@ -1465,7 +1465,7 @@ static void apply_scissor(void) {
 // ---- Temporal upscalers: NVIDIA DLSS (dlss.cpp; Video tab "NVIDIA DLSS") and AMD FSR 3 / FSR 4 (fsr.cpp; Video tab
 // "Upscaler"). What they need from the frame (named dlss_* as DLSS came first; tu_kind says which one runs). The game
 // has no temporal anti-aliasing, so nothing here comes for free:
-// - jitter: the scene passes (a colour target of the game image's size with a depth target, one layer) are drawn
+// - jitter: the scene passes (a color target of the game image's size with a depth target, one layer) are drawn
 //   with the viewport shifted by a sub-pixel amount: the same as jittering the projection, without touching a shader.
 // - depth: the biggest depth target drawn into with depth writes this frame. The game clears it for later passes
 //   (the weapon, the HUD), so it is copied (dlss_snapshot) just before the first clear that follows drawing.
@@ -1634,7 +1634,7 @@ static void dlss_before_depth_clear(NvnTexture *t, float v) {
 // The viewport of a scene pass, shifted by this frame's jitter
 static void dlss_jitter_viewport(float *x, float *y) {
     if (!dl.w || !dl.ready || !dlss_wanted() || pass_layers != 1) return;
-    // (depth-only passes too: the game's depth pre-pass, which the colour passes after it test EQUAL against - with
+    // (depth-only passes too: the game's depth pre-pass, which the color passes after it test EQUAL against - with
     // only those jittered, the floor and the arm cannon went black every other frame)
     if (!st.rt.depth) return;
     const TexBackend *c = st.rt.ncolor && st.rt.color[0] ? st.rt.color[0]->backend : st.rt.depth->backend;
@@ -2393,7 +2393,7 @@ static Prog *get_program(NvnProgram *np, ShaderKey *vkey, ShaderKey *fkey, int g
             gs ? "translated" : "run by the vertex shader (no geometry shaders here)");
     }
     if (fkey->rt_kind[1] == RT_KIND_DUAL)
-        LOG("[vk] program vs %llx fs %llx: dual-source blending (its RT1 output the second colour)\n",
+        LOG("[vk] program vs %llx fs %llx: dual-source blending (its RT1 output the second color)\n",
             (unsigned long long)p->code[0], (unsigned long long)p->code[1]);
     if (vkey->layer_attr)
         LOG("[vk] program vs %llx fs %llx: passthrough geometry shader %llx, the layer from vertex output %#x\n",
@@ -2903,7 +2903,7 @@ static void preload_adopt(Prog *p) {
     if (n++ % 100 == 0) LOG("[shader] pre-loaded programs in use: %d\n", n);
 }
 
-// A recorded key as draw_ makes it now: an earlier build put the formats an earlier pass left in the colour slots past
+// A recorded key as draw_ makes it now: an earlier build put the formats an earlier pass left in the color slots past
 // the pass's count into it (draw_), so the same pipeline was recorded under many keys and none might match draw_'s
 static void pipe_key_canon(PipeKey *k) {
     for (uint32_t i = k->ncolor < 8 ? k->ncolor : 8; i < 8; i++) k->color[i] = VK_FORMAT_UNDEFINED;
@@ -3436,7 +3436,7 @@ static TexBackend *snapshot_image(NvnTexture *t, TexBackend *src) {
     return d;
 }
 
-// (debug frames) a depth image's depth values as a greyscale PGM, stretched over its own min..max
+// (debug frames) a depth image's depth values as a grayscale PGM, stretched over its own min..max
 static void debug_save_depth(TexBackend *b, const char *path) {
     if (!b || !b->image || !(b->aspect & VK_IMAGE_ASPECT_DEPTH_BIT) || b->format != VK_FORMAT_D32_SFLOAT_S8_UINT) return;
     uint64_t n = (uint64_t)b->width * b->height;
@@ -3504,7 +3504,7 @@ static void ct_draw(Prog *pr, const char *what) {
 //   - anything else (a draw writing depth / stencil, a partial clear, a copy or upload into either, the
 //     destination bound as an attachment, a texture freed or reallocated): the real copy is made first.
 // Only same-size, same-format, single-level, single-sample depth/stencil images, whole-image copies.
-// LARECOMP_VK_COPY_OPT=0: always copy (the old behaviour).
+// LARECOMP_VK_COPY_OPT=0: always copy (the old behavior).
 typedef struct { NvnTexture *src, *dst; VkImage simg, dimg; } CopyAlias;
 extern uint32_t vk_view_gen;
 static CopyAlias aliases[8];
@@ -4118,7 +4118,7 @@ static void gmem_grow(void) {
 // (binding GMAP_BUFFER_INDEX) tells the shader (translate.c, GLSL compute) where each range sits, loads and stores
 // inside them use that copy, and a shader that stores gets the ranges copied back to the heap right after it (the
 // game alternates its buffer sets per frame: the CPU isn't writing them meanwhile). Accesses outside the table use
-// the heap as before. LARECOMP_VK_GMEM_FAST=0: no copy (empty table: everything goes to the heap, the old behaviour).
+// the heap as before. LARECOMP_VK_GMEM_FAST=0: no copy (empty table: everything goes to the heap, the old behavior).
 #define GFAST_SIZE (32ull << 20)
 static VkBuffer gfast_buf;
 static VmaAllocation gfast_mem;
@@ -5057,7 +5057,7 @@ static bool pause_fill(void) {
 }
 
 // Draws into a presented image when the window's shape differs from the game's: composites fill the
-// window, UI goes in a centred 16:9 box (true: boxed). Composites: draws reading the scene (a scaled texture the
+// window, UI goes in a centered 16:9 box (true: boxed). Composites: draws reading the scene (a scaled texture the
 // target's size), full-screen fades (black / white fills), and plain fills in a frame that composited. Called after
 // begin_pass (pass_sx / pass_sy), once per draw (wide_frame).
 // UI layers (TexBackend.ui_layer): full-size targets the HUD lays over itself through a mesh of its own - the
@@ -5776,9 +5776,9 @@ static void draw_(CmdRec *r, bool indexed) {
     vkey.depth_minus_one = nvn_depth_mode() == 0;
     for (int i = 0; i < st.nattrib; i++) vkey.attr_kind[i] = (uint8_t)attr_kind(st.attrib[i] & 0xFF);
     for (int i = 0; i < st.rt.ncolor; i++) if (st.rt.color[i]) fkey.rt_kind[i] = (uint8_t)rt_kind(st.rt.color[i]->format);
-    // dual-source blending into target 0 (SRC1 factors): Maxwell's second colour is the fragment shader's RT1 output (as
+    // dual-source blending into target 0 (SRC1 factors): Maxwell's second color is the fragment shader's RT1 output (as
     // Ryujinx reads it), declared at location 0 index 1 then - without it Metal refused the pipeline, and the second
-    // colour was undefined elsewhere
+    // color was undefined elsewhere
     if ((st.color_state[0] & 1) && blend_dual(st.blend[0])) fkey.rt_kind[1] = RT_KIND_DUAL;
     VkPrimitiveTopology topo0;
     uint8_t cls0;
@@ -6007,7 +6007,7 @@ static void draw_(CmdRec *r, bool indexed) {
     memset(&k, 0, sizeof k);
     k.prog = pr;
     k.ncolor = pass_ncolor;
-    // (the pass's own colour formats only: begin_pass leaves the slots past its count as an earlier pass set them,
+    // (the pass's own color formats only: begin_pass leaves the slots past its count as an earlier pass set them,
     // and a pipeline uses the first ncolor - copied whole, keys that built the same pipeline differed by what was
     // drawn before: 3769 recorded pipelines in a player's record were 1618 different ones, the rest built again in
     // play, a hitch or a pop-in each - and a shipped list's keys didn't match another player's. pipe_key_canon)
@@ -6175,7 +6175,7 @@ static void draw_(CmdRec *r, bool indexed) {
         float vx = edge ? 0 : vp[0] * vp_sx + vp_ox, vw = edge ? vp[2] * pass_sx : vp[2] * vp_sx;
         float vy = vp[1] * vp_sy + vp_oy, vh = vp[3] * vp_sy;
         // The arm cannon at a field of view of its own (runtime/hle/game.c rt_gun_view_scale): every draw of the gun's
-        // group - its depth pre-pass, its colour passes, its effects - has the depth range the game gives that group
+        // group - its depth pre-pass, its color passes, its effects - has the depth range the game gives that group
         // alone (NCustomRender::construct_depth_range_from_flags, model flag 0x100); its viewport is scaled about its
         // middle, the same picture as a projection at that field of view. (The scissor still clips to the target.)
         if (!edge && !boxed && zn == 0.009765623f && zf == 0.038671874f) {
@@ -6844,7 +6844,7 @@ static void copy_texture(const TexRefRec *src, const TexRefRec *dst, uint64_t fl
         vkCmdCopyImage(cb, s->image, VK_IMAGE_LAYOUT_GENERAL, d->image, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
         return;
     }
-    // scaled / converting copy: the game builds its depth pyramid this way (nearest), colour copies filter if asked
+    // scaled / converting copy: the game builds its depth pyramid this way (nearest), color copies filter if asked
     bool depth = (sa | da) & (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT);
     if (depth && s->format != d->format) return;
     VkImageBlit bl = {.srcSubresource = {depth ? (sa & VK_IMAGE_ASPECT_DEPTH_BIT ? VK_IMAGE_ASPECT_DEPTH_BIT : sa) : sa, slv, sly, 1},
@@ -7377,7 +7377,7 @@ static VkImageView post_process(VkCommandBuffer cb, TexBackend *b, double ow_d, 
             rs = !fsr && other && up != UPSCALE_BILINEAR;
         }
     } else dl.had = false;
-    if (smaa) {  // SMAA 1x: luma edges -> blending weights -> neighbourhood blending
+    if (smaa) {  // SMAA 1x: luma edges -> blending weights -> neighborhood blending
         float w = (float)b->width, h = (float)b->height;
         float m[8] = {1.0f / w, 1.0f / h, w, h};
         TexBackend *edges = post_image(0, b->width, b->height), *weights = post_image(1, b->width, b->height);

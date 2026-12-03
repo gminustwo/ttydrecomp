@@ -59,7 +59,7 @@ def read_record(path):
 
 
 def canon_pipe(p):
-    """a pipeline record's key as draw_ makes it (exec.c pipe_key_canon): the colour slots past ncolor zero - an
+    """a pipeline record's key as draw_ makes it (exec.c pipe_key_canon): the color slots past ncolor zero - an
     earlier build left an earlier pass's formats there (RecPipe: ckey, then PipeKey: prog, color[8], depth, stencil,
     ncolor)"""
     p = bytearray(p)

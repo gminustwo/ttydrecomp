@@ -11,8 +11,8 @@ What MoltenVK needed (runtime/nvn/vulkan):
   vertex and shades the face); on the Mac the vertex shader runs it instead (exec.c gs_emul_sources), which is exact
   for what the map draws. Geometry shaders that branch or cull (one depth-only pass so far) are still left out, as
   before (`[shader] GS ... drawn without it` in the log).
-- Metal refuses pipelines that blend from a colour the fragment shader doesn't write: blending is off for targets a
-  shader doesn't write, and dual-source blending takes the shader's second colour from its RT1 output (the gunship's
+- Metal refuses pipelines that blend from a color the fragment shader doesn't write: blending is off for targets a
+  shader doesn't write, and dual-source blending takes the shader's second color from its RT1 output (the gunship's
   glass), which every renderer gets now.
 - The translated shaders' NaN-aware `fmin` / `fmax` / `clz` helpers are named `fminnm` / `fmaxnm` / `clz32`: Metal
   has functions of the old names, and the calls were ambiguous.

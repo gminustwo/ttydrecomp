@@ -153,7 +153,7 @@ static ImGuiKey key_from_pad(SDL_JoystickID which, Uint8 b) {
 // The game thread waits in menu_keyboard_run (re-presenting the last frame); this dialog takes the text: typed
 // directly when the player last used a keyboard, an on-screen keyboard (d-pad + A, B deletes, Start / + OK) when
 // they last used a controller.
-static std::atomic<int> g_kbd{0};  // 1 open, 2 confirmed, 3 cancelled
+static std::atomic<int> g_kbd{0};  // 1 open, 2 confirmed, 3 canceled
 static std::atomic<bool> g_last_pad{false};
 static char g_kbd_text[96];
 static int g_kbd_max = 8;
@@ -1828,7 +1828,7 @@ static void keyboard_draw(ImGuiIO &io, float scale) {
 }
 
 // Game thread (runtime/hle/swkbd.c): show the dialog, re-present the last frame until it's answered.
-// Returns 1 confirmed (out = text, UTF-8), 0 cancelled.
+// Returns 1 confirmed (out = text, UTF-8), 0 canceled.
 extern "C" int menu_keyboard_run(const char *initial, int max_len, char *out, int cap) {
     extern void backend_represent(void);
     snprintf(g_kbd_text, sizeof g_kbd_text, "%s", initial ? initial : "");

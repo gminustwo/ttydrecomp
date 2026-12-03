@@ -49,7 +49,7 @@ extern "C" int ref_encode(const uint8_t *rgba, unsigned w, unsigned h, unsigned 
 }
 
 // Decodes to RGBA8 (U8 output: astcenc infers decode_unorm8 from it, as its CLI does for 8-bit images).
-// The U8 store clamps the error colour (NaN) to 0, so a second F32 decode finds the error texels: magenta.
+// The U8 store clamps the error color (NaN) to 0, so a second F32 decode finds the error texels: magenta.
 extern "C" int ref_decode(const uint8_t *blocks, unsigned w, unsigned h, unsigned bw, unsigned bh, int srgb,
                           uint8_t *rgba) {
     astcenc_context *ctx = get_ctx(bw, bh, srgb != 0, true, 0);

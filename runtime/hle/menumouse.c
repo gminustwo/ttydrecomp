@@ -4,7 +4,7 @@
 // with a CUIButtonGOC each) still carry the Switch's touch screen code (CUIWidgetGOC::ProcessWidgetTouchScreenInput),
 // but the game never runs it - its gate asks for an input that never reads as pressed - and what it would go by isn't
 // kept up: the screen-to-UI transform (CGameInstanceState +0x70) stays the identity, the buttons' touch boxes hold
-// stale numbers. Their touch centres are kept (where each item sits: pointer_ui / item_at below), so the pointer is
+// stale numbers. Their touch centers are kept (where each item sits: pointer_ui / item_at below), so the pointer is
 // matched to the items here, as each menu thinks (CUIMenuGOC::BeforeThink, a virtual call: the runtime steps in at
 // dispatch, no game-code change):
 // - the pointer moved onto an item it can select (CanBeSelected, ShouldProcessInput): selected the way the game moves
@@ -40,7 +40,7 @@ static uint64_t call(Cpu *c, uint64_t fn, uint64_t a0, uint64_t a1, uint64_t a2)
 }
 
 // The pointer in the menus' own space: the UI camera's 16 x 9 view of the screen, y up (measured on the title menu:
-// its items' touch centres 0.75 apart where they're 0.0845 of the screen apart; the game's own screen-to-UI transform,
+// its items' touch centers 0.75 apart where they're 0.0845 of the screen apart; the game's own screen-to-UI transform,
 // CGameInstanceState +0x70, is left as it is - the camera never fills it in, the touch code being unused). False if
 // the pointer is off the game's image.
 static bool pointer_ui(float px, float py, float *ux, float *uy) {
@@ -52,7 +52,7 @@ static bool pointer_ui(float px, float py, float *ux, float *uy) {
     return true;
 }
 
-// The menu's item under the pointer (0: none), of those the player could move to now. Each item's touch centre
+// The menu's item under the pointer (0: none), of those the player could move to now. Each item's touch center
 // (CUIButtonGOC::IsTouching's circle: its entity's +0x40 -> +0x3c, +0x40) is where it sits - the left of a title menu
 // row, the middle of a save slot -, and the buttons' own touch boxes aren't kept up to date, so an item's area is made
 // from where the items are: up and down halfway to the nearest item above or below (0.5 if none), sideways up to 7.5

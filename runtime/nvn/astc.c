@@ -15,7 +15,7 @@ static const uint8_t q_quints[21] = {0, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0
 enum { QUANT_6 = 4, QUANT_256 = 20 };
 
 // Unquantization tables indexed by the raw ISE value (trit/quint << bits | bits), generated from the
-// spec's formulas. Weights: QUANT_2..QUANT_32 -> 0..64. Colours: QUANT_6..QUANT_256 -> 0..255.
+// spec's formulas. Weights: QUANT_2..QUANT_32 -> 0..64. Colors: QUANT_6..QUANT_256 -> 0..255.
 static const uint8_t wunq_data[] = {
     0,64,
     0,32,64,
@@ -287,7 +287,7 @@ static inline int part_of(const PartSel *ps, int x, int y) {
     return 3;
 }
 
-// ---- colour endpoints ----
+// ---- color endpoints ----
 
 static inline int clamp255(int v) { return v < 0 ? 0 : v > 255 ? 255 : v; }
 
@@ -418,7 +418,7 @@ bool astc_decode_block(const uint8_t block[16], uint32_t bw, uint32_t bh, bool s
         for (int i = 0; i < wcount; i++) grid[0][i] = wt[raw[i]];
     }
 
-    // Colour endpoint modes.
+    // Color endpoint modes.
     int cem[4];
     int below = 128 - bm.wbits, high = 0;
     if (pcount == 1) {

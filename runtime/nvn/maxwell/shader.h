@@ -43,7 +43,7 @@ enum { TEXTYPE_1D, TEXTYPE_2D, TEXTYPE_3D, TEXTYPE_CUBE, TEXTYPE_2D_ARRAY, TEXTY
 typedef struct {
     uint8_t attr_kind[32];  // vertex inputs: 0 float, 1 signed int, 2 unsigned int
     uint8_t rt_kind[8];     // fragment outputs: 0 float, 1 signed int, 2 unsigned int; rt_kind[1] = RT_KIND_DUAL (GLSL):
-                            // dual-source blending into target 0, RT1's output is its second colour (location 0, index 1)
+                            // dual-source blending into target 0, RT1's output is its second color (location 0, index 1)
     bool depth_minus_one;   // NVN depth mode [-1,1]: remap clip z
     bool flip_y;            // lower-left window origin
     uint8_t x_mode;         // bit 0: mirror the image left to right (mirror mode's scene composite); bit 1 (vertex,
@@ -144,7 +144,7 @@ extern uint32_t maxwell_smem_size;  // (GLSL compute) the program's shared memor
 // gl_ClipDistance: the renderer sets it where the device has them (shaderClipDistance); else they're left out as before
 extern bool maxwell_clip_distances;
 // Debug: when translating the shader whose code starts at maxwell_dbg_code, output register
-// maxwell_dbg_reg as captured after the instruction at maxwell_dbg_pc (greyscale, all targets).
+// maxwell_dbg_reg as captured after the instruction at maxwell_dbg_pc (grayscale, all targets).
 extern const uint8_t *maxwell_dbg_code;
 extern uint32_t maxwell_dbg_pc;
 extern int maxwell_dbg_reg;

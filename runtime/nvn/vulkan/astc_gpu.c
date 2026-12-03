@@ -272,7 +272,7 @@ static const char *const astc_glsl =
     "    } else {\n"
     "        for (int i = 0; i < wcount; i++) grid0[i] = WUNQ(wo + int(ise[i]));\n"
     "    }\n"
-    // colour endpoint modes
+    // color endpoint modes
     "    int cem[4] = int[4](0, 0, 0, 0);\n"
     "    int below = 128 - wbits, high = 0;\n"
     "    if (pcount == 1) {\n"

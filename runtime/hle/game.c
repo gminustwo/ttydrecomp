@@ -18,11 +18,13 @@
 
 int g_start_screen;  // runtime/ui/launcher.mm: the start screen is up - before the first boot nothing is loaded
 
-// Current area, for the logs ("-": none yet - the title screen): the map the game has loaded, as it keeps its name in
-// main's bss (main + 0x25a0920, 16 bytes: "tou_04" in Glitz Pit's hallway; found 2026-12-02 with LARECOMP_MEMSCAN
-// str:). Not the files it reads: entering an area, the remake reads every room's collision and model (Glitz Pit:
-// tou_02 to tou_11 at once). Each change is a [state] line, with the region its name's first three letters stand for
-// (the GameCube game's map names: gor_01 is Rogueport's square). game_pace_present looks each frame.
+// Current area, for the logs ("-": none yet): the map the player is in, as the game keeps its name - a C++ string in
+// the object [main + 0x2525018] holds, at +0xdd0 ("tou_04" in Glitz Pit's hallway, "tou_03" through its door, in the
+// arena; empty on the title screen). There, the name in main's bss at main + 0x25a0920, which is the map an area was
+// entered by ("dmo_00", the title's demo) and stays so through its doors. Both found 2026-12-02 with LARECOMP_MEMSCAN
+// str: / ptr:. Not the files it reads: entering an area, the remake reads every room's collision and model (Glitz
+// Pit: tou_02 to tou_11 at once). Each change is a [state] line, with the region its name's first three letters stand
+// for (the GameCube game's map names: gor_01 is Rogueport's square). game_pace_present looks each frame.
 static char g_area[2][32] = {"-", "-"};
 static _Atomic int g_area_cur;
 const char *game_level_name(void) { return g_area[g_area_cur]; }
@@ -41,13 +43,25 @@ static const char *region_name(const char *map) {
     return NULL;
 }
 
+// A map name of up to 16 letters at m, ended by a zero (0: not one)
+static int map_name(const volatile char *m, char out[17]) {
+    int n = 0;
+    while (n < 16 && m[n] > 0x20 && m[n] < 0x7f) out[n] = m[n], n++;
+    if (n < 16 && m[n]) n = 0;  // (not a name: something else there)
+    out[n] = 0;
+    return n;
+}
+
 static void area_frame(void) {
-    const volatile char *m = (const volatile char *)(uintptr_t)(MAIN_BASE + 0x25a0920);
     char now[17];
     int n = 0;
-    while (n < 16 && m[n] > 0x20 && m[n] < 0x7f) now[n] = m[n], n++;
-    if (n < 16 && m[n]) n = 0;  // (not a name: something else there)
-    now[n] = 0;
+    uint64_t o = *(volatile uint64_t *)(uintptr_t)(MAIN_BASE + 0x2525018);
+    if (o >= HEAP_BASE && o + 0xdd0 + 24 <= HEAP_BASE + HEAP_MAX) {
+        const volatile uint8_t *s = (const volatile uint8_t *)(uintptr_t)(o + 0xdd0);
+        if (!(s[0] & 1) && s[0] >> 1 <= 16)  // (libc++'s short string: its length times 2, then the letters)
+            n = map_name((const volatile char *)(s + 1), now);
+    }
+    if (!n) n = map_name((const volatile char *)(uintptr_t)(MAIN_BASE + 0x25a0920), now);
     if (!n) snprintf(now, sizeof now, "-");
     int cur = g_area_cur;
     if (!strcmp(g_area[cur], now)) return;

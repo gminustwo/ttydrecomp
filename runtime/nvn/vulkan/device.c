@@ -72,7 +72,7 @@ static void create_instance(void) {
         free(ie);
     }
 #endif
-    {   // HDR swapchains (hdr.c): the colour spaces past sRGB
+    {   // HDR swapchains (hdr.c): the color spaces past sRGB
         uint32_t n = 0;
         vkEnumerateInstanceExtensionProperties(NULL, &n, NULL);
         VkExtensionProperties *ie = calloc(n ? n : 1, sizeof *ie);
@@ -725,7 +725,7 @@ static void create_swapchain(void) {
     int w, h;
     SDL_GetWindowSizeInPixels(window, &w, &h);
     VkExtent2D ext = caps.currentExtent.width != UINT32_MAX ? caps.currentExtent : (VkExtent2D){(uint32_t)w, (uint32_t)h};
-    if (!ext.width || !ext.height) return;  // minimised
+    if (!ext.width || !ext.height) return;  // minimized
     uint32_t nf = 0;
     vkGetPhysicalDeviceSurfaceFormatsKHR(g_vk.phys, g_vk.surface, &nf, NULL);
     VkSurfaceFormatKHR fmts[64];
@@ -746,7 +746,7 @@ static void create_swapchain(void) {
             for (uint32_t i = 0; i < nf; i++)
                 snprintf(offered + strlen(offered), sizeof offered - strlen(offered), "%s%d/%d", i ? ", " : "",
                          fmts[i].format, fmts[i].colorSpace);
-            LOG("[vk] surface formats (format/colour space): %s; HDR: %s\n", offered,
+            LOG("[vk] surface formats (format/color space): %s; HDR: %s\n", offered,
                 hdr == HDR_OUT_SCRGB ? "scRGB" : hdr == HDR_OUT_PQ ? "HDR10" : hdr == HDR_OUT_TEST ? "test" : "none");
             logged = hdr;
         }
@@ -826,12 +826,12 @@ static Frame cur_frame;
 extern __thread uint64_t g_blocked_ns;
 
 // Acquire the next window image and begin rendering into it (cleared to `clear`). Returns false when there is
-// nothing to draw into (minimised window).
+// nothing to draw into (minimized window).
 bool vk_frame_begin(const float clear[4]) {
     cur_frame.ok = false;
     int w, h;
     SDL_GetWindowSizeInPixels(window, &w, &h);
-    if (!w || !h) return false;  // minimised
+    if (!w || !h) return false;  // minimized
     if (!g_vk.swapchain || (uint32_t)w != g_vk.sc_extent.width || (uint32_t)h != g_vk.sc_extent.height ||
         present_key() != sc_present_key)
         recreate_swapchain();
@@ -925,7 +925,7 @@ void vk_frame_end(const char *shot_path) {
     vkCmdEndRendering(cb);
     VkSpan shot = {0}, sc_check = {0};
     bool hdr = cur_frame.hdr;
-    if (hdr) {  // the composite into the window image, in the swapchain's colour space (a shot: the composite)
+    if (hdr) {  // the composite into the window image, in the swapchain's color space (a shot: the composite)
         uint64_t check = shot_path && g_vk.hdr_out != HDR_OUT_TEST
                              ? (uint64_t)g_vk.sc_extent.width * g_vk.sc_extent.height * (g_vk.sc_format == VK_FORMAT_R16G16B16A16_SFLOAT ? 8 : 4) : 0;
         if (shot_path) shot = vk_hdr_shot_copy(cb, check);

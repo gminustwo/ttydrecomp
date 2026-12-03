@@ -14,7 +14,7 @@
 #undef R_OK
 #define R_OK 0
 #define R_TIMEOUT 0xEA01
-#define R_CANCELLED 0xEC01
+#define R_CANCELED 0xEC01
 #define R_INVALID_HANDLE 0xE401
 #define R_INVALID_STATE 0xFA01
 #define R_INVALID_ADDRESS 0xCC01
@@ -415,7 +415,7 @@ static uint32_t block_current(int64_t timeout_ns) {
     while (t->wait_kind != WAIT_NONE) {
         if (g_rt_unwind) {  // reboot: give up the wait (the thread unwinds when its svc returns)
             t->wait_kind = WAIT_NONE;
-            t->wait_result = R_CANCELLED;
+            t->wait_result = R_CANCELED;
             break;
         }
         if (!kwait(timeout_ns, &ts)) {
@@ -442,7 +442,7 @@ static uint32_t svc_arbitrate_lock(uint32_t owner, uint64_t addr, uint32_t tag) 
     t->wait_tag = tag;
     uint32_t r = block_current(-1);
     pthread_mutex_unlock(&g_klock);
-    return r == R_CANCELLED ? R_OK : r;
+    return r == R_CANCELED ? R_OK : r;
 }
 
 static uint32_t svc_arbitrate_unlock(uint64_t addr) {
@@ -602,8 +602,8 @@ static uint32_t svc_wait_synchronization(uint64_t handles_ptr, int32_t count, in
             if (o->signaled) { *index = i; r = R_OK; goto out; }
         }
         if (timeout == 0) { r = R_TIMEOUT; goto out; }  // (before the cancel: a poll leaves it for the next real wait)
-        if (t->cancel) { t->cancel = false; r = R_CANCELLED; goto out; }
-        if (g_rt_unwind) { r = R_CANCELLED; goto out; }
+        if (t->cancel) { t->cancel = false; r = R_CANCELED; goto out; }
+        if (g_rt_unwind) { r = R_CANCELED; goto out; }
         t->in_sync_wait = true;
         t->snext = g_syncwaiters;
         g_syncwaiters = t;
@@ -957,7 +957,7 @@ void kernel_stop_threads(void (*idle)(void)) {
 }
 
 // Reboot, step 2 (threads stopped): a fresh kernel. Kernel objects are leaked rather than freed: host statics
-// can still point at some (vi.c's vsync event, signalled by its host timer thread).
+// can still point at some (vi.c's vsync event, signaled by its host timer thread).
 void kernel_reset(void) {
     pthread_mutex_lock(&g_klock);
     for (KThread *t = g_threads, *next; t; t = next) {

@@ -408,7 +408,7 @@ NVN(nvnCommandBufferClearTextureui) { clear_texture(c, 2); }
 PLAIN(nvnCommandBufferClearBuffer, CMD_CLEAR_BUFFER)
 // DiscardColor(cmdbuf, index): the target's contents become undefined. On the Switch a discarded (compressed)
 // target reads back cleared; areas the game then leaves undrawn (e.g. a pit after a floor tile falls away) stay
-// black there. Treated as a clear to (0,0,0,0) (LARECOMP_KEEP_DISCARD=1: old no-op behaviour).
+// black there. Treated as a clear to (0,0,0,0) (LARECOMP_KEEP_DISCARD=1: old no-op behavior).
 NVN(nvnCommandBufferDiscardColor) {
     static int keep = -1, logged;
     if (keep < 0) keep = getenv("LARECOMP_KEEP_DISCARD") != NULL;

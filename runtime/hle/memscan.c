@@ -245,7 +245,7 @@ static void counter_keep(uint64_t frame, bool reset) {
 // one way, then stay when they stop - a position. snap copies the game's memory; find keeps the floats that changed
 // since (by 0.05 to 500, a coordinate under 5000); same keeps those that changed again by about as much (the same
 // number of frames later); base takes where they are now (once stopped); still lists those that didn't change since,
-// with their neighbours (x, y, z).
+// with their neighbors (x, y, z).
 static void mover_find(void) {
     size_t cap = 1 << 16;
     free(cand), cand = malloc(cap * sizeof *cand), ncand = 0;

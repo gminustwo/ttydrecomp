@@ -271,6 +271,11 @@ static void emit_line(const char *s, size_t n) {
 #define SYNC_MARK "\001log-sync "  // (sync_writer: a line of its own, neither written nor passed on)
 static void line_done(const char *s, size_t n) {
     if (n > sizeof SYNC_MARK - 1 && !memcmp(s, SYNC_MARK, sizeof SYNC_MARK - 1)) {
+        // The lines before the mark are in the file before the mark counts as reached: the thread waiting for it
+        // writes to the file itself next, or ends the process. (Until 2026-12-02 they were written at the end of the
+        // batch read, after it: a crash report's "FATAL: <why>" line, read with the mark, was lost to the abort.)
+        out_flush();
+        tee_flush();
         g_sync_seen = (unsigned)strtoul(s + sizeof SYNC_MARK - 1, NULL, 10);
         return;
     }

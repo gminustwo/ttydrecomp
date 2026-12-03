@@ -2781,8 +2781,8 @@ static const char glsl_prelude[] =
     "uint bfi(uint ins, uint ctl, uint base) { uint pos = ctl & 0xFFu, len = (ctl >> 8) & 0xFFu; if (len == 0u || pos >= 32u) return base; return bitfieldInsert(base, ins, int(pos), int(min(len, 32u - pos))); }\n"
     "float fswzadd(float a, float b, uint swz, uint lane) { uint m = (swz >> ((lane & 3u) * 2u)) & 3u; float ma = m == 1u ? -1.0f : (m == 3u ? 0.0f : 1.0f); float mb = m == 2u ? -1.0f : 1.0f; return a * ma + b * mb; }\n"
     "uvec2 rsc(uvec2 c, vec4 s) { return (s.x == 1.0f && s.y == 1.0f) ? c : uvec2(floor((vec2(c) + 0.5f) * s.xy)); }\n"
-    // half -> float by bits, not unpackHalf2x16: NVIDIA's driver recognises unpacked halves and runs some of the
-    // fp32 math after them in native fp16, differently per shader, so a depth pre-pass and its colour pass (EQUAL
+    // half -> float by bits, not unpackHalf2x16: NVIDIA's driver recognizes unpacked halves and runs some of the
+    // fp32 math after them in native fp16, differently per shader, so a depth pre-pass and its color pass (EQUAL
     // test) placed wind-animated foliage apart: black slashes / flicker (tools: notes/PLAN.md 2026-10-08)
     "float h2f(uint h) { uint s = (h & 0x8000u) << 16, e = (h >> 10) & 0x1Fu, m = h & 0x3FFu;"
     " if (e == 0u) { float d = float(m) * 5.9604644775390625e-8; return s != 0u ? -d : d; }"
@@ -3039,7 +3039,7 @@ static ShaderInfo *glsl_finish(Ctx *c, bool any_branch, bool dbg) {
                 r++;
             }
         }
-        static int scrub = -1;  // (debug) LARECOMP_NAN_SCRUB: NaN / inf colour outputs written as 0
+        static int scrub = -1;  // (debug) LARECOMP_NAN_SCRUB: NaN / inf color outputs written as 0
         if (scrub < 0) scrub = getenv("LARECOMP_NAN_SCRUB") != NULL;
         for (int rt = 0; scrub && rt < 8; rt++)
             if (((c->omap_target >> (rt * 4)) & 0xF) && !(key && key->rt_kind[rt]))

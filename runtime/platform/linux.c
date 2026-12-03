@@ -18,6 +18,7 @@
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
+#include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/ucontext.h>
 #include <time.h>
@@ -226,13 +227,51 @@ void plat_init(void) {
     }
     return;
 #endif
-    // (the AppImage is read-only): $XDG_DATA_HOME/ttydrecomp, ~/.local/share/ttydrecomp by default (runtime/paths.c)
-    const char *xdg = getenv("XDG_DATA_HOME"), *home = getenv("HOME");
-    char dir[900];
-    if (xdg && *xdg == '/') snprintf(dir, sizeof dir, "%s/ttydrecomp", xdg);
-    else snprintf(dir, sizeof dir, "%s/.local/share/ttydrecomp", home && *home ? home : "/tmp");
+    char dir[1024];
+    linux_data_root(dir, sizeof dir);  // (as runtime/paths.c picks it)
     posix_log_to_file(dir);
     require_cpu();
+}
+
+// A folder that already holds a setup: game files, the player's user/, or the files from before user/ (2026-11-29)
+static bool has_setup(const char *dir) {
+    static const char *const names[] = {"extracted", "user", "save", "ttydrecomp.ini"};
+    char p[1100];
+    struct stat st;
+    for (size_t i = 0; i < sizeof names / sizeof *names; i++) {
+        snprintf(p, sizeof p, "%s/%s", dir, names[i]);
+        if (stat(p, &st) == 0) return true;
+    }
+    return false;
+}
+
+// The data folder when neither LARECOMP_DATA_ROOT nor a source checkout's extracted/ names one (runtime/paths.c;
+// plat_init's log too). Portable, as on Windows (2026-12-02): the folder the AppImage is in ($APPIMAGE: the AppImage
+// itself is a read-only mount), or the program's own outside an AppImage. The game files go in extracted/ there, and
+// saves, settings and logs in user/ beside the program, so moving or backing up the folder takes everything, and an
+// AppImage on a Steam Deck's SD card keeps its game files there. $XDG_DATA_HOME/ttydrecomp
+// (~/.local/share/ttydrecomp), the folder used until then, where that folder can't be written (an AppImage in /opt),
+// or where it holds no setup yet and that one holds one from before. Returns why, for the log.
+const char *linux_data_root(char *buf, size_t size) {
+    char xdg[1024], dir[1024] = "";
+    const char *x = getenv("XDG_DATA_HOME"), *home = getenv("HOME"), *ai = getenv("APPIMAGE");
+    if (x && *x == '/') snprintf(xdg, sizeof xdg, "%s/ttydrecomp", x);
+    else snprintf(xdg, sizeof xdg, "%s/.local/share/ttydrecomp", home && *home ? home : "/tmp");
+    bool appimage = ai && *ai == '/';
+    if (appimage) snprintf(dir, sizeof dir, "%s", ai);
+    else if (!plat_exe_path(dir, sizeof dir)) dir[0] = 0;
+    char *s = strrchr(dir, '/');
+    if (s) *(s == dir ? s + 1 : s) = 0;
+    const char *why = appimage ? "the AppImage's folder" : "the program's folder";
+    if (!dir[0] || access(dir, W_OK) != 0) {
+        why = dir[0] ? "the program's folder can't be written" : "the program's folder isn't known";
+        dir[0] = 0;
+    } else if (!has_setup(dir) && has_setup(xdg)) {
+        why = "a setup from before 2026-12-02 is there";
+        dir[0] = 0;
+    }
+    snprintf(buf, size, "%s", dir[0] ? dir : xdg);
+    return why;
 }
 
 // (inside an AppImage: the binary in its mount, which stays mounted while this process lives - re-exec included)

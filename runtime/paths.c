@@ -87,18 +87,19 @@ void rt_paths_init(void) {
         if (s) *s = 0;
     }
     char root[1024];
-    const char *env = getenv("LARECOMP_DATA_ROOT");
+    const char *env = getenv("LARECOMP_DATA_ROOT"), *why = "LARECOMP_DATA_ROOT";
     if (env && *env) snprintf(root, sizeof root, "%s", env);
-    else if (is_dir("extracted")) snprintf(root, sizeof root, "%s", g_start), g_dev = true;  // dev / portable: as before
-    else {
+    else if (is_dir("extracted")) {  // dev / portable: as before
+        snprintf(root, sizeof root, "%s", g_start), g_dev = true;
+        why = "the starting folder has extracted/";
+    } else {
 #ifdef _WIN32
         snprintf(root, sizeof root, "%s", g_exe_dir);
+        why = "the program's folder";
 #elif defined(__linux__)
-        // (the AppImage is read-only): $XDG_DATA_HOME/ttydrecomp, ~/.local/share/ttydrecomp by default
-        const char *xdg = getenv("XDG_DATA_HOME"), *home = getenv("HOME");
-        if (xdg && *xdg == '/') snprintf(root, sizeof root, "%s/ttydrecomp", xdg);
-        else snprintf(root, sizeof root, "%s/.local/share/ttydrecomp", home && *home ? home : "/tmp");
+        why = linux_data_root(root, sizeof root);  // (the AppImage's folder, as on Windows: runtime/platform/linux.c)
 #else
+        why = "the app's data folder";
         const char *home = getenv("HOME");
         snprintf(root, sizeof root, "%s/Library/Application Support/" RT_BUNDLE_ID, home && *home ? home : "/tmp");
 #endif
@@ -116,7 +117,7 @@ void rt_paths_init(void) {
         fail(msg);
     }
     if (!getcwd(g_root, sizeof g_root)) snprintf(g_root, sizeof g_root, "%s", root);
-    fprintf(stderr, "[paths] data: %s\n", g_root);
+    fprintf(stderr, "[paths] data: %s (%s)\n", g_root, why);
     // The player's own files in user/ (2026-11-29): saves (user/save), settings (user/ttydrecomp.ini) and the session
     // logs (user/logs: runtime/log.c). An earlier version's save/ and ttydrecomp.ini next to the program move in.
     mkdir("user", 0755);
