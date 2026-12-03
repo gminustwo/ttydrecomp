@@ -1216,6 +1216,7 @@ bool renderer_texture_frame_fresh(NvnTexture *t);
 void renderer_texture_mark_presented(NvnTexture *t);
 uint64_t renderer_present_count(void);
 void renderer_save_texture_tex(TexBackend *b, const char *path);
+static void save_texture(TexBackend *b, const char *path, bool raw, bool alpha);
 static void renderer_save_texture_alpha(TexBackend *b, const char *path);
 static float pass_sx = 1, pass_sy = 1;
 static float vp_sx = 1, vp_sy = 1, vp_ox = 0, vp_oy = 0;
@@ -1433,7 +1434,8 @@ static VkRect2D scissor_rect(void) {
     if (vp_sx != 1 || vp_sy != 1 || vp_ox != 0 || vp_oy != 0) {
         double x0 = floor(x * (double)vp_sx + vp_ox), y0 = floor(y * (double)vp_sy + vp_oy);
         double x1 = ceil(((double)x + sw) * vp_sx + vp_ox), y1 = ceil(((double)y + sh) * vp_sy + vp_oy);
-        bool right = st.rt.ncolor && st.rt.color[0] && (uint32_t)x + (uint32_t)sw >= st.rt.color[0]->width;
+        const NvnTexture *t0 = st.rt.ncolor && st.rt.color[0] ? st.rt.color[0] : st.rt.depth;  // (depth only: its own)
+        bool right = t0 && (uint32_t)x + (uint32_t)sw >= t0->width;
         bool whole = vp_boxed && x <= 0 && right;  // (a boxed draw with the game's whole screen as its scissor)
         if ((vp_edge || whole) && x <= 0) x0 = 0;  // (the edge stretch draws past the box's sides)
         if ((vp_edge && right) || whole) x1 = 1e9;
@@ -3401,6 +3403,28 @@ static NvnTexture *shader_texture_object(int stage, ShaderTexture *st_) {
     return ((NvnTexEntry *)st.tpool->entries)[tic].tex;
 }
 
+// A stage's texture slots bound to a depth-stencil texture's stencil (textures.c vk_view_is_stencil: the view's
+// depth-stencil mode) marked in its key (ShaderKey.attr_kind = TEX_KIND_STENCIL: translate.c tex_stencil reads them
+// as unsigned int textures). TTYD's light mask reads the stencil so. true: one is.
+static bool stencil_slots(int stage, const ShaderInfo *si, ShaderKey *k) {
+    if (!si || !st.tpool) return false;
+    bool any = false;
+    int n = si->ntex < 32 ? si->ntex : 32;
+    for (int i = 0; i < n; i++) {
+        uint64_t h = shader_tex_handle(stage, &si->tex[i]);
+        uint32_t tic = h & 0xFFFFF;
+        if (!h || tic >= (uint32_t)st.tpool->count) continue;
+        const NvnTexEntry *e = &((const NvnTexEntry *)st.tpool->entries)[tic];
+        if (vk_view_is_stencil(e->tex, &e->view, e->has_view)) {
+            k->attr_kind[i] = TEX_KIND_STENCIL;
+            any = true;
+            static int said;
+            if (!said++) LOG("[vk] a shader reads a depth-stencil texture's stencil (%ux%u, slot %d)\n", e->tex->width, e->tex->height, i);
+        }
+    }
+    return any;
+}
+
 static bool is_attachment(NvnTexture *t) {
     if (!t) return false;
     if (t == st.rt.depth) return true;
@@ -4007,13 +4031,16 @@ static bool gmem_want(uint64_t *lo, uint64_t *hi) {
     }
     if (h <= l) return false;  // (no heap yet, or pools past it)
     uint64_t cap = g_vk.max_alloc & ~0xFFFFull;
+    uint64_t reach = g_vk.max_sbuf_range ? (g_vk.max_sbuf_range + 1) & ~0xFFFFull : 0;  // (no more than shaders reach:
+    if (reach && (!cap || reach < cap)) cap = reach;                                     // gmem_reach)
     if (cap && h - l > cap) {
         // (windowed, not macOS) the top: the pools; else the bottom (shaders address the heap from its start; macOS
         // as before: a window there only grows, from the top down - gmem_grow keeps the old one past this size)
         if (gmem_windowed() && !GMEM_WINDOW) l = h - cap;
         else h = l + cap;
         static bool said;
-        if (!said) said = true, LOG("[vk] guest heap import limited to %llu MB (the device's largest allocation): heap +%llu MB "
+        if (!said) said = true, LOG("[vk] guest heap import limited to %llu MB (the device's largest allocation or storage "
+                                    "buffer range): heap +%llu MB "
                                     "to +%llu MB\n", (unsigned long long)((h - l) >> 20), (unsigned long long)(l >> 20),
                                     (unsigned long long)(h >> 20));
     }
@@ -4022,6 +4049,19 @@ static bool gmem_want(uint64_t *lo, uint64_t *hi) {
 }
 
 static uint64_t gmem_tried_lo, gmem_tried_hi;  // the window last attempted (gmem_info: not again and again)
+
+// How much of the window shaders reach: its size, but at most the device's storage buffer range (NVIDIA: 4 GB - 1).
+// TTYD's window grows to exactly 4 GB when the Glitz Pit arena loads; a 4 GB descriptor is past that limit and
+// every read through it came back zero - the material table too, so Mario and his partner were lit by nothing there
+// (black, 2026-12-02). Kept to a 4-byte multiple: the last word of a 4 GB window stays out of reach.
+static uint64_t gmem_reach(void) {
+    uint64_t lim = g_vk.max_sbuf_range ? g_vk.max_sbuf_range & ~3ull : gmem_size;
+    if (gmem_size <= lim) return gmem_size;
+    static bool said;
+    if (!said) said = true, LOG("[vk] shader global memory: %llu MB window, shaders reach %llu bytes of it (the device's "
+                                "storage buffer range)\n", (unsigned long long)(gmem_size >> 20), (unsigned long long)lim);
+    return lim;
+}
 
 static bool gmem_touched;  // (a mirror) work recorded since the last gmem_mirror_sync reads or writes it
 static VkDescriptorBufferInfo gmem_info(void) {
@@ -4047,9 +4087,11 @@ static VkDescriptorBufferInfo gmem_info(void) {
     }
     // (macOS: only the first window is made here, with draws recorded - gmem_grow grows it, between command lists)
     if (!off && !(GMEM_WINDOW && gmem_buf) && gmem_want(&lo, &hi) && (!gmem_buf || lo < gmem_base || hi > gmem_base + gmem_size)) {
-        if (gmem_buf) {  // (a window only grows: what it covered stays covered)
+        if (gmem_buf) {  // (a window only grows: what it covered stays covered - up to what shaders reach, the top kept)
             if (gmem_base < lo) lo = gmem_base;
             if (gmem_base + gmem_size > hi) hi = gmem_base + gmem_size;
+            uint64_t reach = g_vk.max_sbuf_range ? (g_vk.max_sbuf_range + 1) & ~0xFFFFull : 0;
+            if (reach && hi - lo > reach) lo = hi - reach;
         }
         if ((lo != gmem_tried_lo || hi != gmem_tried_hi) && (gmem_tried_lo = lo, gmem_tried_hi = hi, !gmem_import(lo, hi - lo))) {
             if (!gmem_buf) {
@@ -4073,7 +4115,7 @@ static VkDescriptorBufferInfo gmem_info(void) {
             said = true, LOG("[vk] the game's memory pools (heap +%llu MB to +%llu MB) reach outside the heap window "
                              "(+%llu MB to +%llu MB)\n", (unsigned long long)(pl >> 20), (unsigned long long)(ph >> 20),
                              (unsigned long long)(gmem_base >> 20), (unsigned long long)((gmem_base + gmem_size) >> 20));
-        return (VkDescriptorBufferInfo){gmem_buf, 0, gmem_size};
+        return (VkDescriptorBufferInfo){gmem_buf, 0, gmem_reach()};
     }
     static uint32_t zero[1024];
     VkSpan s = vk_transient_copy(zero, sizeof zero, 256);
@@ -4857,7 +4899,7 @@ static VkDescriptorSet stage_set(Prog *p, VkDescriptorSetLayout layout, uint32_t
         if (b->binding == GMAP_BUFFER_INDEX) {  // (compute) this dispatch's fast-copy table: gfast_prepare
             bi[n] = ubo_span(vk_transient_copy(gmap_tab, sizeof gmap_tab, 256), sizeof gmap_tab);
         } else if (b->binding == GBASE_BUFFER_INDEX) {  // the heap window binding 17 holds (gmem_info, above): where, how big
-            uint64_t gsz = gmem_buf ? gmem_size : 0;  // (64-bit: offset .x/.z, size .y/.w - translate.c)
+            uint64_t gsz = gmem_buf ? gmem_reach() : 0;  // (64-bit: offset .x/.z, size .y/.w - translate.c)
             uint32_t gb[4] = {(uint32_t)gmem_base, (uint32_t)gsz, (uint32_t)(gmem_base >> 32), (uint32_t)(gsz >> 32)};
             bi[n] = ubo_span(vk_transient_copy(gb, sizeof gb, 256), sizeof gb);
         } else if (b->binding == XFB_MAP_INDEX) {  // (transform feedback) the capture's layout: xfb_layout
@@ -5113,6 +5155,24 @@ static bool ui_parked;   // (ui_boxed: this draw, in a widened UI, lies wholly p
 extern double game_ui_widened(void);  // runtime/hle/game.c
 static bool ui_boxed(Prog *pr, CmdRec *r, bool indexed) {
     ui_stretch = ui_parked = false;
+    if (g_debug_frame && r->x[2] <= 4096) {  // (where a 2D draw's vertices land, in the game's screen units)
+        float e[4];
+        if (ui_draw_extent(pr, r, indexed, e))
+            LOG("[draw]   extent: x %.1f .. %.1f, y %.1f .. %.1f\n", e[0], e[1], e[2], e[3]);
+    }
+    extern bool fl4sh_ultrawide(void);  // (one of Fl4sh's ultrawide mods: everything stretched to the window, as on an
+    if (fl4sh_ultrawide()) return false;  // emulator - runtime/hle/game.c)
+    // Depth-only draws into a presented image's depth buffer: boxed as the draws that then test against them are. TTYD
+    // draws its stage curtain (as a file starts and the curtain opens) into the depth buffer first, then in color with
+    // an EQUAL test: boxed color over depth stretched across the window, the depths met only down the middle - at 21:9
+    // the curtain showed as a sliver at the top center (user report, 2026-12-02). Full-screen quads (a depth clear
+    // drawn) still fill the window.
+    if (!st.rt.ncolor && st.rt.depth && fabsf(pass_sx - pass_sy) > 0.01f * pass_sy) {
+        const TexBackend *db = (const TexBackend *)st.rt.depth->backend;
+        bool box = db && db->presented_depth && r->x[2] > 6 && !pause_fill();
+        if (g_debug_frame && db && db->presented_depth) LOG("[draw]   wide: depth only, %s\n", box ? "boxed" : "fills the window");
+        return box;
+    }
     if (!(fabsf(pass_sx - pass_sy) > 0.01f * pass_sy && st.rt.ncolor && st.rt.color[0] &&
           renderer_texture_presented(st.rt.color[0])))
         return false;
@@ -5785,6 +5845,10 @@ static void draw_(CmdRec *r, bool indexed) {
     topology((uint32_t)r->x[0], &topo0, &cls0);
     if (xfb_active && xfb_layout(st.program, xfb_cur)) vkey.xfb = 1;  // (transform feedback: the capturing variant)
     Prog *pr = get_program(st.program, &vkey, &fkey, cls0);
+    // Fragment texture slots bound to a depth-stencil texture's stencil: the variant that reads them as unsigned int
+    // textures (stencil_slots; slots are known once the program is translated - the plain variant's are the same)
+    if (pr && atomic_load(&pr->state) == 1 && pr->fi && stencil_slots(1, pr->fi, &fkey))
+        pr = get_program(st.program, &vkey, &fkey, cls0);
     if (pr && atomic_load(&pr->state) == 0 && small_targets()) wait_built(&pr->state, pr);
     if (!pr || atomic_load(&pr->state) != 1) {
         if (g_debug_frame)
@@ -5868,7 +5932,11 @@ static void draw_(CmdRec *r, bool indexed) {
     // window's edge (shader.h ShaderKey.x_mode bit 2) - the scan visor's dimmed ring then reaches the window's sides
     // with its lens still round. Not for everything boxed: the visor's corner brackets touch the box's edge too, and
     // smeared out to the window's (badly at 32:9). (Variant still compiling: plain boxing.)
+    if (st.rt.ncolor && st.rt.color[0] && st.rt.depth && st.rt.depth->backend &&
+        renderer_texture_presented(st.rt.color[0]))  // (ui_boxed: depth-only draws into this depth buffer are boxed)
+        ((TexBackend *)st.rt.depth->backend)->presented_depth = true;
     bool boxed = ui_boxed(pr, r, indexed), edge = false;
+    bool depth_only = !st.rt.ncolor || !st.rt.color[0];  // (boxed: its box is the depth buffer's)
     if (ui_parked) return;  // (a hidden HUD piece in a widened UI: ui_boxed)
     // A movie's frame made into a picture (shows_movie) in a widened target: in its 16:9 middle, not stretched across
     // it. TTYD turns its movies' planes into a 1600x900 target of its 3D scene, which then fills the window - the
@@ -5895,7 +5963,7 @@ static void draw_(CmdRec *r, bool indexed) {
         boxed = true, hud_k = k * w;
         if (g_debug_frame) LOG("[draw]   wide: a quad across the 16:9 screen, stretched by %.3f\n", (double)hud_k);
     }
-    if (boxed && pass_sx > pass_sy * 1.01f) {
+    if (boxed && !depth_only && pass_sx > pass_sy * 1.01f) {
         extern bool game_in_play(void);  // runtime/hle/game.c
         static int env = -2;  // (test) LARECOMP_HUD=edges|21:9|middle: instead of the setting
         if (env == -2) {
@@ -5925,7 +5993,7 @@ static void draw_(CmdRec *r, bool indexed) {
                                    hud == 1 ? "boxed, at the right side" : hud >= 2 ? "boxed, in parts to the sides" :
                                    hud_k != 1 ? "boxed, stretched sideways (the HUD's span, or the window)" : "boxed (16:9 middle)");
     float edge_k = 1;
-    if (boxed && !hud && hud_k == 1 && !pr->has_gs && !pr->gs_emul && pass_sx > pass_sy && st.viewport[0][0] == 0 && st.viewport[0][1] == 0 &&
+    if (boxed && !depth_only && !hud && hud_k == 1 && !pr->has_gs && !pr->gs_emul && pass_sx > pass_sy && st.viewport[0][0] == 0 && st.viewport[0][1] == 0 &&
         st.viewport[0][2] >= st.rt.color[0]->width && st.viewport[0][3] >= st.rt.color[0]->height &&
         ((edge_overlay(g_cur_fs_hash) && !on_glass()) || edge_quad(r)) && !shows_movie(pr)) {
         ShaderKey vk2 = vkey;
@@ -6156,8 +6224,9 @@ static void draw_(CmdRec *r, bool indexed) {
         pass_size(&pw, &ph);
         float u = fminf(pass_sx, pass_sy);
         vp_sx = u * hud_k, vp_sy = u;
-        vp_ox = (pw - st.rt.color[0]->width * vp_sx) * 0.5f + hud_dx;
-        vp_oy = (ph - st.rt.color[0]->height * u) * 0.5f;
+        const NvnTexture *bt = depth_only ? st.rt.depth : st.rt.color[0];  // (the box: the target's size, the game's)
+        vp_ox = (pw - bt->width * vp_sx) * 0.5f + hud_dx;
+        vp_oy = (ph - bt->height * u) * 0.5f;
         if (movie_box) {  // (black bars beside it: the picture is laid over the 3D scene, which showed at its sides)
             int x0 = (int)floorf(vp_ox), x1 = (int)ceilf(vp_ox + st.rt.color[0]->width * vp_sx);
             VkClearAttachment ca = {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .colorAttachment = 0,
@@ -6433,6 +6502,19 @@ static void debug_draw(Prog *pr, CmdRec *r, bool indexed) {
                 (unsigned long long)st.sbuf[0][i].addr, (unsigned long long)st.sbuf[0][i].size,
                 (unsigned long long)st.sbuf[1][i].addr, (unsigned long long)st.sbuf[1][i].size,
                 (unsigned long long)(HEAP_BASE + gmem_base), (unsigned long long)gmem_size);
+    if (getenv("LARECOMP_DEBUG_SBUF")) {  // (debug) =<sbuf>:<byte offset hex>:<words>: the fragment stage's storage buffer
+        int sb = 0, words = 32;           // there, as the CPU sees it now (hex words and floats)
+        unsigned long long off = 0;
+        sscanf(getenv("LARECOMP_DEBUG_SBUF"), "%d:%llx:%d", &sb, &off, &words);
+        const char *only = getenv("LARECOMP_DEBUG_SAMPLED");  // (that shader only, when given)
+        if (only && strtoull(only, NULL, 16) > 1 && st.program->stages[1].code_addr != strtoull(only, NULL, 16)) sb = -1;
+        if (sb >= 0 && sb < 16 && st.sbuf[1][sb].addr && off + words * 4ull <= st.sbuf[1][sb].size) {
+            const uint32_t *w = (const uint32_t *)(uintptr_t)(st.sbuf[1][sb].addr + off);
+            LOG("[draw]   sbuf%d+%llx:", sb, off);
+            for (int k = 0; k < words; k++) { float f; memcpy(&f, &w[k], 4); LOG(" %08x(%.4g)", w[k], f); }
+            LOG("\n");
+        }
+    }
     const char *dd = getenv("LARECOMP_DUMP_DRAW");  // (test) <count>: that draw's indices, vertex streams and vertex
     if (dd && strtoull(dd, NULL, 10) == r->x[2]) {   // cbufs, as build/draw_<count>_*.bin (+ .txt: what they are)
         char path[160];
@@ -6554,11 +6636,15 @@ static void debug_draw(Prog *pr, CmdRec *r, bool indexed) {
                     (unsigned long long)t->addr, t->format, (unsigned long long)tegra_total_size(&t->layout));
             }
         }
-        if (b && getenv("LARECOMP_DEBUG_SAMPLED")) {  // (debug) each sampled texture as the draw sees it
-            static int nsaved;
-            char path[128];
-            snprintf(path, sizeof path, "build/sampled_%03d_tex%d.png", nsaved++, i);
-            renderer_save_texture_tex((TexBackend *)b, path);
+        if (b && getenv("LARECOMP_DEBUG_SAMPLED")) {  // (debug) each sampled texture as the draw sees it; =<fs address
+            static int nsaved;                          // hex>: only that fragment shader's draws
+            uint64_t only = strtoull(getenv("LARECOMP_DEBUG_SAMPLED"), NULL, 16);
+            if (only <= 1 || st.program->stages[1].code_addr == only) {
+                char path[128];
+                snprintf(path, sizeof path, "build/sampled_%03d_tex%d.png", nsaved++, i);
+                save_texture((TexBackend *)b, path, false, true);  // (with alpha)
+                LOG("[draw]     saved %s\n", path);
+            }
         }
         {   // its sampler (the handle's upper bits index the sampler pool) and the pool entry's view
             ShaderTexture *stx = &pr->fi->tex[i];
@@ -6869,9 +6955,10 @@ static VkPipeline present_pipeline_fs(VkFormat fmt, const char *fs) {
         VkDescriptorSetLayoutBinding b = {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, NULL};
         VkDescriptorSetLayoutCreateInfo li = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, .bindingCount = 1, .pBindings = &b};
         VK_CHECK(vkCreateDescriptorSetLayout(g_vk.dev, &li, NULL, &present_set_layout));
-        VkPushConstantRange r = {VK_SHADER_STAGE_VERTEX_BIT, 0, 32};
+        // (the vertex stage's flip and crop; the fragment stage's Gamma, present_gamma.frag)
+        VkPushConstantRange r[2] = {{VK_SHADER_STAGE_VERTEX_BIT, 0, 32}, {VK_SHADER_STAGE_FRAGMENT_BIT, 32, 16}};
         VkPipelineLayoutCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 1,
-                                         .pSetLayouts = &present_set_layout, .pushConstantRangeCount = 1, .pPushConstantRanges = &r};
+                                         .pSetLayouts = &present_set_layout, .pushConstantRangeCount = 2, .pPushConstantRanges = r};
         VK_CHECK(vkCreatePipelineLayout(g_vk.dev, &ci, NULL, &present_layout));
     }
     VkPipelineShaderStageCreateInfo stages[2] = {
@@ -7440,7 +7527,8 @@ void vk_present_draw(VkCommandBuffer cb, TexBackend *b, float vx, float vy, floa
         float pc[16];
         memcpy(pc, pv, 32);
         pc[8] = pq ? 2.0f : tex_linear(b) ? 0.0f : 1.0f, pc[9] = vk_hdr_ui_nits(), pc[10] = lin_sdr;
-        pc[11] = pc[12] = pc[13] = pc[14] = pc[15] = 0;
+        pc[11] = g_settings.gamma;  // (Video: Gamma)
+        pc[12] = pc[13] = pc[14] = pc[15] = 0;
         VkViewport vp = {vx, vy, vw, vh, 0, 1};
         vkCmdSetViewport(cb, 0, 1, &vp);
         VkFormat f = lin_sdr ? g_vk.sc_format : VK_FORMAT_R16G16B16A16_SFLOAT;
@@ -7449,7 +7537,10 @@ void vk_present_draw(VkCommandBuffer cb, TexBackend *b, float vx, float vy, floa
         vkCmdSetViewport(cb, 0, 1, &full);
         return;
     }
-    VkPipeline p = present_pipeline(g_vk.sc_format);
+    // Video tab "Gamma": its own shader, only when it isn't 1 (the plain one stays the screenshots' and dumps')
+    float gamma = g_settings.gamma;
+    bool curve = gamma >= GAMMA_MIN && gamma <= GAMMA_MAX && fabsf(gamma - 1.0f) > 0.001f;
+    VkPipeline p = curve ? present_pipeline_fs(g_vk.sc_format, "present_gamma.frag") : present_pipeline(g_vk.sc_format);
     VkDescriptorSet ds = vk_alloc_set(present_set_layout);
     VkDescriptorImageInfo ii = {vk_default_sampler(true), src, VK_IMAGE_LAYOUT_GENERAL};
     VkWriteDescriptorSet w = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = ds, .dstBinding = 0, .descriptorCount = 1,
@@ -7460,6 +7551,10 @@ void vk_present_draw(VkCommandBuffer cb, TexBackend *b, float vx, float vy, floa
     VkViewport vp = {vx, vy, vw, vh, 0, 1};
     vkCmdSetViewport(cb, 0, 1, &vp);
     vkCmdPushConstants(cb, present_layout, VK_SHADER_STAGE_VERTEX_BIT, 0, 32, pv);
+    if (curve) {
+        const float g[4] = {gamma, 0, 0, 0};
+        vkCmdPushConstants(cb, present_layout, VK_SHADER_STAGE_FRAGMENT_BIT, 32, 16, g);
+    }
     vkCmdDraw(cb, 3, 1, 0, 0);
     VkViewport full = {0, 0, (float)g_vk.sc_extent.width, (float)g_vk.sc_extent.height, 0, 1};
     vkCmdSetViewport(cb, 0, 1, &full);

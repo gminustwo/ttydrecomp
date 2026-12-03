@@ -471,13 +471,16 @@ class Module:
                 continue
             if a in VARIANTS:  # a built-in mod's instruction while its setting is on, else the game's (patches.py)
                 flush()
-                mod, word = VARIANTS[a]
-                alt = self.lifter.lift(word, a)
-                if alt.kind in ('b', 'bcond', 'br', 'blr', 'ret', 'bl'):
-                    raise ValueError(f'variant at {a:#x}: the mod puts a branch there ({alt.kind}), not handled')
-                on = ' '.join(self.render_single(alt, a, jump, refs))
+                v = VARIANTS[a]
+                code = '    '
+                for mod, word in (v if isinstance(v, list) else [v]):  # (several mods there: the first one on)
+                    alt = self.lifter.lift(word, a)
+                    if alt.kind in ('b', 'bcond', 'br', 'blr', 'bl'):  # (a ret: the function returns there - 'return;')
+                        raise ValueError(f'variant at {a:#x}: the mod puts a branch there ({alt.kind}), not handled')
+                    on = ' '.join(self.render_single(alt, a, jump, refs))
+                    code += f'if (({{ extern int rt_mod(int); rt_mod({mod}); }})) {{ {on} }} else '
                 off = ' '.join(self.render_single(ins, a, jump, refs))
-                out.append(f'    if (({{ extern int rt_mod(int); rt_mod({mod}); }})) {{ {on} }} else {{ {off} }}')
+                out.append(code + f'{{ {off} }}')
                 last = 'op'
                 continue
             k = ins.kind

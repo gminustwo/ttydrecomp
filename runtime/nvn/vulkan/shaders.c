@@ -364,6 +364,16 @@ static const char *builtin_src(const char *name, int *stage) {
                "layout(location = 0) out vec4 o;\n"
                "void main() { o = vec4(texture(t, uv).rgb, 1.0); }\n";
     }
+    // present.frag with the Video tab's Gamma (exec.c vk_present_draw): each channel of the bytes shown to g.x's power
+    if (!strcmp(name, "present_gamma.frag")) {
+        *stage = STAGE_FRAGMENT;
+        return "#version 450\n"
+               "layout(set = 0, binding = 0) uniform sampler2D t;\n"
+               "layout(push_constant) uniform P { layout(offset = 32) vec4 g; } pc;\n"
+               "layout(location = 0) in vec2 uv;\n"
+               "layout(location = 0) out vec4 o;\n"
+               "void main() { o = vec4(pow(clamp(texture(t, uv).rgb, 0.0, 1.0), vec3(pc.g.x)), 1.0); }\n";
+    }
     if (!strcmp(name, "copy.frag")) {  // (as present.frag, alpha too: texture mods' dumps, exec.c save_texture)
         *stage = STAGE_FRAGMENT;
         return "#version 450\n"
@@ -717,7 +727,8 @@ static const char *builtin_src(const char *name, int *stage) {
     }
     // The game's image into the frame's composite (linear, 1.0 = the HUD's white), with present.vert. m.x: what its
     // texels are - 0 linear, 1 sRGB-encoded bytes, 2 PQ (hdr_encode, SMAA / FSR); m.y: the HUD's white, nits; m.z: 1 =
-    // into an SDR window image instead, sRGB-encoded (a frame of linear texels that goes out as SDR after all).
+    // into an SDR window image instead, sRGB-encoded (a frame of linear texels that goes out as SDR after all); m.w: the
+    // Video tab's Gamma (0 or 1: none).
     // Kept inside BT.2020, so Wide color's colors (hdr.c) stay as they are: linear BT.709 with a channel below 0.
     if (!strcmp(name, "present_hdr.frag")) {
         *stage = STAGE_FRAGMENT;
@@ -731,6 +742,8 @@ static const char *builtin_src(const char *name, int *stage) {
                "  if (pc.m.x > 1.5) c = from2020 * (pq_dec(c) / pc.m.y);\n"
                "  else if (pc.m.x > 0.5) c = srgb_dec(c);\n"
                "  c = from2020 * max(to2020 * c, 0.0);\n"
+               // (Gamma, m.w: on linear light it is the same curve as on the bytes - sRGB is close to a power of 2.2)
+               "  if (pc.m.w > 0.0 && pc.m.w != 1.0) c = sign(c) * pow(abs(c), vec3(pc.m.w));\n"
                "  if (pc.m.z > 0.5) { c = clamp(c, 0.0, 1.0); c = mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), c)); }\n"
                "  o = vec4(c, 1.0);\n"
                "}\n";

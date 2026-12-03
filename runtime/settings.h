@@ -16,6 +16,12 @@ enum { HUD_EDGES = 0, HUD_21_9 = 1, HUD_MIDDLE = 2 };
 // The pause screens (map, inventory, log book, options) in a window wider than 16:9 (runtime/nvn/vulkan/exec.c
 // pause_fill): stretched across it, or in the middle 16:9
 enum { PAUSE_FILL = 0, PAUSE_MIDDLE = 1 };
+// Video: Game resolution - the size the game itself draws at (Fl4sh's resolution mods, built in: runtime/hle/game.c)
+enum { GAME_RES_SWITCH = 0, GAME_RES_1080 = 1, GAME_RES_4K = 2, GAME_RES_720 = 3, GAME_RES_1440 = 4, GAME_RES_3440 = 5,
+       GAME_RES_8K = 6, GAME_RES_N };  // (the numbers the settings file keeps; the menu lists them by size)
+enum { UW_OFF = 0, UW_16_10, UW_20_9, UW_21_9, UW_32_9, UW_N };  // Fl4sh's ultrawide mods (mod_ultrawide)
+#define GAMMA_MIN 0.5f
+#define GAMMA_MAX 1.5f
 enum { RES_MATCH = 0, /* 1..8: LAS's 1x..8x, now RES_FIXED */ RES_DYNAMIC = 9, RES_Q75 = 10, RES_Q25 = 11, RES_Q50 = 12,
        RES_FIXED = 13 /* g_settings.res_lines lines */ };
 // (11 was 67% of the display: "67%" in the settings file now loads as RES_Q75)
@@ -85,6 +91,8 @@ typedef struct {
     int upscaler;        // UPSCALE_*: how the image is scaled to its place in the window - up from a lower internal
                          // resolution, down from a higher one (supersampling): the Window filter (Eden's)
     int fsr_sharpness;   // AMD FSR 1's sharpening (RCAS), 0..100% (100: the most; 90: AMD's default of 0.2 stops)
+    float gamma;         // Video: Gamma - the picture's brightness curve as it goes to the window (each channel to this
+                         // power, 0..1; 1: the game's own; GAMMA_MIN..GAMMA_MAX). Not the overlay menu
     bool dlss;           // NVIDIA DLSS in place of the upscaler and anti-aliasing where it runs (runtime/nvn/dlss.h);
                          // elsewhere, or when it can't, the upscaler and anti-aliasing above
     int antialias;       // AA_*: anti-aliasing of the game image before it is scaled to the window
@@ -109,6 +117,10 @@ typedef struct {
                          // overrides it
     // Fl4sh's other mods for TTYD, built in (GameBanana 515215; tools/patches.py VARIANTS, runtime/hle/game.c rt_mod)
     bool mod_lod;            // Video: Level of detail - objects drawn at their most detailed at any distance
+    int mod_res;             // Video: Game resolution (GAME_RES_*) - the size the game itself draws at: the Switch's
+                             // (3D 1600 x 900) or one of Fl4sh's resolution mods (720p to 8K). From the next start on
+    int mod_ultrawide;       // Video: Fl4sh's ultrawide mods (UW_*): the game's cameras at 16:10, 20:9, 21:9 or 32:9,
+                             // the picture stretched to the window (runtime/hle/game.c fl4sh_ultrawide)
     bool mod_light_fix;      // (settings file only) Lighting Fix V3's code without its files: comes on with the mod's
                              // folder in mods/ instead (runtime/hle/game.c known_patches)
     bool color_filter;       // Video: the game's color filter (off: Disabled Color Filter)

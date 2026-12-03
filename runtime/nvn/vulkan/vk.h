@@ -50,6 +50,7 @@ typedef struct {
     bool qsparse;       // the queue binds sparse memory (VK_QUEUE_SPARSE_BINDING_BIT)
     bool dmabuf_import;  // the guest heap as dma-bufs in a sparse buffer (exec.c gmem_import_dmabuf)
     uint64_t max_alloc;  // largest single allocation / buffer (maxMemoryAllocationSize, maxBufferSize)
+    uint64_t max_sbuf_range;  // largest storage buffer descriptor range (maxStorageBufferRange: 4 GB - 1 on NVIDIA)
     bool output_layer;  // vertex shaders may write gl_Layer (shaderOutputLayer)
     bool tex_nonuniform;  // sampler arrays indexed per pixel (shaderSampledImageArrayNonUniformIndexing: the translator's
                           // bindless texture arrays; without it those programs are left out)
@@ -197,6 +198,8 @@ typedef struct TexBackend {
     bool scalable, presented;
     bool ui_layer;  // a full-size layer a mesh lays over a presented image (the HUD's minimap): that mesh is boxed
                     // like UI, not filled like the scene's composite (exec.c ui_boxed)
+    bool presented_depth;  // the depth buffer a presented image is drawn with: depth-only draws into it are boxed as
+                           // the color draws that test against them are (exec.c ui_boxed)
     uint64_t touched_frame, frame_cleared;
     uint32_t level_gen;
     float sx, sy;
@@ -236,6 +239,7 @@ TexBackend *vk_tex(NvnTexture *t, bool for_render);  // backend image (uploads C
 VkFormat vk_format(uint32_t nvn_format);
 // View of t (optionally through an NVN texture view) for rendering or sampling.
 VkImageView vk_view(NvnTexture *t, const NvnTextureView *v, bool has_view, bool render, int want_textype);
+bool vk_view_is_stencil(const NvnTexture *t, const NvnTextureView *v, bool has_view);  // (its stencil, not its depth)
 uint32_t vk_render_layers(NvnTexture *t, const NvnTextureView *v, bool has_view);  // layers a render view binds
 int vk_live_textures(void);  // NVN textures with a backend (stats)
 int vk_live_images(void);    // their images (shared ones count once)

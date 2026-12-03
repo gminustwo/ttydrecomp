@@ -37,6 +37,8 @@ Settings g_settings = {
     .frame_rate = 30,
     .color_filter = true,
     .sharpening = true,
+    .mod_res = GAME_RES_SWITCH,
+    .mod_ultrawide = UW_OFF,
     .vsync = true,
     .vsync_mode = VSYNC_MAILBOX,
     .hint_on_l3 = true,
@@ -47,6 +49,7 @@ Settings g_settings = {
     .hdr_hud = 100,
     .upscaler = UPSCALE_FSR1,
     .fsr_sharpness = 90,
+    .gamma = 1.0f,
     .gamecube = GC_LAYOUT_AUTO,
     .gc_prev_scheme = -1,
     .res_lines = 2160,
@@ -239,6 +242,9 @@ void settings_load(void) {
             g_settings.frame_rate = r == 90 || r == 120 || r == 0 ? 60 : 30;
         }
         else if (!strcmp(key, "mod_lod")) g_settings.mod_lod = atoi(val) != 0;
+        else if (!strcmp(key, "mod_res"))  // (8K not yet: the game stops in the Glitz Pit - menu.mm)
+            g_settings.mod_res = atoi(val) >= 0 && atoi(val) < GAME_RES_N && atoi(val) != GAME_RES_8K ? atoi(val) : 0;
+        else if (!strcmp(key, "mod_ultrawide")) g_settings.mod_ultrawide = atoi(val) >= 0 && atoi(val) < UW_N ? atoi(val) : 0;
         else if (!strcmp(key, "mod_light_fix")) g_settings.mod_light_fix = atoi(val) != 0;
         else if (!strcmp(key, "color_filter")) g_settings.color_filter = atoi(val) != 0;
         else if (!strcmp(key, "sharpening")) g_settings.sharpening = atoi(val) != 0;
@@ -323,6 +329,10 @@ void settings_load(void) {
         else if (!strcmp(key, "aniso")) { int a = atoi(val); g_settings.aniso = a >= 16 ? 16 : a >= 8 ? 8 : a >= 4 ? 4 : a >= 2 ? 2 : 0; }
         else if (!strcmp(key, "antialias"))
             g_settings.antialias = !strcmp(val, "off") ? AA_OFF : !strcmp(val, "fxaa") ? AA_FXAA : AA_SMAA;
+        else if (!strcmp(key, "gamma")) {
+            float g = (float)atof(val);
+            g_settings.gamma = g >= GAMMA_MIN && g <= GAMMA_MAX ? g : 1.0f;
+        }
         else if (!strcmp(key, "fsr_sharpness")) g_settings.fsr_sharpness = atoi(val) < 0 ? 0 : atoi(val) > 100 ? 100 : atoi(val);
         // (before the bind_pad_* lines, which settings_save writes last: they're the differences from its defaults)
         else if (!strcmp(key, "face_buttons")) {  // (anything else: labels)
@@ -428,6 +438,8 @@ static void write_settings(void *o) {
     put(o, "movie_audio = %d\n", g_settings.movie_audio);
     put(o, "show_fps = %d\n", g_settings.show_fps);
     put(o, "game_fps = %d\n", g_settings.frame_rate);
+    put(o, "mod_res = %d\n", g_settings.mod_res);
+    put(o, "mod_ultrawide = %d\n", g_settings.mod_ultrawide);
     put(o, "mod_lod = %d\nmod_light_fix = %d\ncolor_filter = %d\nsharpening = %d\n", g_settings.mod_lod,
         g_settings.mod_light_fix, g_settings.color_filter, g_settings.sharpening);
     put(o, "fast_text = %d\neasy_superguard = %d\ncheat_999 = %d\n", g_settings.fast_text, g_settings.easy_superguard,
@@ -467,6 +479,7 @@ static void write_settings(void *o) {
         static const char *const up[] = {"bilinear", "fsr1", "fsr1", "fsr3", "fsr4", "nearest", "bicubic", "zero_tangent",
                                          "bspline", "mitchell", "spline16", "gaussian", "lanczos", "area"};
         int u = g_settings.upscaler;
+        put(o, "gamma = %.2f\n", g_settings.gamma);
         put(o, "upscaler = %s\nfsr_sharpness = %d\n", u >= 0 && u <= UPSCALE_AREA ? up[u] : "fsr1", g_settings.fsr_sharpness);
     }
     put(o, "dlss = %d\n", g_settings.dlss);

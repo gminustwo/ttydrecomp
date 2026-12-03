@@ -607,6 +607,31 @@ static void tab_display(void) {
     }
     // Fl4sh's mods for this game (GameBanana 515215), built in: runtime/hle/game.c rt_mod, tools/patches.py VARIANTS
     opt_section("Fl4sh's mods");
+    {
+        // (listed by size; the settings file keeps GAME_RES_* numbers, older ones first)
+        // (8K, Fl4sh's 7680x4320 mod, not offered: the game stops with a file system error on entering the Glitz Pit
+        // - 2026-12-02, not looked into yet)
+        static const int order[] = {GAME_RES_SWITCH, GAME_RES_720, GAME_RES_1080, GAME_RES_1440, GAME_RES_3440, GAME_RES_4K};
+        static const char *const game_res[] = {"Switch", "720p", "1080p", "1440p", "3440x1440", "4K"};
+        enum { N = sizeof order / sizeof order[0] };
+        int at = 0;
+        for (int i = 0; i < N; i++)
+            if (order[i] == g_settings.mod_res) at = i;
+        if (opt_choice("Game resolution", &at, game_res, N, 0,
+                       "The size the game itself draws at, which its effects are measured in - not the same as the "
+                       "internal resolution below, which scales whatever it draws. Switch: its own 1600 x 900 3D. The "
+                       "others: Fl4sh's 1280x720, 1920x1080, 2560x1440, 3440x1440 (21:9: with his 21:9 mod below) "
+                       "and 3840x2160 mods. Takes effect the next time the game starts.",
+                       false))
+            g_settings.mod_res = order[at];
+        static const char *const uw[UW_N] = {"Off", "16:10", "20:9", "21:9", "32:9"};
+        opt_choice("Ultrawide mod", &g_settings.mod_ultrawide, uw, UW_N, UW_OFF,
+                   "Fl4sh's ultrawide mods: the game's own cameras at that shape, and the picture stretched to the "
+                   "window as an emulator does - the HUD and menus stretched with it. Off: the Aspect ratio setting "
+                   "above widens the picture to the window instead, the HUD kept to its shape. Pick the one nearest "
+                   "the window's shape.",
+                   false);
+    }
     opt_toggle("Level of detail", &g_settings.mod_lod, false,
                "Fl4sh's Level of Detail mod: everything is drawn at its most detailed, however far away - no "
                "simpler models or pop-in at a distance.");
@@ -617,6 +642,9 @@ static void tab_display(void) {
                "The game's own sharpening of the picture. Off: Fl4sh's Disabled Sharpening Filter - softer, without "
                "the sharpening's halos.");
     opt_section("Rendering");
+    opt_slider("Gamma", &g_settings.gamma, GAMMA_MIN, GAMMA_MAX, 0.01f, 1.0f, "%.2f",
+               "The picture's brightness curve. Above 1.00: the middle tones darker; below: lighter. Black and white "
+               "stay as they are, and this menu doesn't change. 1.00: the game's own.");
     // display order -> RES_* (the ini / enum order predates the menu order)
     // (Match display in the middle: left from it 75% / 50% / 25%, right Dynamic then the fixed heights; user
     // 2026-10-11 in LAS Recomp. MPR's own image is 1600 x 900, so LAS's "1x-4x" of 1080p became heights: 4K asked
