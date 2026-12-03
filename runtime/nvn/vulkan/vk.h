@@ -198,6 +198,8 @@ typedef struct TexBackend {
     bool scalable, presented;
     bool ui_layer;  // a full-size layer a mesh lays over a presented image (the HUD's minimap): that mesh is boxed
                     // like UI, not filled like the scene's composite (exec.c ui_boxed)
+    bool presented_depth;  // the depth buffer a presented image is drawn with: depth-only draws into it are boxed as
+                           // the color draws that test against them are (exec.c ui_boxed)
     uint64_t touched_frame, frame_cleared;
     uint32_t level_gen;
     float sx, sy;

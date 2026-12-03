@@ -1433,7 +1433,8 @@ static VkRect2D scissor_rect(void) {
     if (vp_sx != 1 || vp_sy != 1 || vp_ox != 0 || vp_oy != 0) {
         double x0 = floor(x * (double)vp_sx + vp_ox), y0 = floor(y * (double)vp_sy + vp_oy);
         double x1 = ceil(((double)x + sw) * vp_sx + vp_ox), y1 = ceil(((double)y + sh) * vp_sy + vp_oy);
-        bool right = st.rt.ncolor && st.rt.color[0] && (uint32_t)x + (uint32_t)sw >= st.rt.color[0]->width;
+        const NvnTexture *t0 = st.rt.ncolor && st.rt.color[0] ? st.rt.color[0] : st.rt.depth;  // (depth only: its own)
+        bool right = t0 && (uint32_t)x + (uint32_t)sw >= t0->width;
         bool whole = vp_boxed && x <= 0 && right;  // (a boxed draw with the game's whole screen as its scissor)
         if ((vp_edge || whole) && x <= 0) x0 = 0;  // (the edge stretch draws past the box's sides)
         if ((vp_edge && right) || whole) x1 = 1e9;
@@ -5153,6 +5154,22 @@ static bool ui_parked;   // (ui_boxed: this draw, in a widened UI, lies wholly p
 extern double game_ui_widened(void);  // runtime/hle/game.c
 static bool ui_boxed(Prog *pr, CmdRec *r, bool indexed) {
     ui_stretch = ui_parked = false;
+    if (g_debug_frame && r->x[2] <= 4096) {  // (where a 2D draw's vertices land, in the game's screen units)
+        float e[4];
+        if (ui_draw_extent(pr, r, indexed, e))
+            LOG("[draw]   extent: x %.1f .. %.1f, y %.1f .. %.1f\n", e[0], e[1], e[2], e[3]);
+    }
+    // Depth-only draws into a presented image's depth buffer: boxed as the draws that then test against them are. TTYD
+    // draws its stage curtain (as a file starts and the curtain opens) into the depth buffer first, then in color with
+    // an EQUAL test: boxed color over depth stretched across the window, the depths met only down the middle - at 21:9
+    // the curtain showed as a sliver at the top center (user report, 2026-12-02). Full-screen quads (a depth clear
+    // drawn) still fill the window.
+    if (!st.rt.ncolor && st.rt.depth && fabsf(pass_sx - pass_sy) > 0.01f * pass_sy) {
+        const TexBackend *db = (const TexBackend *)st.rt.depth->backend;
+        bool box = db && db->presented_depth && r->x[2] > 6 && !pause_fill();
+        if (g_debug_frame && db && db->presented_depth) LOG("[draw]   wide: depth only, %s\n", box ? "boxed" : "fills the window");
+        return box;
+    }
     if (!(fabsf(pass_sx - pass_sy) > 0.01f * pass_sy && st.rt.ncolor && st.rt.color[0] &&
           renderer_texture_presented(st.rt.color[0])))
         return false;
@@ -5912,7 +5929,11 @@ static void draw_(CmdRec *r, bool indexed) {
     // window's edge (shader.h ShaderKey.x_mode bit 2) - the scan visor's dimmed ring then reaches the window's sides
     // with its lens still round. Not for everything boxed: the visor's corner brackets touch the box's edge too, and
     // smeared out to the window's (badly at 32:9). (Variant still compiling: plain boxing.)
+    if (st.rt.ncolor && st.rt.color[0] && st.rt.depth && st.rt.depth->backend &&
+        renderer_texture_presented(st.rt.color[0]))  // (ui_boxed: depth-only draws into this depth buffer are boxed)
+        ((TexBackend *)st.rt.depth->backend)->presented_depth = true;
     bool boxed = ui_boxed(pr, r, indexed), edge = false;
+    bool depth_only = !st.rt.ncolor || !st.rt.color[0];  // (boxed: its box is the depth buffer's)
     if (ui_parked) return;  // (a hidden HUD piece in a widened UI: ui_boxed)
     // A movie's frame made into a picture (shows_movie) in a widened target: in its 16:9 middle, not stretched across
     // it. TTYD turns its movies' planes into a 1600x900 target of its 3D scene, which then fills the window - the
@@ -5939,7 +5960,7 @@ static void draw_(CmdRec *r, bool indexed) {
         boxed = true, hud_k = k * w;
         if (g_debug_frame) LOG("[draw]   wide: a quad across the 16:9 screen, stretched by %.3f\n", (double)hud_k);
     }
-    if (boxed && pass_sx > pass_sy * 1.01f) {
+    if (boxed && !depth_only && pass_sx > pass_sy * 1.01f) {
         extern bool game_in_play(void);  // runtime/hle/game.c
         static int env = -2;  // (test) LARECOMP_HUD=edges|21:9|middle: instead of the setting
         if (env == -2) {
@@ -5969,7 +5990,7 @@ static void draw_(CmdRec *r, bool indexed) {
                                    hud == 1 ? "boxed, at the right side" : hud >= 2 ? "boxed, in parts to the sides" :
                                    hud_k != 1 ? "boxed, stretched sideways (the HUD's span, or the window)" : "boxed (16:9 middle)");
     float edge_k = 1;
-    if (boxed && !hud && hud_k == 1 && !pr->has_gs && !pr->gs_emul && pass_sx > pass_sy && st.viewport[0][0] == 0 && st.viewport[0][1] == 0 &&
+    if (boxed && !depth_only && !hud && hud_k == 1 && !pr->has_gs && !pr->gs_emul && pass_sx > pass_sy && st.viewport[0][0] == 0 && st.viewport[0][1] == 0 &&
         st.viewport[0][2] >= st.rt.color[0]->width && st.viewport[0][3] >= st.rt.color[0]->height &&
         ((edge_overlay(g_cur_fs_hash) && !on_glass()) || edge_quad(r)) && !shows_movie(pr)) {
         ShaderKey vk2 = vkey;
@@ -6200,8 +6221,9 @@ static void draw_(CmdRec *r, bool indexed) {
         pass_size(&pw, &ph);
         float u = fminf(pass_sx, pass_sy);
         vp_sx = u * hud_k, vp_sy = u;
-        vp_ox = (pw - st.rt.color[0]->width * vp_sx) * 0.5f + hud_dx;
-        vp_oy = (ph - st.rt.color[0]->height * u) * 0.5f;
+        const NvnTexture *bt = depth_only ? st.rt.depth : st.rt.color[0];  // (the box: the target's size, the game's)
+        vp_ox = (pw - bt->width * vp_sx) * 0.5f + hud_dx;
+        vp_oy = (ph - bt->height * u) * 0.5f;
         if (movie_box) {  // (black bars beside it: the picture is laid over the 3D scene, which showed at its sides)
             int x0 = (int)floorf(vp_ox), x1 = (int)ceilf(vp_ox + st.rt.color[0]->width * vp_sx);
             VkClearAttachment ca = {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .colorAttachment = 0,

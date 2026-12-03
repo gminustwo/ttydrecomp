@@ -357,6 +357,17 @@ void rt_game_alloc_done(Cpu *c) {
 // match). Other shapes - cameras of the game's own for something else - stay as they are. A change of the widening is
 // logged, and (test) LARECOMP_LOG_CAM=1 logs how many projections are worked out, every 300 frames.
 static double g_cam_k = 1.0;  // (the widening rt_cam_aspect last applied: rt_proj_out)
+// 16:9 within a hair: cameras blended between two of them (a door's transition) work out 1.7777779 (0x3fe38e3a), one
+// float step past the game's 16:9 - taken as exactly 16:9, that frame wasn't widened and the picture jumped to 16:9
+// and back as a room was entered at 21:9 (user report, 2026-12-02; Origami King's port found it first)
+static bool is_16_9(uint32_t bits) {
+    static int exact = -1;  // (test) LARECOMP_EXACT_16_9=1: only the game's own 16:9, as before 2026-12-02
+    if (exact < 0) exact = getenv("LARECOMP_EXACT_16_9") != NULL;
+    if (exact) return bits == 0x3FE38E39u;
+    float a;
+    memcpy(&a, &bits, 4);
+    return fabsf(a - 16.0f / 9.0f) < 1e-4f;
+}
 uint32_t rt_cam_aspect(uint64_t cam, uint32_t aspect) {
     extern double output_scale_shape(void);
     extern uint64_t renderer_present_count(void);
@@ -373,7 +384,61 @@ uint32_t rt_cam_aspect(uint64_t cam, uint32_t aspect) {
             counted_at = fr, n = 0;
         }
     }
-    if (aspect != 0x3FE38E39u) return aspect;
+    if (log_cam) {  // (each camera once: its values from +0, as floats)
+        static uint64_t said[64];
+        int i = 0;
+        while (i < 64 && said[i] && said[i] != cam) i++;
+        if (i < 64 && !said[i]) {
+            said[i] = cam;
+            const float *f = (const float *)(uintptr_t)cam;
+            LOG("[camera] new camera %#llx (frame %llu): aspect %08x | %g %g %g %g %g %g %g %g %g %g\n",
+                (unsigned long long)cam, (unsigned long long)renderer_present_count(), aspect, f[0], f[1], f[2], f[3],
+                f[4], f[5], f[6], f[7], f[8], f[9]);
+        }
+    }
+    {   // (test) LARECOMP_LOG_CAM_FRAMES=<from>:<to>: the cameras projected each frame of those, once each
+        static long from = -2, to;
+        if (from == -2) {
+            const char *e = getenv("LARECOMP_LOG_CAM_FRAMES");
+            if (!e || sscanf(e, "%ld:%ld", &from, &to) != 2) from = -1;
+        }
+        long fr = (long)renderer_present_count();
+        if (from >= 0 && fr >= from && fr <= to) {
+            static long at = -1;
+            static uint64_t seen[64];
+            static int nseen;
+            if (fr != at) at = fr, nseen = 0;
+            int i = 0;
+            while (i < nseen && seen[i] != cam) i++;
+            if (i == nseen && nseen < 64) {
+                seen[nseen++] = cam;
+                LOG("[camera] frame %ld: camera %#llx aspect %08x\n", fr, (unsigned long long)cam, aspect);
+            }
+        }
+    }
+    if (!is_16_9(aspect)) return aspect;
+    if (aspect != 0x3FE38E39u && log_cam) {  // (test) LARECOMP_LOG_CAM=1: near-16:9 shapes taken as it, once each
+        static uint32_t told[16];
+        static int ntold;
+        int i = 0;
+        while (i < ntold && told[i] != aspect) i++;
+        if (i == ntold && ntold < 16) {
+            told[ntold++] = aspect;
+            LOG("[camera] aspect %08x (frame %llu) taken as 16:9\n", aspect, (unsigned long long)renderer_present_count());
+        }
+    }
+    {   // (test) LARECOMP_CAM_KEEP=<camera>,...: those cameras not widened
+        static uint64_t keep[16];
+        static int nkeep = -1;
+        if (nkeep < 0) {
+            nkeep = 0;
+            for (const char *p = getenv("LARECOMP_CAM_KEEP"); p && *p && nkeep < 16;) {
+                keep[nkeep++] = strtoull(p, (char **)&p, 16);
+                while (*p == ',') p++;
+            }
+        }
+        for (int i = 0; i < nkeep; i++) if (keep[i] == cam || keep[i] == 1) return aspect;  // (1: every camera)
+    }
     double k = widescreen_allowed() ? output_scale_shape() : 1.0;
     if (!(k > 1.005)) k = 1.0;
     if (k != last_k) {  // (a new window shape or setting: once)
@@ -432,7 +497,7 @@ void rt_proj_out(uint64_t cam, uint64_t ret, uint64_t out_addr) {
                 params ? *(uint32_t *)(uintptr_t)(params + 0x20) : 0u, out[0], out[1]);
         }
     }
-    if (!params || *(uint32_t *)(uintptr_t)(params + 0x20) != 0x3FE38E39u) return;  // (not a widened camera)
+    if (!params || !is_16_9(*(uint32_t *)(uintptr_t)(params + 0x20))) return;  // (not a widened camera)
     out[0] = (float)(out[0] * k);
 }
 
