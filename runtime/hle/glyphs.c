@@ -200,8 +200,9 @@ uint32_t glyph_generation(void) { return g_gen; }
 // controller's face buttons labeled so (bind_label_host; Face buttons: Labels), and a button a menu key means shows
 // that key (Enter A, Esc B, Delete Minus, Q / E the pause screen's pages - L / R -, the arrows the d-pad: issue #32, Shift / F were
 // shown for the pages); of the rest, one whose key means another button there (Space: A) shows none (the game's own),
-// and so does a mouse button or the wheel (input.c takes them only in play), and a stick's keys leave out the menu
-// keys (the arrows, the right stick's by default, are the d-pad there). TTYD's play isn't known yet (game.c
+// and so does a mouse button or the wheel while the mouse is the menus' pointer (input.c input_mouse_to_game: Prime's;
+// TTYD's menus don't take the mouse, so its clicks are their bindings everywhere), and a stick's keys leave out the
+// menu keys (the arrows, the right stick's by default, are the d-pad there). TTYD's play isn't known yet (game.c
 // game_in_play): all of it is menus, to input.c and here alike.
 // The game's paused messages (an item's "acquired" text: game_message_screen) count as play: their text says what
 // to press in play ("Press [Y] to activate Morph Ball mode" showed the button labeled Y - a PlayStation controller's
@@ -210,6 +211,7 @@ static int16_t g_pad_now[BIND_PAD_COUNT], g_key_now[BIND_PAD_COUNT], g_mod_now[B
 static _Atomic bool g_now_set;  // (before the first glyphs_frame an icon stays the game's; that frame redraws it)
 static bool g_menu_now;          // (the game's menus: what the keys mean there)
 extern int input_menu_key(int sc);  // runtime/hle/input.c
+extern bool input_mouse_to_game(void);
 
 void glyphs_frame(void) {  // what the icons depend on: the set, the bindings, menu or play; changed -> redraw
     extern bool game_in_play(void), game_message_screen(void);  // runtime/hle/game.c
@@ -235,7 +237,7 @@ void glyphs_frame(void) {  // what the icons depend on: the set, the bindings, m
         int k = g_bind_key[i];
         if (menu && menu_for[i]) k = menu_for[i];
         else if (menu && input_menu_key(k) >= 0) k = 0;  // (none: the game's own icon)
-        else if (menu && k >= BIND_MOUSE_LEFT && k <= BIND_WHEEL_DOWN) k = 0;  // (the mouse: a pointer in menus)
+        else if (k >= BIND_MOUSE_LEFT && k <= BIND_WHEEL_DOWN && !input_mouse_to_game()) k = 0;  // (the menus' pointer)
         else memcpy(mod_now[i], g_bind_key_mod[i], sizeof mod_now[i]);  // (a combo: E + 1)
         key_now[i] = (int16_t)k;
     }
