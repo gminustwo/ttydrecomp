@@ -15,7 +15,7 @@
 #include "../../third_party/imgui/imstb_truetype.h"
 
 #define SS 4        // supersampling per axis
-#define MAXW 64     // largest icon handled
+#define MAXW 80     // largest icon handled (the button font's glyphs: 52 x 63)
 
 typedef struct { float c[4]; } Px;  // straight-alpha RGBA, 0..255
 
@@ -577,5 +577,209 @@ bool glyph_art_render(uint8_t *bc7, int w, int h, int shape, int dot_lit, const 
         for (int bx = 0; bx < bw; bx++) bc7_encode_block(&flip[(by * 4) * w + bx * 4], w, bc7 + (by * bw + bx) * 16);
     free(flip);
     free(ic);
+    return true;
+}
+
+// ------------------------------------------------------------------ a font's button glyphs (one channel)
+// BC4 blocks (8 bytes: two endpoints, sixteen 3-bit indices)
+void glyph_bc4_decode(const uint8_t b[8], uint8_t px[16]) {
+    int r0 = b[0], r1 = b[1], p[8] = {r0, r1};
+    if (r0 > r1) for (int i = 1; i <= 6; i++) p[1 + i] = ((7 - i) * r0 + i * r1 + 3) / 7;
+    else {
+        for (int i = 1; i <= 4; i++) p[1 + i] = ((5 - i) * r0 + i * r1 + 2) / 5;
+        p[6] = 0, p[7] = 255;
+    }
+    uint64_t bits = 0;
+    for (int i = 0; i < 6; i++) bits |= (uint64_t)b[2 + i] << (8 * i);
+    for (int i = 0; i < 16; i++) px[i] = (uint8_t)p[(bits >> (3 * i)) & 7];
+}
+
+static int bc4_try(const uint8_t px[16], int r0, int r1, uint8_t out[8]) {  // -> the squared error
+    int p[8] = {r0, r1};
+    if (r0 > r1) for (int i = 1; i <= 6; i++) p[1 + i] = ((7 - i) * r0 + i * r1 + 3) / 7;
+    else {
+        for (int i = 1; i <= 4; i++) p[1 + i] = ((5 - i) * r0 + i * r1 + 2) / 5;
+        p[6] = 0, p[7] = 255;
+    }
+    uint64_t bits = 0;
+    int err = 0;
+    for (int i = 0; i < 16; i++) {
+        int best = 0, be = 1 << 30;
+        for (int k = 0; k < 8; k++) { int d = (px[i] - p[k]) * (px[i] - p[k]); if (d < be) be = d, best = k; }
+        bits |= (uint64_t)best << (3 * i);
+        err += be;
+    }
+    out[0] = (uint8_t)r0, out[1] = (uint8_t)r1;
+    for (int i = 0; i < 6; i++) out[2 + i] = (uint8_t)(bits >> (8 * i));
+    return err;
+}
+
+void glyph_bc4_encode(const uint8_t px[16], uint8_t out[8]) {
+    int mn = 255, mx = 0, mn2 = 255, mx2 = 0;  // (2: without the 0s and 255s, which the six-value mode has as they are)
+    for (int i = 0; i < 16; i++) {
+        if (px[i] < mn) mn = px[i];
+        if (px[i] > mx) mx = px[i];
+        if (px[i] > 0 && px[i] < 255) { if (px[i] < mn2) mn2 = px[i]; if (px[i] > mx2) mx2 = px[i]; }
+    }
+    if (mn == mx) { memset(out, 0, 8); out[0] = out[1] = (uint8_t)mx; return; }
+    uint8_t a[8], b[8];
+    int ea = bc4_try(px, mx, mn, a);
+    int eb = mn2 <= mx2 ? bc4_try(px, mn2, mx2, b) : bc4_try(px, 0, 0, b);
+    memcpy(out, eb < ea ? b : a, 8);
+}
+
+static float cov_at(const Icon *ic, int x, int y) {  // a pixel's coverage, from its subsamples
+    int cw = ic->w * SS;
+    float s = 0;
+    for (int j = 0; j < SS; j++) for (int i = 0; i < SS; i++) s += ic->cov[(y * SS + j) * cw + x * SS + i];
+    return s / (SS * SS);
+}
+
+// out = max(out, coverage), or with cut: out *= 1 - coverage
+static void cov_into(const Icon *ic, float *out, bool cut) {
+    for (int y = 0; y < ic->h; y++)
+        for (int x = 0; x < ic->w; x++) {
+            float c = cov_at(ic, x, y);
+            float *o = &out[y * ic->w + x];
+            if (cut) *o *= 1 - c;
+            else if (c > *o) *o = c;
+        }
+}
+
+// a key: its body solid, the outline of its top cut out of it (a key's top seen from above: its lower edge deeper),
+// its label or arrow cut out of the top
+static void mask_key(Icon *ic, float *out, float cx, float cy, float hx, float hy, float r, float k, const char *label,
+                     float cap, int arrow) {
+    cov_clear(ic);
+    COV_SHAPE(ic, box_dist(x, y, cx, cy, hx, hy, r) <= 0);
+    cov_into(ic, out, false);
+    float rim = fmaxf(1.4f * k, 1.2f), lip = rim * 2.2f, line = fmaxf(0.55f * k, 0.6f);
+    float ty = cy - (lip - rim) / 2, thx = hx - rim, thy = hy - (rim + lip) / 2, tr = fmaxf(r - rim, 0.5f);
+    cov_clear(ic);
+    COV_SHAPE(ic, fabsf(box_dist(x, y, cx, ty, thx, thy, tr)) <= line / 2);
+    cov_into(ic, out, true);
+    cov_clear(ic);
+    if (arrow >= 0) {
+        float a = fminf(thx, thy) * 0.55f, t[6];
+        switch (arrow) {
+        case GD_UP: t[0] = cx, t[1] = ty - a, t[2] = cx + a, t[3] = ty + a * 0.6f, t[4] = cx - a, t[5] = ty + a * 0.6f; break;
+        case GD_DOWN: t[0] = cx, t[1] = ty + a, t[2] = cx + a, t[3] = ty - a * 0.6f, t[4] = cx - a, t[5] = ty - a * 0.6f; break;
+        case GD_LEFT: t[0] = cx - a, t[1] = ty, t[2] = cx + a * 0.6f, t[3] = ty - a, t[4] = cx + a * 0.6f, t[5] = ty + a; break;
+        default: t[0] = cx + a, t[1] = ty, t[2] = cx - a * 0.6f, t[3] = ty - a, t[4] = cx - a * 0.6f, t[5] = ty + a; break;
+        }
+        COV_SHAPE(ic, in_tri(x, y, t));
+    } else {
+        draw_text(ic, label, cx, ty, cap, thx * 2 - 1.5f * k);
+    }
+    cov_into(ic, out, true);
+}
+
+bool glyph_art_mask(uint8_t *m, int w, int h, int shape, bool keep, const GaSpec *s, const uint8_t *ttf) {
+    if (w <= 0 || h <= 0 || w > MAXW || h > MAXW) return false;
+    if (ttf != g_font_data) {
+        g_font_data = ttf;
+        g_font_ok = ttf && stbtt_InitFont(&g_font, ttf, stbtt_GetFontOffsetForIndex(ttf, 0));
+    }
+    int x0 = w, y0 = h, x1 = -1, y1 = -1;  // the glyph's ink
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++)
+            if (m[y * w + x] >= 128) {
+                if (x < x0) x0 = x;
+                if (x > x1) x1 = x;
+                if (y < y0) y0 = y;
+                if (y > y1) y1 = y;
+            }
+    if (x1 < 0) return false;
+    float bw = (float)(x1 - x0 + 1), bh = (float)(y1 - y0 + 1), cx = (x0 + x1 + 1) / 2.0f, cy = (y0 + y1 + 1) / 2.0f;
+    float k = fminf(bw, bh) / 33.0f;  // (the reference: the 36 x 36 icons' round button, 33 across)
+    Icon *ic = calloc(1, sizeof *ic);
+    float *out = calloc((size_t)w * h, sizeof(float));
+    ic->w = w, ic->h = h;
+    if (s->sym >= GS_KEY) {  // a key (four keys, a mouse) in the glyph's place
+        float hx = bw / 2 - 0.5f, hy = fminf(bh, bw * 0.96f) / 2 - 0.5f;
+        if (s->sym == GS_MOUSE) {
+            float top = cy - hy, bot = cy + hy, mhx = fminf(hx, 0.62f * hy), my = (top + bot) / 2, mhy = (bot - top) / 2;
+            float split = top + 0.75f * mhy, rim = fmaxf(2.0f * k, 1.5f);
+            cov_clear(ic);  // the outline, the seams; then the button meant (or the wheel)
+            COV_SHAPE(ic, box_dist(x, y, cx, my, mhx, mhy, mhx) <= 0 &&
+                          (box_dist(x, y, cx, my, mhx - rim, mhy - rim, mhx - rim) > 0 ||
+                           (fabsf(x - cx) <= 0.45f * rim && y < split) || fabsf(y - split) <= 0.45f * rim));
+            cov_into(ic, out, false);
+            cov_clear(ic);
+            if (s->dir == GM_LEFT || s->dir == GM_RIGHT) {
+                float side = s->dir == GM_LEFT ? -1 : 1;
+                COV_SHAPE(ic, box_dist(x, y, cx, my, mhx, mhy, mhx) <= 0 && y < split && (x - cx) * side > 0);
+            } else {
+                COV_SHAPE(ic, box_dist(x, y, cx, top + 0.4f * mhy, 0.13f * mhx + 1, 0.2f * mhy, 0.13f * mhx + 1) <= 0);
+            }
+            cov_into(ic, out, false);
+            if (s->dir == GM_WHEEL_UP || s->dir == GM_WHEEL_DOWN) {
+                cov_clear(ic);
+                float ay = split + 0.45f * (bot - split), d = s->dir == GM_WHEEL_UP ? -1 : 1, a = 0.3f * mhx;
+                float t[6] = {cx, ay + d * a, cx + a, ay - d * a * 0.5f, cx - a, ay - d * a * 0.5f};
+                COV_SHAPE(ic, in_tri(x, y, t));
+                cov_into(ic, out, false);
+            }
+        } else if (s->sym == GS_KEYS4) {  // up above, then left, down, right
+            float gap = fmaxf(0.7f * k, 1), kh = fminf((bw - 2 * gap) / 6, (bh - gap) / 4) - 0.25f;
+            float row1 = cy - kh - gap / 2, row2 = cy + kh + gap / 2;
+            float xs[4] = {cx, cx - 2 * kh - gap, cx, cx + 2 * kh + gap}, ys[4] = {row1, row2, row2, row2};
+            for (int i = 0; i < 4; i++) {
+                const char *l = s->keys[i];
+                int arrow = !strcmp(l, "^") ? GD_UP : !strcmp(l, "v") ? GD_DOWN : !strcmp(l, "<") ? GD_LEFT : !strcmp(l, ">") ? GD_RIGHT : -1;
+                mask_key(ic, out, xs[i], ys[i], kh, kh, kh * 0.3f, k * 0.45f, l, kh * 0.8f, arrow);
+            }
+        } else {
+            mask_key(ic, out, cx, cy, hx, hy, 0.24f * fminf(hx, hy), k, s->text, key_cap(s->text, k),
+                     s->sym == GS_ARROW_KEY ? s->dir : -1);
+        }
+    } else {
+        if (keep) {  // the game's shape, its symbol's holes filled: what the background can't reach from the edge
+            uint8_t *bg = calloc((size_t)w * h, 1);
+            int *st = malloc(sizeof(int) * w * h), n = 0;
+            for (int y = 0; y < h; y++)
+                for (int x = 0; x < w; x++)
+                    if ((x == 0 || y == 0 || x == w - 1 || y == h - 1) && m[y * w + x] < 128) bg[y * w + x] = 1, st[n++] = y * w + x;
+            while (n) {
+                int p = st[--n], x = p % w, y = p / w;
+                static const int dx[4] = {1, -1, 0, 0}, dy[4] = {0, 0, 1, -1};
+                for (int d = 0; d < 4; d++) {
+                    int xx = x + dx[d], yy = y + dy[d];
+                    if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue;
+                    int q = yy * w + xx;
+                    if (!bg[q] && m[q] < 128) bg[q] = 1, st[n++] = q;
+                }
+            }
+            for (int y = 0; y < h; y++)
+                for (int x = 0; x < w; x++) {
+                    int p = y * w + x;
+                    bool edge = bg[p] || (x > 0 && bg[p - 1]) || (x < w - 1 && bg[p + 1]) || (y > 0 && bg[p - w]) || (y < h - 1 && bg[p + w]);
+                    out[p] = edge ? m[p] / 255.0f : 1;
+                }
+            free(bg), free(st);
+        } else {  // (no one shape to keep - four dots, a stick: a round button there)
+            float r = fminf(bw, bh) / 2;
+            cov_clear(ic);
+            COV_SHAPE(ic, (x - cx) * (x - cx) + (y - cy) * (y - cy) <= r * r);
+            cov_into(ic, out, false);
+        }
+        cov_clear(ic);
+        if (s->sym == GS_DOT) {  // (the d-pad as round buttons: an arrow, as the game's)
+            float a = 7.0f * k, t[6];
+            switch (s->dir) {
+            case GD_UP: t[0] = cx, t[1] = cy - a, t[2] = cx + a, t[3] = cy + a * 0.6f, t[4] = cx - a, t[5] = cy + a * 0.6f; break;
+            case GD_DOWN: t[0] = cx, t[1] = cy + a, t[2] = cx + a, t[3] = cy - a * 0.6f, t[4] = cx - a, t[5] = cy - a * 0.6f; break;
+            case GD_LEFT: t[0] = cx - a, t[1] = cy, t[2] = cx + a * 0.6f, t[3] = cy - a, t[4] = cx + a * 0.6f, t[5] = cy + a; break;
+            default: t[0] = cx + a, t[1] = cy, t[2] = cx - a * 0.6f, t[3] = cy - a, t[4] = cx - a * 0.6f, t[5] = cy + a; break;
+            }
+            COV_SHAPE(ic, in_tri(x, y, t));
+        } else {
+            int sh = shape == GA_RECT || shape == GA_TRIGGER ? shape : GA_CIRCLE;
+            draw_symbol(ic, s, sh, k, cx, cy + (sh == GA_TRIGGER ? 1.0f * k : 0));
+        }
+        cov_into(ic, out, true);
+    }
+    for (int i = 0; i < w * h; i++) m[i] = (uint8_t)fminf(255, fmaxf(0, out[i] * 255 + 0.5f));
+    free(out), free(ic);
     return true;
 }
