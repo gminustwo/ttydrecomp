@@ -16,6 +16,10 @@ enum { HUD_EDGES = 0, HUD_21_9 = 1, HUD_MIDDLE = 2 };
 // The pause screens (map, inventory, log book, options) in a window wider than 16:9 (runtime/nvn/vulkan/exec.c
 // pause_fill): stretched across it, or in the middle 16:9
 enum { PAUSE_FILL = 0, PAUSE_MIDDLE = 1 };
+// The game's HUD, menus and text in a window wider than 16:9 (runtime/hle/game.c ui_stretched / rt_ortho_x): in
+// their own proportions, the HUD's corner pieces at the window's sides (hud), or stretched with the picture as on
+// an emulator with Fl4sh's ultrawide mods
+enum { UI_FITTED = 0, UI_STRETCHED = 1 };
 // Video: Game resolution - the size the game itself draws at (Fl4sh's resolution mods, built in: runtime/hle/game.c)
 enum { GAME_RES_SWITCH = 0, GAME_RES_1080 = 1, GAME_RES_4K = 2, GAME_RES_720 = 3, GAME_RES_1440 = 4, GAME_RES_3440 = 5,
        GAME_RES_8K = 6, GAME_RES_N };  // (the numbers the settings file keeps; the menu lists them by size)
@@ -83,6 +87,7 @@ typedef struct {
     int aspect;          // ASPECT_*: unlocked = fill the window (wider/taller views), original = 16:9 with bars
     int hud;             // HUD_*: unlocked aspect, wider than 16:9: where the HUD's side pieces go
     int pause;           // PAUSE_*: unlocked aspect, wider than 16:9: the pause screens stretched or in the middle
+    int ui;              // UI_*: unlocked aspect, wider than 16:9: the 2D in its proportions or stretched
     bool crosshair;      // the visor's aiming crosshair is drawn (off: lock-on and scan markers only; runtime/hle/game.c)
     bool fullscreen;
     int res_mode;        // RES_MATCH, RES_FIXED (res_lines), RES_DYNAMIC, RES_Q75/50/25 (share of the display)

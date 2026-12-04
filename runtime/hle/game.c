@@ -360,15 +360,24 @@ uint64_t game_player(void) { return 0; }
 // widened (rt_cam_aspect) and the game's 2D boxed into the 16:9 middle (exec.c ui_boxed). Original: 16:9 with bars.
 bool widescreen_allowed(void) { return g_settings.aspect == ASPECT_UNLOCKED; }
 
-// The game's 2D with the wider picture: stretched with it to the window, as Fl4sh's ultrawide mods have it on an
-// emulator - the HUD, menus, text and speech bubbles included (exec.c ui_boxed). Boxing them into the middle 16:9
-// instead put some of the game's 3D effects there too: a second Save Block beside it, a guard as a dark ghost, the
-// wall lamps' light cut off at the box's sides (user, 2026-12-02, after the Ultrawide mod setting became the way the
-// port widens; with the mod on, which the user played with, nothing was boxed). (test) LARECOMP_UI_BOX=1: boxed.
-bool ui_stretched(void) {
+// The game's 2D with the wider picture (Video tab "HUD and menus"): Stretched - with it to the window, as Fl4sh's
+// ultrawide mods have it on an emulator, the HUD, menus, text and speech bubbles included (exec.c ui_boxed); or
+// True proportions (the default) - the UI cameras' projections as wide as the window (rt_ortho_x), the HUD's corner
+// pieces out at its sides (exec.c ui_piece_side). Always stretched on the start screens (start_screens: the title's
+// 3D isn't widened there). Never boxed into the middle 16:9: that put some of the game's 3D effects there too - a
+// second Save Block beside it, a guard as a dark ghost, the wall lamps' light cut off at the box's sides (user,
+// 2026-12-02). (test) LARECOMP_UI_BOX=1: boxed, as before; LARECOMP_UI_STRETCH=0 / 1: instead of the setting.
+static bool start_screens(void);
+static bool ui_boxed_test(void) {
     static int box = -1;
     if (box < 0) box = getenv("LARECOMP_UI_BOX") != NULL;
-    return !box && widescreen_allowed();
+    return box;
+}
+bool ui_stretched(void) {
+    if (ui_boxed_test() || !widescreen_allowed()) return false;
+    static int env = -2;
+    if (env == -2) env = getenv("LARECOMP_UI_STRETCH") ? atoi(getenv("LARECOMP_UI_STRETCH")) != 0 : -1;
+    return start_screens() || (env >= 0 ? env : g_settings.ui == UI_STRETCHED);
 }
 
 void game_hooks_init(void) {  // (each boot, after dispatch_init)
@@ -433,6 +442,14 @@ static uint32_t pic_aspect(double *kout) {
     memcpy(&bits, &a, sizeof bits);
     return bits;
 }
+// The intro, the title and the file select (no map yet, or the title's demo map dmo_00): pictures painted for 16:9 -
+// the title's Mario and friends a backdrop in a 3D scene, the intro's story pictures too. Widened, the view went past
+// their edges (black beside them at 21:9): there the 3D isn't widened and stretches with the 2D instead, as on an
+// emulator with Fl4sh's ultrawide mods (user, 2026-12-03: what can't be drawn wider is stretched).
+static bool start_screens(void) {
+    const char *a = game_level_name();
+    return !strcmp(a, "-") || !strncmp(a, "dmo_", 4);
+}
 static bool is_pic(uint32_t bits) {  // (a shape rt_pic_aspect handed out: a camera made with it)
     int n = atomic_load(&g_pic_n);
     for (int i = 0; i < n && i < 16; i++) if (g_pic_bits[i] == bits) return true;
@@ -441,7 +458,7 @@ static bool is_pic(uint32_t bits) {  // (a shape rt_pic_aspect handed out: a cam
 uint32_t rt_pic_aspect(void) {
     static int keep = -1;  // (test) LARECOMP_PIC_16_9=1: the game's 16:9 there, as before 2026-12-02 (v0.0.1x)
     if (keep < 0) keep = getenv("LARECOMP_PIC_16_9") != NULL;
-    if (keep) return 0x3FE38E39u;
+    if (keep || start_screens()) return 0x3FE38E39u;
     uint32_t bits = pic_aspect(NULL);
     if (bits != 0x3FE38E39u && !is_pic(bits)) {  // (each new shape, once: kept for the cameras made with it)
         int n = atomic_load(&g_pic_n);
@@ -514,6 +531,7 @@ uint32_t rt_cam_aspect(uint64_t cam, uint32_t aspect) {
     }
     bool ours = is_pic(aspect);  // (made with the picture's shape: the window's now, if that changed since)
     if (!ours && !is_16_9(aspect)) return aspect;
+    if (start_screens()) return 0x3FE38E39u;  // (stretched there, not widened)
     if (!ours && aspect != 0x3FE38E39u && log_cam) {  // (test) LARECOMP_LOG_CAM=1: near-16:9 shapes taken as it, once each
         static uint32_t told[16];
         static int ntold;
@@ -609,10 +627,10 @@ void rt_proj_out_entered(uint64_t ret, uint64_t out_addr) { rt_proj_out(g_proj_c
 // the game draws through its other 16:9 projection, "fade_camera" - fades - is then stretched across the window.
 // Which projections are the UI's: the ones made while those cameras are (rt_camera_making, from their creation:
 // tools/patches.py). (OrigamiRecomp's, 2026-12-02.)
-// (test) Only with LARECOMP_UI_WIDEN=1 for now: TTYD's HUD pieces keep their 16:9 places, so the window's margins
-// gain nothing yet (the area name's bar still ends at the 16:9 screen's side), and it parks hidden pieces just past
-// the screen's sides (exec.c ui_parked). The step toward its HUD at the window's edges, once the layouts' positions
-// are found; until then the 2D stays boxed into the 16:9 middle, as before.
+// Always, with the aspect ratio unlocked (not with LARECOMP_UI_BOX=1 or LARECOMP_UI_WIDEN=0): exec.c then moves the
+// HUD's corner pieces out to the window's sides (ui_piece_side) - the area name's bar reaching its right edge, the
+// button guide its left, pieces parked past the 16:9 screen's sides past the window's - or, with "HUD and menus"
+// Stretched and on the start screens (ui_stretched), draws the 2D stretched back across the window (ui_stretch).
 static _Atomic uint32_t g_ui_k_bits;  // (the widening last given to a 2D projection, as float bits: 0 none)
 static _Atomic int g_making_ui_camera;  // (0 no camera being made, 1 a UI one, 2 another)
 static uint64_t g_ui_projections[8];  // (the UI cameras' projection parameters; areas make theirs anew: the last 8)
@@ -630,9 +648,13 @@ void rt_camera_making(uint64_t settings) {
 }
 
 uint32_t rt_ortho_x(uint64_t params, uint32_t bits) {
-    static int off = -1;
-    if (off < 0) off = !getenv("LARECOMP_UI_WIDEN") || atoi(getenv("LARECOMP_UI_WIDEN")) == 0;
-    if (off) return bits;
+    static int off = -1;  // (test) LARECOMP_UI_WIDEN=0: never widened
+    if (off < 0) off = getenv("LARECOMP_UI_WIDEN") && atoi(getenv("LARECOMP_UI_WIDEN")) == 0;
+    if (off || ui_boxed_test()) {  // (as the game has them: the 2D boxed. Stretched, it's widened all the same - the
+        // game makes these projections once, on the start screen, where it's stretched: exec.c ui_boxed stretches it)
+        if (g_ui_k_bits) g_ui_k_bits = 0, LOG("[camera] 2D projections as the game has them\n");
+        return bits;
+    }
     int making = g_making_ui_camera, n = g_n_ui_projections, i = 0;
     while (i < n && i < 8 && g_ui_projections[i] != params) i++;
     bool known = i < n && i < 8;
