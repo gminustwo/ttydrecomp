@@ -1,19 +1,16 @@
 # TTYDRecomp on macOS (Apple Silicon)
 
-Status: **builds and runs** (2026-10-25, M3 Max, macOS 27). `make app` makes `build/TTYDRecomp.app`; started from
-Finder its start screen set up the game files from a folder with `exefs` and `romfs` (copied, data image, game code
-generated and compiled: 89 s) and Play boots the game: intro, title, the Frigate Orpheon's landing deck, HUD, pause
-menu and map, at 60 fps with the Retina display's full resolution; the frigate played by hand (about 17 minutes).
-Not tried yet: controllers, a long session, Intel Macs (not supported: the game code is built for Apple Silicon).
+Status: **not built or tried for TTYDRecomp yet.** The macOS side (`make app` makes `build/TTYDRecomp.app`) comes from
+PrimeRecomp, where it builds and runs on Apple Silicon; the notes below are from there. Intel Macs are not supported
+(the game code is built for Apple Silicon).
 
 What MoltenVK needed (runtime/nvn/vulkan):
-- Geometry shaders: Apple's GPUs have none. The pause map draws its rooms' fill through one (it projects each
-  vertex and shades the face); on the Mac the vertex shader runs it instead (exec.c gs_emul_sources), which is exact
+- Geometry shaders: Apple's GPUs have none. A geometry shader that projects each vertex and shades the face (as
+  PrimeRecomp's pause map's) is run by the vertex shader on the Mac instead (exec.c gs_emul_sources), which is exact
   for what the map draws. Geometry shaders that branch or cull (one depth-only pass so far) are still left out, as
   before (`[shader] GS ... drawn without it` in the log).
 - Metal refuses pipelines that blend from a color the fragment shader doesn't write: blending is off for targets a
-  shader doesn't write, and dual-source blending takes the shader's second color from its RT1 output (the gunship's
-  glass), which every renderer gets now.
+  shader doesn't write, and dual-source blending takes the shader's second color from its RT1 output, which every renderer gets now.
 - The translated shaders' NaN-aware `fmin` / `fmax` / `clz` helpers are named `fminnm` / `fmaxnm` / `clz32`: Metal
   has functions of the old names, and the calls were ambiguous.
 
@@ -24,7 +21,7 @@ momentarily black object; later runs use the caches (`cache/` in the data folder
 1. Open the release's `TTYDRecomp-<version>-macOS.dmg` and drag `TTYDRecomp.app` onto Applications (or anywhere).
    A build you made yourself opens directly. A downloaded one is ad-hoc signed, not notarized, and macOS marks it
    and every file in it as downloaded: it refuses the app, and kills the generator and zig inside it when the start
-   screen runs them (checked 2026-10-26 on macOS 27 with a quarantined copy of the v0.0.3 dmg: both exit 137). Clear
+   screen runs them (checked with PrimeRecomp on macOS 27 with a quarantined copy of its dmg: both exit 137). Clear
    the mark once in Terminal (again after each update):
 
        xattr -dr com.apple.quarantine /Applications/TTYDRecomp.app
