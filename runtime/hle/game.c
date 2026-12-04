@@ -423,6 +423,8 @@ void rt_game_alloc_done(Cpu *c) {
 // match). Other shapes - cameras of the game's own for something else - stay as they are. A change of the widening is
 // logged, and (test) LARECOMP_LOG_CAM=1 logs how many projections are worked out, every 300 frames.
 static double g_cam_k = 1.0;  // (the widening rt_cam_aspect last applied: rt_proj_out)
+static double g_cam_t = 1.0;  // (and the heightening, in a taller window)
+static _Thread_local float g_cam_tan = 1.0f;  // (this projection's: rt_cam_tan)
 
 // The picture's shape (width / height): the game's presented image's (16:9; 2.389 with Fl4sh's 3440x1440 game
 // resolution), times the window's widening when the picture is wider (Video tab "Aspect ratio": Unlocked) - what the
@@ -430,14 +432,23 @@ static double g_cam_k = 1.0;  // (the widening rt_cam_aspect last applied: rt_pr
 // change, made the window's), and what rt_cam_aspect gives a camera's projection. *k: the widening alone.
 static uint32_t g_pic_bits[16];  // (shapes handed out: rt_cam_aspect and rt_proj_out know a camera that has one)
 static _Atomic int g_pic_n;
-static uint32_t pic_aspect(double *kout) {
-    extern double output_scale_shape(void), output_scale_image_aspect(void);
-    double k = widescreen_allowed() ? output_scale_shape() : 1.0;
-    if (!(k > 1.005)) k = 1.0;
+// The window against the game's picture (Video tab "Aspect ratio": Unlocked): *k how much wider (1.33 at 21:9), *t
+// how much taller (1.11 at 16:10, the Steam Deck's 1280x800); 1 and 1 when it's the game's shape or locked
+static void window_shape(double *k, double *t) {
+    extern double output_scale_shape(void);
+    double sh = widescreen_allowed() ? output_scale_shape() : 1.0;
+    *k = sh > 1.005 ? sh : 1.0;
+    *t = sh > 0.1 && sh < 1 / 1.005 ? 1 / sh : 1.0;
+}
+static uint32_t pic_aspect(double *kout, double *tout) {
+    extern double output_scale_image_aspect(void);
+    double k, t;
+    window_shape(&k, &t);
     double img = output_scale_image_aspect();
     if (!(img > 0.5 && img < 8.0) || fabs(img - 16.0 / 9.0) < 1e-3) img = 16.0 / 9.0;
     if (kout) *kout = k;
-    float a = (float)(img * k);
+    if (tout) *tout = t;
+    float a = (float)(img * k / t);
     uint32_t bits;
     memcpy(&bits, &a, sizeof bits);
     return bits;
@@ -459,7 +470,7 @@ uint32_t rt_pic_aspect(void) {
     static int keep = -1;  // (test) LARECOMP_PIC_16_9=1: the game's 16:9 there, as before 2026-12-02 (v0.0.1x)
     if (keep < 0) keep = getenv("LARECOMP_PIC_16_9") != NULL;
     if (keep || start_screens()) return 0x3FE38E39u;
-    uint32_t bits = pic_aspect(NULL);
+    uint32_t bits = pic_aspect(NULL, NULL);
     if (bits != 0x3FE38E39u && !is_pic(bits)) {  // (each new shape, once: kept for the cameras made with it)
         int n = atomic_load(&g_pic_n);
         g_pic_bits[n % 16] = bits;
@@ -482,11 +493,11 @@ static bool is_16_9(uint32_t bits) {
     return fabsf(a - 16.0f / 9.0f) < 1e-4f;
 }
 uint32_t rt_cam_aspect(uint64_t cam, uint32_t aspect) {
-    extern double output_scale_shape(void);
     extern uint64_t renderer_present_count(void);
+    g_cam_tan = 1.0f;
     static int log_cam = -1;
     static uint64_t counted_at, n;
-    static double last_k = 1.0;
+    static double last_k = 1.0, last_t = 1.0;
     if (log_cam < 0) log_cam = getenv("LARECOMP_LOG_CAM") != NULL;
     if (log_cam) {
         uint64_t fr = renderer_present_count();
@@ -554,16 +565,31 @@ uint32_t rt_cam_aspect(uint64_t cam, uint32_t aspect) {
         }
         for (int i = 0; i < nkeep; i++) if (keep[i] == cam || keep[i] == 1) return aspect;  // (1: every camera)
     }
-    double k;
-    uint32_t pic = pic_aspect(&k);
-    if (k != last_k) {  // (a new window shape or setting: once)
+    double k, t;
+    uint32_t pic = pic_aspect(&k, &t);
+    if (k != last_k || t != last_t) {  // (a new window shape or setting: once)
         if (k > 1.0) LOG("[camera] 16:9 projections widened by %.3f (to %.3f:1; camera %#llx)\n", k, 16.0 / 9.0 * k,
                          (unsigned long long)cam);
+        else if (t > 1.0) LOG("[camera] 16:9 projections made taller by %.3f (to %.3f:1, as wide a view; camera %#llx)\n",
+                              t, 16.0 / 9.0 / t, (unsigned long long)cam);
         else LOG("[camera] 16:9 projections as the game has them\n");
-        last_k = k;
+        last_k = k, last_t = t;
     }
-    g_cam_k = k;
+    g_cam_k = k, g_cam_t = t;
+    g_cam_tan = (float)t;
     return pic;
+}
+
+// The same projection's height at the near plane: the tangent of half its vertical field of view (tools/patches.py,
+// alongside rt_cam_aspect). In a taller window it grows with the window (rt_cam_aspect's t) while the aspect becomes
+// the window's: the view as wide as the game's, more of it above and below - not narrowed at the sides (Vert+).
+uint32_t rt_cam_tan(uint32_t bits) {
+    if (g_cam_tan == 1.0f) return bits;
+    float v;
+    memcpy(&v, &bits, 4);
+    v *= g_cam_tan;
+    memcpy(&bits, &v, 4);
+    return bits;
 }
 
 // The game's world-to-screen projections, as they store their result (tools/patches.py; the point's x and y on the screen,
@@ -586,8 +612,8 @@ static const uint32_t proj_ui_callers[] = {  // (return addresses, less 0x700000
 static _Thread_local uint64_t g_proj_cam;  // (the camera of the projection running: tools/patches.py)
 
 void rt_proj_out(uint64_t cam, uint64_t ret, uint64_t out_addr) {
-    double k = g_cam_k;
-    if (k == 1.0 || ui_stretched()) return;  // (the UI stretched with the picture: already over the characters)
+    double k = g_cam_k, t = g_cam_t;
+    if ((k == 1.0 && t == 1.0) || ui_stretched()) return;  // (the UI stretched with the picture: already over them)
     uint64_t lr = ret - 0x7000000000ull;
     size_t lo = 0, hi = sizeof proj_ui_callers / sizeof proj_ui_callers[0];
     while (lo < hi) {
@@ -611,6 +637,7 @@ void rt_proj_out(uint64_t cam, uint64_t ret, uint64_t out_addr) {
     uint32_t asp = params ? *(uint32_t *)(uintptr_t)(params + 0x20) : 0;
     if (!params || !(is_16_9(asp) || is_pic(asp))) return;  // (not a widened camera)
     out[0] = (float)(out[0] * k);
+    out[1] = (float)(out[1] * t);  // (a taller window: the UI's as tall as it - rt_ortho_y)
 }
 
 // (the clipped projection: its camera as it starts, its result as it ends)
@@ -632,6 +659,7 @@ void rt_proj_out_entered(uint64_t ret, uint64_t out_addr) { rt_proj_out(g_proj_c
 // button guide its left, pieces parked past the 16:9 screen's sides past the window's - or, with "HUD and menus"
 // Stretched and on the start screens (ui_stretched), draws the 2D stretched back across the window (ui_stretch).
 static _Atomic uint32_t g_ui_k_bits;  // (the widening last given to a 2D projection, as float bits: 0 none)
+static _Atomic uint32_t g_ui_t_bits;  // (the heightening, in a taller window: rt_ortho_y)
 static _Atomic int g_making_ui_camera;  // (0 no camera being made, 1 a UI one, 2 another)
 static uint64_t g_ui_projections[8];  // (the UI cameras' projection parameters; areas make theirs anew: the last 8)
 static _Atomic int g_n_ui_projections;
@@ -652,7 +680,7 @@ uint32_t rt_ortho_x(uint64_t params, uint32_t bits) {
     if (off < 0) off = getenv("LARECOMP_UI_WIDEN") && atoi(getenv("LARECOMP_UI_WIDEN")) == 0;
     if (off || ui_boxed_test()) {  // (as the game has them: the 2D boxed. Stretched, it's widened all the same - the
         // game makes these projections once, on the start screen, where it's stretched: exec.c ui_boxed stretches it)
-        if (g_ui_k_bits) g_ui_k_bits = 0, LOG("[camera] 2D projections as the game has them\n");
+        if (g_ui_k_bits || g_ui_t_bits) g_ui_k_bits = g_ui_t_bits = 0, LOG("[camera] 2D projections as the game has them\n");
         return bits;
     }
     int making = g_making_ui_camera, n = g_n_ui_projections, i = 0;
@@ -670,14 +698,14 @@ uint32_t rt_ortho_x(uint64_t params, uint32_t bits) {
     memcpy(&l, (void *)(uintptr_t)(params + 8), 4), memcpy(&r, (void *)(uintptr_t)(params + 0xc), 4);
     memcpy(&b, (void *)(uintptr_t)(params + 0x10), 4), memcpy(&t, (void *)(uintptr_t)(params + 0x14), 4);
     if (!(r > 0 && t > 0 && l == -r && b == -t && fabsf(r / t - 16.0f / 9.0f) < 1e-3f)) return bits;
-    extern double output_scale_shape(void);
-    double k = widescreen_allowed() ? output_scale_shape() : 1.0;
-    if (!(k > 1.005)) k = 1.0;
-    float kf = (float)k;
-    uint32_t kb;
-    memcpy(&kb, &kf, 4);
-    if (atomic_exchange(&g_ui_k_bits, kb) != kb) {
+    double k, tt;
+    window_shape(&k, &tt);
+    float kf = (float)k, tf = (float)tt;
+    uint32_t kb, tb;
+    memcpy(&kb, &kf, 4), memcpy(&tb, &tf, 4);
+    if ((atomic_exchange(&g_ui_k_bits, kb) != kb) | (atomic_exchange(&g_ui_t_bits, tb) != tb)) {
         if (k > 1.0) LOG("[camera] 2D projections widened by %.3f (%.0f by %.0f)\n", k, 2 * r * k, 2 * t);
+        else if (tt > 1.0) LOG("[camera] 2D projections made taller by %.3f (%.0f by %.0f)\n", tt, 2 * r, 2 * t * tt);
         else LOG("[camera] 2D projections as the game has them\n");
     }
     if (k == 1.0) return bits;
@@ -696,9 +724,40 @@ double game_ui_widened(void) {
     return kb && k > 1.0f ? k : 1.0;
 }
 
+// The same projections' bottom and top as they're loaded (tools/patches.py ORTHO_Y_LOADS, after the left / right ones
+// of the same projection: rt_ortho_x knows it by then): a UI camera's, 540 each way, times how much taller the window
+// is than the game's picture (1.11 at 16:10) - its middle where it was, more of the UI's plane above and below
+// (exec.c moves the HUD's top and bottom pieces out to the window's: ui_piece_side)
+uint32_t rt_ortho_y(uint64_t params, uint32_t bits) {
+    uint32_t tb = g_ui_t_bits;
+    float t;
+    memcpy(&t, &tb, 4);
+    if (!tb || !(t > 1.0f)) return bits;
+    int n = g_n_ui_projections, i = 0;
+    while (i < n && i < 8 && g_ui_projections[i] != params) i++;
+    if (!(i < n && i < 8)) return bits;
+    float l, r, b, tp;
+    memcpy(&l, (void *)(uintptr_t)(params + 8), 4), memcpy(&r, (void *)(uintptr_t)(params + 0xc), 4);
+    memcpy(&b, (void *)(uintptr_t)(params + 0x10), 4), memcpy(&tp, (void *)(uintptr_t)(params + 0x14), 4);
+    if (!(r > 0 && tp > 0 && l == -r && b == -tp && fabsf(r / tp - 16.0f / 9.0f) < 1e-3f)) return bits;
+    float v;
+    memcpy(&v, &bits, 4);
+    v *= t;
+    memcpy(&bits, &v, 4);
+    return bits;
+}
+
+// How much taller than the game's the UI was last drawn (1: not, or not yet)
+double game_ui_tall(void) {
+    uint32_t tb = g_ui_t_bits;
+    float t;
+    memcpy(&t, &tb, 4);
+    return tb && t > 1.0f ? t : 1.0;
+}
+
 // Reboot: the UI cameras are made again
 RT_ON_RESET(ui_cameras_reset) {
     g_n_ui_projections = 0;
     g_making_ui_camera = 0;
-    g_ui_k_bits = 0;
+    g_ui_k_bits = g_ui_t_bits = 0;
 }

@@ -11,6 +11,12 @@
 param([string]$Log, [int]$Seconds, [Parameter(ValueFromRemainingArguments = $true)][string[]]$Vars)
 $root = Split-Path $PSScriptRoot -Parent
 $exe = Join-Path $root "build\ttydrecomp.exe"
+# (the variables are the PowerShell session's: put back as they were once the run ends - left set, one run's switches
+# carried into the next run started from the same session)
+$saved = @{}
+foreach ($k in @("PATH", "LARECOMP_NO_LAUNCHER") + ($Vars | ForEach-Object { ($_ -split '=', 2)[0] })) {
+    if (-not $saved.ContainsKey($k)) { $saved[$k] = [Environment]::GetEnvironmentVariable($k) }
+}
 $env:PATH = "C:\msys64\ucrt64\bin;" + $env:PATH
 $env:LARECOMP_NO_LAUNCHER = "1"
 foreach ($v in $Vars) { $k, $val = $v -split '=', 2; Set-Item -Path "env:$k" -Value $val }
@@ -25,4 +31,8 @@ while ($t -lt $Seconds) {
     if (-not (Get-TestGame)) { break }
 }
 Get-TestGame | Stop-Process -Force -Confirm:$false
+foreach ($k in $saved.Keys) {
+    if ($null -eq $saved[$k]) { Remove-Item -Path "env:$k" -ErrorAction SilentlyContinue }
+    else { Set-Item -Path "env:$k" -Value $saved[$k] }
+}
 "ran $t s, log $Log"

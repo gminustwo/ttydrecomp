@@ -20,9 +20,13 @@ PATCHES[0x7000313868] = lambda gen, a: '{ c->x[20] = c->x[0]; extern void rt_gam
 
 # The 3D camera's projection (0x700023c304, called from 18 places): its aspect ratio, read from the camera at +0x20
 # (`ldr s2, [x19, #0x20]`; set to 16:9 when a room's camera is made, 0x70002f27dc) goes through runtime/hle/game.c
-# rt_cam_aspect - wider in an ultrawide window.
-PATCHES[0x700023c484] = lambda gen, a: ('{ uint64_t ea = c->x[19] + 0x20ull; extern uint32_t rt_cam_aspect(uint64_t, uint32_t); '
-                                        'c->v[2] = rt_cam_aspect(c->x[19], LD32(ea)); }')
+# rt_cam_aspect - wider in an ultrawide window, the window's in a taller one - and s1 there, the tangent of half the
+# vertical field of view just worked out (`fdiv s1, s1, s2` before; the near plane's half height is near times it,
+# `fmul s3, s0, s1` after, and its half width that times the aspect), through rt_cam_tan: taller with a taller window,
+# so the view keeps its width.
+PATCHES[0x700023c484] = lambda gen, a: (
+    '{ uint64_t ea = c->x[19] + 0x20ull; extern uint32_t rt_cam_aspect(uint64_t, uint32_t), rt_cam_tan(uint32_t); '
+    'c->v[2] = rt_cam_aspect(c->x[19], LD32(ea)); c->v[1] = rt_cam_tan((uint32_t)c->v[1]); }')
 
 # The game's world-to-screen projection (0x70002403bc: a camera, a point; the point on the screen as -1..1, through the
 # camera's view and projection), its result stored (`str q2, [x1]`): runtime/hle/game.c rt_proj_out puts x in the
@@ -78,6 +82,32 @@ def _ortho_x(gen, a):
 
 for _a in ORTHO_X_LOADS:
     PATCHES[_a] = _ortho_x
+
+# The same projection's loads of its bottom (+0x10) and top (+0x14) - `ldr s2, [x22, #0x10]!`, `ldr s3, [x23, #0x14]!`,
+# their reloads, and the planes' at its end (`ldr s0, [x23]`, `ldr s1, [x22]`) - through runtime/hle/game.c rt_ortho_y:
+# the UI's as tall as a taller window (16:10). Each entry: (float register, base register, write-back, bound's offset).
+ORTHO_Y_LOADS = {
+    0x700023bfd0: (2, 22, 0x10, 0x10),
+    0x700023bfd8: (3, 23, 0x14, 0x14),
+    0x700023c068: (2, 22, 0, 0x10),
+    0x700023c06c: (3, 23, 0, 0x14),
+    0x700023c14c: (0, 23, 0, 0x14),
+    0x700023c150: (1, 22, 0, 0x10),
+}
+
+
+def _ortho_y(gen, a):
+    s, b, wb, off = ORTHO_Y_LOADS[a]
+    want = (0xbc400c00 | (wb & 0x1ff) << 12 | b << 5 | s) if wb else (0xbd400000 | b << 5 | s)
+    assert gen.word(a) == want, f'{a:#x}: not ldr s{s}, [x{b}{", #%#x]!" % wb if wb else "]"}'
+    base = f'c->x[{b}]' if wb else f'(c->x[{b}] - {off:#x}ull)'
+    return (f'{{ extern uint32_t rt_ortho_y(uint64_t, uint32_t); uint64_t p = {base}; '
+            + (f'c->x[{b}] += {wb:#x}ull; ' if wb else '')
+            + f'c->v[{s}] = rt_ortho_y(p, LD32(p + {off:#x}ull)); }}')
+
+
+for _a in ORTHO_Y_LOADS:
+    PATCHES[_a] = _ortho_y
 
 # Which 2D projections are the UI's: the camera being made (0x7000247c4c: x2 its settings, a name first; Origami King's
 # 0x70002702b0) is noted as it starts (`mov x20, x2`) and forgotten once its setup (0x700023fef8, which makes its
