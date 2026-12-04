@@ -503,17 +503,17 @@ static void tab_display(void) {
     {   // (runtime/hle/game.c widescreen_allowed / rt_cam_aspect; the renderers' output_scale reshape)
         const char *aspects[] = {"Unlocked", "Original 16:9"};
         opt_choice("Aspect ratio", &g_settings.aspect, aspects, 2, ASPECT_UNLOCKED,
-                   "Unlocked: a window wider than 16:9 - an ultrawide screen, 21:9 or 32:9 - shows more of the world "
-                   "to the sides instead of black bars. "
-                   "Original 16:9: the game's own framing, with bars.");
+                   "Unlocked: a screen wider than 16:9 - an ultrawide screen, 21:9 or 32:9 - shows more of the world "
+                   "to the sides, and a taller one - 16:10, like the Steam Deck's - more above and below, instead of "
+                   "black bars. Original 16:9: the game's own framing, with bars.");
     }
     if (!PRIME_OPTIONS) {  // (runtime/hle/game.c ui_stretched / rt_ortho_x; runtime/nvn/vulkan/exec.c ui_piece_side)
         const char *uis[] = {"True proportions", "Stretched"};
         opt_choice("HUD and menus", &g_settings.ui, uis, 2, UI_FITTED,
-                   "On a screen wider than 16:9, with the aspect ratio unlocked. True proportions: the HUD, menus and "
-                   "text keep their shape, the HUD's corner pieces (the button guide, the D-pad menu, the area's name) "
-                   "out at the screen's sides. Stretched: stretched with the picture, as on an emulator with Fl4sh's "
-                   "ultrawide mods. The title and file select are stretched either way.");
+                   "On a screen wider or taller than 16:9, with the aspect ratio unlocked. True proportions: the HUD, "
+                   "menus and text keep their shape - on a wider screen, the HUD's corner pieces (the button guide, the "
+                   "D-pad menu, the area's name) out at the screen's sides. Stretched: stretched with the picture, as "
+                   "on an emulator with Fl4sh's ultrawide mods. The title and file select are stretched either way.");
         if (g_settings.ui == UI_FITTED) {
             const char *places[] = {"Screen edges", "21:9", "Middle 16:9"};
             opt_choice("HUD position", &g_settings.hud, places, 3, HUD_EDGES,
@@ -522,8 +522,9 @@ static void tab_display(void) {
                        "along the top stays in the middle.");
             const char *fits[] = {"Stretched", "True proportions"};
             opt_choice("Pause screen", &g_settings.pause, fits, 2, PAUSE_FILL,
-                       "The pause menu and other menus over the dimmed game, on a screen wider than 16:9. Stretched: to "
-                       "the screen's sides. True proportions: their own shape in the middle, the dimmed game beside them.");
+                       "The pause menu and other menus over the dimmed game, on a screen wider or taller than 16:9. "
+                       "Stretched: to the screen's edges. True proportions: their own shape in the middle, the dimmed "
+                       "game around them.");
         }
     }
     if (PRIME_OPTIONS) {  // (Prime's HUD, pause screen and crosshair hooks)

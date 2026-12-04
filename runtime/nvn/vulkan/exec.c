@@ -1224,6 +1224,7 @@ static float pass_sx = 1, pass_sy = 1;
 static float vp_sx = 1, vp_sy = 1, vp_ox = 0, vp_oy = 0;
 static bool vp_edge;  // this draw is boxed with the ultrawide edge stretch (draw_): its scissor reaches the window's edges
 static float vp_ui_k = 1;  // this draw goes through a widened UI camera (ui_boxed ui_wide_cam): its widening (scissor_rect)
+static float vp_ui_t = 1;  // ... a UI camera made taller for a taller window (ui_boxed ui_tall_cam): how much taller
 static bool vp_boxed;  // this draw is boxed (ui_boxed): a scissor over the game's whole screen reaches the window's
                        // edges - TTYD's prompts and speech bubbles over characters out at the sides of a
                        // wider picture are drawn past the 16:9 box (runtime/hle/game.c rt_proj_out)
@@ -1445,6 +1446,14 @@ static VkRect2D scissor_rect(void) {
         if (l || rr) {
             double x0 = l ? c + (x - c) / k : x, x1 = rr ? c + ((double)x + sw - c) / k : (double)x + sw;
             x = (int)floor(x0), sw = (int)ceil(x1) - x;
+        }
+    }
+    if (vp_ui_t > 1.005f && st.rt.ncolor && st.rt.color[0]) {  // (the same up and down, the UI made taller: 16:10)
+        double H = st.rt.color[0]->height, c = H * 0.5, t = vp_ui_t;
+        bool b = y > 0, tt = (double)y + sh < H;
+        if (b || tt) {
+            double y0 = b ? c + (y - c) / t : y, y1 = tt ? c + ((double)y + sh - c) / t : (double)y + sh;
+            y = (int)floor(y0), sh = (int)ceil(y1) - y;
         }
     }
     if (vp_sx != 1 || vp_sy != 1 || vp_ox != 0 || vp_oy != 0) {
@@ -1795,7 +1804,7 @@ static void clear(int index, int kind, const void *color, uint32_t mask, bool de
     begin_pass();
     VkCommandBuffer cb = vk_cmd();
     vp_sx = pass_sx; vp_sy = pass_sy; vp_ox = 0; vp_oy = 0;
-    vp_ui_k = 1;  // (a clear: the game's own scissor)
+    vp_ui_k = vp_ui_t = 1;  // (a clear: the game's own scissor)
     VkRect2D rect = scissor_rect();
     if (!rect.extent.width || !rect.extent.height) return;
     if (index >= 0 && (index >= (int)pass_ncolor || pass_color[index] == VK_FORMAT_UNDEFINED)) return;
@@ -5545,16 +5554,16 @@ static bool ui_draw_extent(Prog *pr, CmdRec *r, bool indexed, float ext[4]) {
 }
 // A draw through the game's UI camera ("camera2d" / "btlCamera2d": runtime/hle/game.c rt_ortho_x): its vertex shader's
 // projection (cbuf 5, rows 17 to 20) is orthographic, 960 units each side of the middle times the UI's widening and
-// 540 up and down - the scene's cameras are perspective (row 20 not 0, 0, 0, 1)
+// 540 up and down times its heightening (rt_ortho_y) - the scene's cameras are perspective (row 20 not 0, 0, 0, 1)
 static bool ui_camera(Prog *pr) {
     if (!((pr->vi->cbuf_mask >> 5) & 1) || !((pr->vi->cbuf_mask >> 10) & 1)) return false;
     Range u = st.ubuf[0][2];
     if (!u.addr || u.size < 21 * 16) return false;
     const float *m = (const float *)(uintptr_t)u.addr + 17 * 4;
     if (fabsf(m[12]) > 1e-6f || fabsf(m[13]) > 1e-6f || fabsf(m[14]) > 1e-6f || fabsf(m[15] - 1) > 1e-5f) return false;
-    extern double game_ui_widened(void);
-    float k = (float)game_ui_widened();
-    return fabsf(fabsf(m[0]) * 960 * k - 1) < 2e-3f && fabsf(fabsf(m[5]) * 540 - 1) < 2e-3f;
+    extern double game_ui_widened(void), game_ui_tall(void);
+    float k = (float)game_ui_widened(), t = (float)game_ui_tall();
+    return fabsf(fabsf(m[0]) * 960 * k - 1) < 2e-3f && fabsf(fabsf(m[5]) * 540 * t - 1) < 2e-3f;
 }
 static bool shows_movie(Prog *pr);
 static bool ui_stretch;  // (ui_boxed: this draw, a quad across the 16:9 screen in a widened UI, is stretched by it)
@@ -5585,13 +5594,17 @@ static int ui_piece_side(const float e[4], float tx) {
 }
 static bool ui_parked;   // (ui_boxed: this draw, in a widened UI, lies wholly past the 16:9 screen's side: not drawn)
 static bool ui_wide_cam; // (ui_boxed: this draw goes through a UI camera widened for the window: its scissor moves too)
+static bool ui_tall_cam; // (ui_boxed: ... made taller for a taller window: its scissor moves too)
+static bool ui_vstretch; // (ui_boxed: this draw, in a taller window, stretched up and down to the window's: draw_)
+extern double game_ui_tall(void);  // runtime/hle/game.c
 extern double game_ui_widened(void);  // runtime/hle/game.c
 static bool ui_boxed(Prog *pr, CmdRec *r, bool indexed) {
     // (each draw's own: a HUD piece's shift carried over to the depth-only draws after it - the stage curtain's, as a
     // file starts, 640 pixels to the left of its color: only a sliver of it showed - user's clip, 2026-12-03)
-    ui_stretch = ui_parked = false;
+    ui_stretch = ui_parked = ui_vstretch = false;
     ui_shift = 0;
     ui_wide_cam = game_ui_widened() > 1.005 && pass_sx > pass_sy * 1.01f && st.rt.ncolor && ui_camera(pr);
+    ui_tall_cam = game_ui_tall() > 1.005 && pass_sy > pass_sx * 1.01f && st.rt.ncolor && ui_camera(pr);
     if (g_debug_frame && r->x[2] <= 4096) {  // (where a 2D draw's vertices land, in the game's screen units)
         float e[4];
         if (ui_draw_extent(pr, r, indexed, e))
@@ -5615,6 +5628,24 @@ static bool ui_boxed(Prog *pr, CmdRec *r, bool indexed) {
     extern bool ui_stretched(void);  // (the 2D stretched with the wider picture, as on an emulator: runtime/hle/game.c)
     if (ui_stretched()) {  // (the UI cameras' widened projections drawn stretched across the window: ui_stretch)
         if (game_ui_widened() > 1.005 && pass_sx > pass_sy * 1.01f && ui_camera(pr)) ui_stretch = true;
+        ui_vstretch = ui_tall_cam;  // (made taller: stretched up and down the same way)
+        return false;
+    }
+    // A taller window (16:10, the Steam Deck's 1280x800; runtime/nvn/output_scale.c): the 3D as wide a view and taller
+    // (runtime/hle/game.c rt_cam_tan), the UI cameras' projections as tall as the window (rt_ortho_y) - the UI in its
+    // proportions in the middle. Nothing boxed: the game's other 2D (fades) is stretched with the picture. Quads over
+    // the whole screen through the UI camera (menus' dimming, black backdrops) are stretched up and down to the
+    // window's top and bottom, and so are menus over the dimmed game with "Pause screen" Stretched.
+    if (pass_sy > pass_sx * 1.01f) {
+        if (ui_tall_cam) {
+            if (r->x[2] <= 6 && ui_quad_covers_screen(pr, r, indexed)) {
+                ui_vstretch = true;
+                ui_menu_frame = renderer_present_count();
+                if (g_debug_frame) LOG("[draw]   tall: a quad over the whole 16:9 screen: stretched\n");
+            } else if (renderer_present_count() - ui_menu_frame <= 1 && pause_stretched()) {
+                ui_vstretch = true;
+            }
+        }
         return false;
     }
     // Depth-only draws into a presented image's depth buffer, with the 2D boxed (LARECOMP_UI_BOX=1): boxed as the draws
@@ -6523,6 +6554,7 @@ static void draw_(CmdRec *r, bool indexed) {
     vp_edge = edge;
     vp_boxed = boxed && !edge;
     vp_ui_k = ui_wide_cam ? (float)game_ui_widened() : 1;
+    vp_ui_t = ui_tall_cam ? (float)game_ui_tall() : 1;
 
     uint32_t mode = (uint32_t)r->x[0];
     VkPrimitiveTopology topo;
@@ -6752,6 +6784,15 @@ static void draw_(CmdRec *r, bool indexed) {
     if (prof) prof_tex += SDL_GetTicksNS() - prof_tx_;
     if (!boxed && ui_shift != 0.0f)  // (a HUD piece moved out to a side: ui_boxed - UI units, the UI 1920 times k)
         vp_ox += ui_shift * vp[2] * vp_sx / (float)(1920.0 * game_ui_widened());
+    if (!boxed && ui_vstretch) {  // (ui_boxed: through a UI camera made taller, stretched by it up and down - about the
+        // pass's middle, where the UI's middle is)
+        int pw, ph;
+        pass_size(&pw, &ph);
+        float t = (float)game_ui_tall();
+        vp_sy *= t;
+        vp_oy = (vp_oy - ph * 0.5f) * t + ph * 0.5f;
+        if (g_debug_frame) LOG("[draw]   tall: stretched up and down by %.3f\n", (double)t);
+    }
     if (boxed) {  // (ui_boxed, after begin_pass)
         int pw, ph;
         pass_size(&pw, &ph);
