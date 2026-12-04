@@ -7330,9 +7330,21 @@ static void copy_texture(const TexRefRec *src, const TexRefRec *dst, uint64_t fl
             (void *)st_, st_->width, st_->height, st_->format, slv, sr[0], sr[1], sr[3], sr[4], s->width, s->height, (void *)dt, dt->width,
             dt->height, dt->format, dlv, dr[0], dr[1], dr[3], dr[4], d->width, d->height, sx0, sy0, sw, sh, dx0, dy0, dw, dh,
             (unsigned long long)flags);
+    // Mirrored copies (NVN's copy flags: 4 MIRROR_X, 8 MIRROR_Y): a blit with the destination's corners swapped. TTYD
+    // draws a character into a render target and copies it upside down into the textures its Paper Mode turn maps
+    // onto a bending mesh - as the GPU stores a picture drawn with the lower-left origin, bottom row first, against a
+    // texture's top row first. Copied straight, Mario and his partner hung upside down in the air as the turn began
+    // and ended (user report, 2026-12-03).
+    bool mx = flags & 4, my = flags & 8;
+    if (mx || my) {
+        static int said;
+        if (said < 6 && ++said)
+            LOG("[gpu] a texture copy mirrored%s%s: %ux%u f%#x -> %ux%u f%#x%s\n", mx ? " sideways" : "", my ? " upside down" : "",
+                st_->width, st_->height, st_->format, dt->width, dt->height, dt->format, said == 6 ? " (no more of these)" : "");
+    }
     // two texture objects over one image (textures.c): a copy onto the same texels changes nothing
-    if (s == d && slv == dlv && sly == dly && sx0 == dx0 && sy0 == dy0 && sw == dw && sh == dh) return;
-    if (copy_opt() && sx0 == 0 && sy0 == 0 && dx0 == 0 && dy0 == 0 && sw == (int)s->width && sh == (int)s->height && dw == (int)d->width &&
+    if (!mx && !my && s == d && slv == dlv && sly == dly && sx0 == dx0 && sy0 == dy0 && sw == dw && sh == dh) return;
+    if (!mx && !my && copy_opt() && sx0 == 0 && sy0 == 0 && dx0 == 0 && dy0 == 0 && sw == (int)s->width && sh == (int)s->height && dw == (int)d->width &&
         dh == (int)d->height && slv == 0 && dlv == 0 && sly == 0 && dly == 0 && alias_make(st_, dt, s, d)) {
         if (ct_on()) LOG("[ct] alias made %p -> %p\n", (void *)st_, (void *)dt);
         return;
@@ -7349,7 +7361,7 @@ static void copy_texture(const TexRefRec *src, const TexRefRec *dst, uint64_t fl
         return;
     }
     if (s->samples != d->samples) return;
-    if (sw == dw && sh == dh && s->format == d->format) {
+    if (sw == dw && sh == dh && s->format == d->format && !mx && !my) {
         VkImageCopy c = {.srcSubresource = {sa, slv, sly, 1}, .srcOffset = {sx0, sy0, 0}, .dstSubresource = {da, dlv, dly, 1},
                          .dstOffset = {dx0, dy0, 0}, .extent = {(uint32_t)sw, (uint32_t)sh, 1}};
         vkCmdCopyImage(cb, s->image, VK_IMAGE_LAYOUT_GENERAL, d->image, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
@@ -7361,7 +7373,7 @@ static void copy_texture(const TexRefRec *src, const TexRefRec *dst, uint64_t fl
     VkImageBlit bl = {.srcSubresource = {depth ? (sa & VK_IMAGE_ASPECT_DEPTH_BIT ? VK_IMAGE_ASPECT_DEPTH_BIT : sa) : sa, slv, sly, 1},
                       .srcOffsets = {{sx0, sy0, 0}, {sx0 + sw, sy0 + sh, 1}},
                       .dstSubresource = {depth ? (da & VK_IMAGE_ASPECT_DEPTH_BIT ? VK_IMAGE_ASPECT_DEPTH_BIT : da) : da, dlv, dly, 1},
-                      .dstOffsets = {{dx0, dy0, 0}, {dx0 + dw, dy0 + dh, 1}}};
+                      .dstOffsets = {{mx ? dx0 + dw : dx0, my ? dy0 + dh : dy0, 0}, {mx ? dx0 : dx0 + dw, my ? dy0 : dy0 + dh, 1}}};
     bool linear = (flags & 1) && !depth && !rt_kind(st_->format);
     dl_note("  blit %p lv%u/%u %ux%u (%d,%d %dx%d) -> %p lv%u/%u %ux%u (%d,%d %dx%d) %s", (void *)s->image, slv, s->levels, s->width,
             s->height, sx0, sy0, sw, sh, (void *)d->image, dlv, d->levels, d->width, d->height, dx0, dy0, dw, dh, linear ? "linear" : "nearest");
