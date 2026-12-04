@@ -1,10 +1,9 @@
 # TTYDRecomp on Linux (x86-64, aarch64)
 
-Status: **x86-64 builds and runs.** The x86-64 AppImage (`make appimage`) was tested in WSL2 (Ubuntu 24.04) on Mesa's
-software renderer (llvmpipe): the start screen, a full setup from the game files (game code generated and compiled
-in 106 s on 32 threads), the title screen and a loaded save in Chozo Ruins. v0.0.2 ran on a Steam Deck at about 25
-fps; v0.0.3 removes the Linux-only costs found behind that (below) and adds Steam Deck presets. Other real GPUs
-(Intel ANV, NVIDIA) haven't been tried yet. aarch64 isn't built for TTYDRecomp yet.
+Status: **x86-64 builds.** The x86-64 AppImage (`make appimage`) is built in an Ubuntu 22.04 container (from Windows,
+in WSL2). TTYDRecomp's Linux side comes from PrimeRecomp, where it was tested on Mesa and on a Steam Deck; for this
+game, Linux and the Steam Deck haven't had the testing Windows has yet, so reports are welcome. aarch64 isn't built for
+TTYDRecomp yet.
 
 ## Steam Deck
 The Steam Deck runs the x86-64 AppImage (current SteamOS has a newer glibc than the 2.35 it needs, RADV, and an AVX2
@@ -15,20 +14,14 @@ CPU). Set it up once in Desktop Mode; play it from Game Mode afterwards:
    `chmod +x` in Konsole).
 2. Copy your own game files (the folder holding `exefs` and `romfs`) onto the Deck or its SD card.
 3. Start the AppImage. On the start screen pick that folder under Game files folder, then **Set up game files**. It
-   copies the game files into `extracted/` next to the AppImage (about 8 GB) and recompiles the game for the Deck;
+   copies the game files into `extracted/` next to the AppImage (about 6 GB) and recompiles the game for the Deck;
    that takes several minutes. Your copied game files can be deleted afterwards.
 4. Add it to Steam: Steam (desktop) -> Games -> Add a Non-Steam Game to My Library -> Browse, set the file type to
    "All Files", pick the AppImage. It then shows up in Game Mode.
 5. In Game Mode the Deck's controls arrive as Steam's Xbox controller: A confirms in menus, and in play the bottom
    button (A) jumps, as on a Switch. The TTYDRecomp menu opens with L3+R3 (press both sticks).
-6. Gyro aiming uses the Deck's own gyro, Steam Input or not: Steam's Xbox controller has none, so TTYDRecomp reads
-   the Deck's controller directly for its motion only (read-only: Steam Input and your layout stay in charge of the
-   buttons and sticks). Pick it in the game: pause, Options -> Controls -> Control Scheme -> Hybrid (sticks, aiming
-   by motion) or Pointer. The TTYDRecomp menu's Gameplay tab says "the Steam Deck's own gyro" when it's in use; a
-   controller with a gyro of its own (DualSense, Switch Pro, Steam Controller...) takes over while it's the one in
-   use, through Steam Input too (its own gyro is read the same way).
 
-Everything TTYDRecomp writes stays in the AppImage's folder: to keep those 8 GB on the SD card, put the AppImage in a
+Everything TTYDRecomp writes stays in the AppImage's folder: to keep those 6 GB on the SD card, put the AppImage in a
 folder there (e.g. `/run/media/deck/<card name>/TTYDRecomp/`) before the setup. The folder picker is a desktop file
 dialog, which is why the setup is done in Desktop Mode. Each session writes its log to `user/logs/` next to the
 AppImage: attach the one from the session with the problem to bug reports.
@@ -44,22 +37,11 @@ update), RENDER (the game's drawing and TTYDRecomp's translation of it to Vulkan
 the limit: a lower internal resolution helps only when GPU is the largest. The log has the same figures every two
 seconds (`per frame: game ... render ... gpu ... ms` on the `[vk] t=` lines).
 
-Below 60 fps the game keeps its full speed (down to 20 fps): each frame runs as many of the game's 1/60 s steps as
-the time it took. (Before v0.0.3 a frame ran at most one, so 25 fps was 42% speed - slow motion.)
-
-What made v0.0.2 slow on Linux, measured on Windows with its page write tracking turned off
-(`LARECOMP_NO_WRITE_WATCH=1`, which is how Linux runs): sparse (streamed) textures were copied out and hashed whole
-every eighth frame to see whether they changed (~5 ms a frame on an i9 - a sample of their bytes decides now); and
-the game's fence polls (each frame, for its exposure readback and its frame fences) waited for the GPU to finish, so
-the CPU and the GPU took turns instead of working at the same time (now a poll answers at once; the readback lands
-in guest memory when its submission is done).
-
-Measured on a Steam Deck itself, the largest cost was one Windows can't show: the guest heap (3.3 GB) was given to
-the GPU as host memory, an amdgpu "userptr" buffer, whose every page the kernel walks again at each submission that
-uses it - ~5 ms a submission, ~15 ms a frame. Where `/dev/udmabuf` is usable (SteamOS: yes) the heap is now shareable
-memory handed to the GPU as dma-bufs, ordinary GPU memory; and with that, Linux has page write tracking too
-(userfaultfd + PAGEMAP_SCAN, Linux 6.7+), so texture checks skip unwritten memory and the vertex cache is on, as on
-Windows. On the Deck's frigate: the render thread's time per frame 15.2 -> 8.4 ms (holding 60 fps with headroom).
+How the guest heap reaches the GPU on Linux (measured on a Steam Deck with PrimeRecomp, which shares this runtime):
+given to the GPU as host memory, an amdgpu "userptr" buffer, the kernel walks its every page again at each
+submission that uses it (~15 ms a frame). Where `/dev/udmabuf` is usable (SteamOS: yes) the heap is shareable memory
+handed to the GPU as dma-bufs, ordinary GPU memory; and with that, Linux has page write tracking too (userfaultfd +
+PAGEMAP_SCAN, Linux 6.7+), so texture checks skip unwritten memory and the vertex cache is on, as on Windows.
 `LARECOMP_NO_DMABUF=1` / `LARECOMP_NO_WRITE_WATCH=1` turn them off.
 
 ## Running the AppImage

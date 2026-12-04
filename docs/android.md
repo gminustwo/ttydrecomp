@@ -1,9 +1,8 @@
 # TTYDRecomp on Android (experimental)
 
-**Status:** the Android build (arm64-v8a; Vulkan 1.3, so Android 13+ in practice) reaches the title screen in the
-Android 15 emulator on an Apple Silicon Mac (v0.0.6: 40+ fps through the emulator's GPU forwarding, the game at full
-speed). Not tried yet: real phones (Snapdragon / Adreno first), playing past the title screen. Expect a phone not to
-boot the first time: the log says why.
+**Status:** not built or tried for TTYDRecomp yet. The Android build (arm64-v8a; Vulkan 1.3, so Android 13+ in
+practice) comes from PrimeRecomp, where it reaches the title screen in the Android 15 emulator on an Apple Silicon Mac;
+the notes below are from there.
 
 What's there: the runtime as `libmain.so` in an APK (SDL3's Java activity around it), with SDL3, FFmpeg and shaderc
 built for Android. What isn't: the start screen's setup (it builds the game code with zig, which a phone can't run) -
@@ -38,8 +37,7 @@ Android's guest window at `0x10_0000_0000` - below):
     cd .. && make PLATFORM=android build/android/build/ttydgame.so   # (+ .id)
 
 (Windows: `./venv/Scripts/python`. On a Mac set up for the macOS version, `<exefs>` is
-`~/Library/Application Support/io.github.ttydrecomp/extracted/exefs`. A `ttydgame.so` made for v0.0.6, at
-`0x70_0000_0000` in `generated-aarch64`, isn't loaded any more: the log says so; make it again as above.)
+`~/Library/Application Support/io.github.ttydrecomp/extracted/exefs`.)
 
 ## Running
 
@@ -73,7 +71,7 @@ The keyboard works as on the PC (the emulator passes it through); a controller u
 
 - **The guest address range**: the game's memory is a fixed 12.5 GB window, at `0x10_0000_0000` on Android
   (`0x70_0000_0000` on a computer). A phone with a 39-bit address space (512 GB) has its system libraries all through
-  `0x70_0000_0000` before the app starts - v0.0.6 stopped there on a POCO F5 (issue #20). On a PC the program
+  `0x70_0000_0000` before the app starts - PrimeRecomp v0.0.6 stopped there on a POCO F5. On a PC the program
   re-executes itself until it gets its window; an Android app can't, so if something already sits there the log says
   `FATAL: guest address range ... is not free` with what holds it (`[guest] taken:` lines).
 - **Vulkan**: `[vk]` lines name the device and what it lacks (the emulator's, then each phone's driver).
