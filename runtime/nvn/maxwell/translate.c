@@ -629,7 +629,7 @@ static int tex_slot(Ctx *c, uint32_t index, int type, bool shadow, bool array) {
 // A bindless texture (TEX.B): its handle in a register the shader loaded from a constant buffer word, which the runtime
 // reads at draw time (as SUST's bindless images). One slot per word.
 // count > 1 (GLSL): an array of them, element k's handle at off + k * stride, the one sampled hix<r> (one slot per
-// array and index register).
+// array and index register). type < 0 (a size query, TXQ.B): 2D until a sample says otherwise, as tex_slot.
 static int tex_slot_bindless(Ctx *c, uint32_t src, int type, bool shadow, bool array, uint32_t count, uint32_t stride, int r) {
     uint32_t cb = (src - 1) >> 16, off = (src - 1) & 0xFFFF;
     if (count < 1) count = 1;
@@ -638,12 +638,20 @@ static int tex_slot_bindless(Ctx *c, uint32_t src, int type, bool shadow, bool a
         if (!t->bindless || t->ind || t->bindless_cbuf != cb || t->bindless_offset != off || t->count != count ||
             (count > 1 && (t->bindless_stride != stride || c->tex_hix[s] != r)))
             continue;
-        if (c->glsl && (t->type != type || t->shadow != shadow)) fail(c, "bindless texture c%u[%#x] used as two types", cb, off);
+        if (type < 0) return s;
+        if (c->tex_weak[s]) {
+            t->type = (uint8_t)type, t->shadow = shadow, t->is_array = array;
+            c->tex_weak[s] = false;
+        } else if (c->glsl && (t->type != type || t->shadow != shadow)) {
+            fail(c, "bindless texture c%u[%#x] used as two types", cb, off);
+        }
         return s;
     }
+    bool weak = type < 0;
+    if (weak) type = TEXTYPE_2D;
     int s = c->info->ntex++;
     if (s >= 31) { fail(c, "too many textures"); return 0; }
-    c->tex_weak[s] = false;
+    c->tex_weak[s] = weak;
     ShaderTexture *t = &c->info->tex[s];
     *t = (ShaderTexture){.type = (uint8_t)type, .shadow = shadow, .is_array = array, .bindless = true,
                          .bindless_cbuf = cb, .bindless_offset = off, .count = count, .bindless_stride = count > 1 ? stride : 0};
@@ -1105,12 +1113,20 @@ static int tex_slot_indirect(Ctx *c, const HandleSrc *h, int type, bool shadow, 
         if (!t->ind || t->bindless_cbuf != h->cb || t->bindless_offset != h->off || t->ind_sbuf != h->sbuf ||
             t->ind_shift != h->shift || t->ind_add != h->add)
             continue;
-        if (c->glsl && (t->type != type || t->shadow != shadow)) fail(c, "table texture used as two types");
+        if (type < 0) return s;
+        if (c->tex_weak[s]) {
+            t->type = (uint8_t)type, t->shadow = shadow, t->is_array = array;
+            c->tex_weak[s] = false;
+        } else if (c->glsl && (t->type != type || t->shadow != shadow)) {
+            fail(c, "table texture used as two types");
+        }
         return s;
     }
+    bool weak = type < 0;
+    if (weak) type = TEXTYPE_2D;
     int s = c->info->ntex++;
     if (s >= 31) { fail(c, "too many textures"); return 0; }
-    c->tex_weak[s] = false;
+    c->tex_weak[s] = weak;
     c->info->tex[s] = (ShaderTexture){.type = (uint8_t)type, .shadow = shadow, .is_array = array, .bindless = true,
                                       .bindless_cbuf = h->cb, .bindless_offset = h->off, .count = 1, .ind = true,
                                       .ind_sbuf = h->sbuf, .ind_shift = h->shift, .ind_add = h->add};
@@ -1404,6 +1420,48 @@ static void emit_tld4(Ctx *c, uint64_t w) {
         else snprintf(call, sizeof call, "t%d.gather(s%d, float2(%s, %s)%s, %s, component::%s)", slot, slot, x, y, lp, o, comps[comp]);
     }
     write_tex_result(c, slot, call, mask, d, RZ, false, false);
+}
+
+// TXQ.B: TXQ on a bindless texture - its handle in gpr8, the level in the register after it (as yuzu's TXQ_b). Only
+// the dimension query (width, height, depth or layers, levels: the guest size of scaled allocations, as TXQ). The
+// slot's type comes from a sample of the same handle, if any (2D if none). TTYD's Gale Force paper (the peeling wall
+// in the Rogueport sewers) reads its texture's size so: both shaders failed, the paper wasn't drawn while it flapped.
+static void emit_txq_bindless(Ctx *c, uint64_t w) {
+    int d = (int)bits(w, 0, 8), a = (int)bits(w, 8, 8);
+    int qt = (int)bits(w, 22, 6);
+    uint32_t mask = (uint32_t)bits(w, 31, 4);
+    if (qt != 1) { fail(c, "txq.b type %d", qt); return; }
+    int slot, alt = -1;
+    char cond[192] = "";
+    if (!tex_slot_from_handle(c, a, -1, false, false, &slot, &alt, cond)) return;
+    const char *lv = a == RZ ? "0u" : R(a + 1);
+    int nslots = alt >= 0 ? 2 : 1, slots[2] = {slot, alt};
+    c->uses_rscale = true;
+    char q[2][512];
+    for (int k = 0; k < nslots; k++) {
+        int s = slots[k];
+        if (c->glsl)
+            snprintf(q[k], sizeof q[k], "uvec4(uint(floor(float(tsize%d(int(lv)).x) / rscale[%d].x + 0.5f)), "
+                     "uint(floor(float(tsize%d(int(lv)).y) / rscale[%d].y + 0.5f)), uint(tsize%d(int(lv)).z), "
+                     "uint(textureQueryLevels(t%d)))", s, s + 1, s, s + 1, s, s);
+        else
+            snprintf(q[k], sizeof q[k], "uint4(uint(round(float(t%d.get_width(lv)) / rscale[%d].x)), "
+                     "uint(round(float(t%d.get_height(lv)) / rscale[%d].y)), 1, t%d.get_num_mip_levels())",
+                     s, s + 1, s, s + 1, s);
+    }
+    if (nslots > 1) sp(&c->body, "    { uint lv = %s; %s q = (%s) ? %s : %s;\n", lv, c->glsl ? "uvec4" : "uint4", cond, q[1], q[0]);
+    else sp(&c->body, "    { uint lv = %s; %s q = %s;\n", lv, c->glsl ? "uvec4" : "uint4", q[0]);
+    int n = 0;
+    for (int i = 0; i < 4; i++) {
+        if (!(mask & (1u << i))) continue;
+        int r = d == RZ ? RZ : d + n;
+        n++;
+        if (r == RZ) continue;
+        c->reg_cbuf[r] = c->reg_cbuf_dyn[r] = c->reg_scale[r] = 0;
+        c->reg_used[r] = 1;
+        sp(&c->body, "      r%d = q[%d];\n", r, i);
+    }
+    sp(&c->body, "    }\n");
 }
 
 // TMML: the level of detail a sample at the coordinates would use (textureQueryLod), in 8.8 fixed point. Results in
@@ -1761,6 +1819,8 @@ static void emit_insn(Ctx *c, uint64_t w, uint32_t pc) {
         } else {
             fail(c, "txq type %d", qt);
         }
+    } else if (OPM(0xdf50000000000000ull, 0xfff8000000000000ull)) {  // TXQ.B (bindless)
+        emit_txq_bindless(c, w);
     } else if (OPM(0x5080000000000000ull, 0xfff8000000000000ull)) {  // MUFU
         int fn = (int)bits(w, 20, 4);
         const char *x = NA(F(R(a)), bits(w, 48, 1), bits(w, 46, 1));

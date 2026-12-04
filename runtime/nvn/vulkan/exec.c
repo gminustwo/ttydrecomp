@@ -7073,6 +7073,17 @@ static void debug_draw(Prog *pr, CmdRec *r, bool indexed) {
                                      (unsigned long long)st.vbuf[s].addr, (unsigned long long)st.vbuf[s].size);
         LOG("\n");
     }
+    {   // the vertex stage's constant buffers: where and how big (a skinned model's joint matrices are one of them:
+        // F9 with a model shown and with it gone tells whether it's still drawn, and from where)
+        bool any = false;
+        for (int c = 3; c < 18; c++) {
+            if (!((pr->vi->cbuf_mask >> c) & 1)) continue;
+            if (!any) LOG("[draw]   vs cbufs:"), any = true;
+            LOG(" c%d %llx+%llu%s", c, (unsigned long long)st.ubuf[0][c - 3].addr, (unsigned long long)st.ubuf[0][c - 3].size,
+                (pr->vi->cbuf_dynamic >> c) & 1 ? " (indexed)" : "");
+        }
+        if (any) LOG("\n");
+    }
     for (int i = 0; i < 16; i++)  // storage buffers (LDG / STG through the driver table): where, and the heap window
         if (st.sbuf[0][i].addr || st.sbuf[1][i].addr)
             LOG("[draw]   sbuf%d: vs %llx+%llu fs %llx+%llu (gmem window %llx+%llx)\n", i,
