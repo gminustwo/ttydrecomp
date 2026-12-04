@@ -1223,6 +1223,7 @@ static void renderer_save_texture_alpha(TexBackend *b, const char *path);
 static float pass_sx = 1, pass_sy = 1;
 static float vp_sx = 1, vp_sy = 1, vp_ox = 0, vp_oy = 0;
 static bool vp_edge;  // this draw is boxed with the ultrawide edge stretch (draw_): its scissor reaches the window's edges
+static float vp_ui_k = 1;  // this draw goes through a widened UI camera (ui_boxed ui_wide_cam): its widening (scissor_rect)
 static bool vp_boxed;  // this draw is boxed (ui_boxed): a scissor over the game's whole screen reaches the window's
                        // edges - TTYD's prompts and speech bubbles over characters out at the sides of a
                        // wider picture are drawn past the 16:9 box (runtime/hle/game.c rt_proj_out)
@@ -1434,6 +1435,18 @@ static VkRect2D scissor_rect(void) {
     pass_size(&w, &h);
     if (!w) return (VkRect2D){{0, 0}, {pass_w, pass_h}};
     int x = st.scissor[0][0], y = st.scissor[0][1], sw = st.scissor[0][2], sh = st.scissor[0][3];
+    // A draw through a widened UI camera (runtime/hle/game.c rt_ortho_x): the game works its scissors out in the 16:9
+    // screen's pixels, the UI's x drawn 1/k of that from the middle - moved there with it. A speech bubble's portrait
+    // is clipped to its frame: the face, drawn nearer the middle, fell wholly outside and the frame showed empty (user's
+    // clip, 2026-12-03). The screen's own edges (0, its width) stay: there the widened UI goes on to the window's.
+    if (vp_ui_k > 1.005f && st.rt.ncolor && st.rt.color[0]) {
+        double W = st.rt.color[0]->width, c = W * 0.5, k = vp_ui_k;
+        bool l = x > 0, rr = (double)x + sw < W;
+        if (l || rr) {
+            double x0 = l ? c + (x - c) / k : x, x1 = rr ? c + ((double)x + sw - c) / k : (double)x + sw;
+            x = (int)floor(x0), sw = (int)ceil(x1) - x;
+        }
+    }
     if (vp_sx != 1 || vp_sy != 1 || vp_ox != 0 || vp_oy != 0) {
         double x0 = floor(x * (double)vp_sx + vp_ox), y0 = floor(y * (double)vp_sy + vp_oy);
         double x1 = ceil(((double)x + sw) * vp_sx + vp_ox), y1 = ceil(((double)y + sh) * vp_sy + vp_oy);
@@ -1782,6 +1795,7 @@ static void clear(int index, int kind, const void *color, uint32_t mask, bool de
     begin_pass();
     VkCommandBuffer cb = vk_cmd();
     vp_sx = pass_sx; vp_sy = pass_sy; vp_ox = 0; vp_oy = 0;
+    vp_ui_k = 1;  // (a clear: the game's own scissor)
     VkRect2D rect = scissor_rect();
     if (!rect.extent.width || !rect.extent.height) return;
     if (index >= 0 && (index >= (int)pass_ncolor || pass_color[index] == VK_FORMAT_UNDEFINED)) return;
@@ -5529,27 +5543,86 @@ static bool ui_draw_extent(Prog *pr, CmdRec *r, bool indexed, float ext[4]) {
     ext[0] = x0, ext[1] = x1, ext[2] = y0, ext[3] = y1;
     return x0 <= x1;
 }
+// A draw through the game's UI camera ("camera2d" / "btlCamera2d": runtime/hle/game.c rt_ortho_x): its vertex shader's
+// projection (cbuf 5, rows 17 to 20) is orthographic, 960 units each side of the middle times the UI's widening and
+// 540 up and down - the scene's cameras are perspective (row 20 not 0, 0, 0, 1)
+static bool ui_camera(Prog *pr) {
+    if (!((pr->vi->cbuf_mask >> 5) & 1) || !((pr->vi->cbuf_mask >> 10) & 1)) return false;
+    Range u = st.ubuf[0][2];
+    if (!u.addr || u.size < 21 * 16) return false;
+    const float *m = (const float *)(uintptr_t)u.addr + 17 * 4;
+    if (fabsf(m[12]) > 1e-6f || fabsf(m[13]) > 1e-6f || fabsf(m[14]) > 1e-6f || fabsf(m[15] - 1) > 1e-5f) return false;
+    extern double game_ui_widened(void);
+    float k = (float)game_ui_widened();
+    return fabsf(fabsf(m[0]) * 960 * k - 1) < 2e-3f && fabsf(fabsf(m[5]) * 540 - 1) < 2e-3f;
+}
 static bool shows_movie(Prog *pr);
 static bool ui_stretch;  // (ui_boxed: this draw, a quad across the 16:9 screen in a widened UI, is stretched by it)
+static float ui_shift;   // (ui_boxed: this draw, a HUD piece at a side in a widened UI, moved this far - UI units)
+static uint64_t ui_menu_frame = ~0ull;  // (the frame a menu's dimming over the whole screen was last drawn in)
+
+// The pause screens and other menus over the dimmed game with the UI in its proportions (Video tab "Pause screen"):
+// stretched to the window's sides, or in their proportions in its middle (the dimmed game at its sides)
+static bool pause_stretched(void) {
+    static int env = -2;  // (test) LARECOMP_PAUSE=fill|middle: instead of the setting
+    if (env == -2) env = !getenv("LARECOMP_PAUSE") ? -1 : !strcmp(getenv("LARECOMP_PAUSE"), "middle") ? PAUSE_MIDDLE : PAUSE_FILL;
+    return (env >= 0 ? env : g_settings.pause) == PAUSE_FILL;
+}
+
+// The HUD in its proportions (runtime/hle/game.c rt_ortho_x): which of its pieces go out to the window's sides, by
+// where the game puts them - the matrix's translation tx (UI units, the 16:9 screen +-960), so a piece's frame, icon
+// and text, drawn apart, go together. Those at the 16:9 screen's sides (tx past +-860: the area's name at the bottom
+// right, x 60 .. 960 at tx 960, its text at 940; the button guide at the left, Partner Hint / Ring at tx -880 and
+// their text at -927, which also wait past the left side to slide in) and those in its bottom corners (below y -290,
+// tx past +-480: the D-pad menu's Party, Gear, Badges, Journal at -672 .. -792). The bar across the top (HP, FP, Star
+// Power, Star Points, coins: y 400 .. 549) stays whole in the middle. -1 / 1: to the left / right; 0: stays.
+static int ui_piece_side(const float e[4], float tx) {
+    if (e[2] >= 400) return 0;
+    bool bottom = e[3] <= -290;
+    if (tx <= -860 || (bottom && tx <= -480)) return -1;
+    if (tx >= 860 || (bottom && tx >= 480)) return 1;
+    return 0;
+}
 static bool ui_parked;   // (ui_boxed: this draw, in a widened UI, lies wholly past the 16:9 screen's side: not drawn)
+static bool ui_wide_cam; // (ui_boxed: this draw goes through a UI camera widened for the window: its scissor moves too)
 extern double game_ui_widened(void);  // runtime/hle/game.c
 static bool ui_boxed(Prog *pr, CmdRec *r, bool indexed) {
+    // (each draw's own: a HUD piece's shift carried over to the depth-only draws after it - the stage curtain's, as a
+    // file starts, 640 pixels to the left of its color: only a sliver of it showed - user's clip, 2026-12-03)
     ui_stretch = ui_parked = false;
+    ui_shift = 0;
+    ui_wide_cam = game_ui_widened() > 1.005 && pass_sx > pass_sy * 1.01f && st.rt.ncolor && ui_camera(pr);
     if (g_debug_frame && r->x[2] <= 4096) {  // (where a 2D draw's vertices land, in the game's screen units)
         float e[4];
         if (ui_draw_extent(pr, r, indexed, e))
-            LOG("[draw]   extent: x %.1f .. %.1f, y %.1f .. %.1f\n", e[0], e[1], e[2], e[3]);
+            LOG("[draw]   extent: x %.1f .. %.1f, y %.1f .. %.1f%s\n", e[0], e[1], e[2], e[3], ui_camera(pr) ? " (UI camera)" : "");
+    }
+    {   // (test) LARECOMP_LOG_UIDRAW=<from>:<to>: the UI camera's draws in those frames - extent, the matrix's
+        // translation, vertices, fragment shader (finding the HUD's pieces)
+        static long from = -2, to;
+        if (from == -2) {
+            const char *e = getenv("LARECOMP_LOG_UIDRAW");
+            if (!e || sscanf(e, "%ld:%ld", &from, &to) != 2) from = -1;
+        }
+        long fr = (long)renderer_present_count();
+        float e[4];
+        if (from >= 0 && fr >= from && fr <= to && r->x[2] <= 4096 && ui_camera(pr) && ui_draw_extent(pr, r, indexed, e)) {
+            const float *m = (const float *)(uintptr_t)st.ubuf[0][7].addr;
+            LOG("[uidraw] %ld x %.1f .. %.1f, y %.1f .. %.1f at %.1f, %.1f; %llu verts, fs %016llx\n", fr, e[0], e[1],
+                e[2], e[3], m[3], m[7], (unsigned long long)r->x[2], (unsigned long long)g_cur_fs_hash);
+        }
     }
     extern bool ui_stretched(void);  // (the 2D stretched with the wider picture, as on an emulator: runtime/hle/game.c)
-    if (ui_stretched()) return false;
-    // Depth-only draws into a presented image's depth buffer: boxed as the draws that then test against them are. TTYD
-    // draws its stage curtain (as a file starts and the curtain opens) into the depth buffer first, then in color with
-    // an EQUAL test: boxed color over depth stretched across the window, the depths met only down the middle - at 21:9
-    // the curtain showed as a sliver at the top center (user report, 2026-12-02). Full-screen quads (a depth clear
-    // drawn) still fill the window.
+    if (ui_stretched()) {  // (the UI cameras' widened projections drawn stretched across the window: ui_stretch)
+        if (game_ui_widened() > 1.005 && pass_sx > pass_sy * 1.01f && ui_camera(pr)) ui_stretch = true;
+        return false;
+    }
+    // Depth-only draws into a presented image's depth buffer, with the 2D boxed (LARECOMP_UI_BOX=1): boxed as the draws
+    // that then test against them are - the curtain's color over boxed depth met only down the middle, a sliver at the
+    // top center at 21:9 (user report, 2026-12-02). Full-screen quads (a depth clear drawn) still fill the window.
     if (!st.rt.ncolor && st.rt.depth && fabsf(pass_sx - pass_sy) > 0.01f * pass_sy) {
         const TexBackend *db = (const TexBackend *)st.rt.depth->backend;
-        bool box = db && db->presented_depth && r->x[2] > 6 && !pause_fill();
+        bool box = db && db->presented_depth && r->x[2] > 6 && !pause_fill() && game_ui_widened() <= 1.005;
         if (g_debug_frame && db && db->presented_depth) LOG("[draw]   wide: depth only, %s\n", box ? "boxed" : "fills the window");
         return box;
     }
@@ -5686,7 +5759,39 @@ static bool ui_boxed(Prog *pr, CmdRec *r, bool indexed) {
     if (!composite && r->x[2] <= 6 && !shows_movie(pr) && (spans_screen(pr, r, indexed) || ui_quad_covers_screen(pr, r, indexed))) {
         if (g_debug_frame) LOG("[draw]   wide: a quad across the 16:9 screen\n");
         ui_stretch = widened;
+        if (widened && ui_camera(pr)) ui_menu_frame = renderer_present_count();  // (a menu's dimming, a backdrop)
         return false;
+    }
+    // The UI in its proportions: a menu over the dimmed game (this frame or the last) stretched or not (pause_stretched);
+    // else bands across the whole 16:9 screen (the top bar's backing: x -960 .. 960) stretched to the window's sides,
+    // and the HUD's pieces at its sides moved out to the window's (ui_piece_side; Video tab "HUD position": the
+    // window's edges, a 21:9 frame's, or where the game puts them) - not hidden as parked past the 16:9 screen's side,
+    // whole pieces waiting there go past the window's.
+    if (widened && !composite && r->x[2] <= 4096 && ui_camera(pr)) {
+        float e[4];
+        if (ui_draw_extent(pr, r, indexed, e)) {
+            bool menu = renderer_present_count() - ui_menu_frame <= 1;
+            const float *m = (const float *)(uintptr_t)st.ubuf[0][7].addr;
+            if (menu) {
+                if (pause_stretched()) {
+                    ui_stretch = true;
+                    return false;
+                }
+            } else if (fabsf(e[0] + 960) < 3 && fabsf(e[1] - 960) < 3) {
+                if (g_debug_frame) LOG("[draw]   wide: a band across the 16:9 screen: stretched\n");
+                ui_stretch = true;
+                return false;
+            } else if (g_settings.hud != HUD_MIDDLE) {
+                int side = ui_piece_side(e, m[3]);
+                if (side) {
+                    float k = (float)game_ui_widened();
+                    float kk = g_settings.hud == HUD_21_9 ? fminf(k, (21.0f / 9) / (16.0f / 9)) : k;
+                    ui_shift = side * (kk - 1) * 960;
+                    if (g_debug_frame) LOG("[draw]   wide: a HUD piece (tx %.0f): moved %.0f units\n", m[3], ui_shift);
+                    return false;
+                }
+            }
+        }
     }
     // TTYD hides HUD pieces by moving them off the 16:9 screen - the button hints at the bottom left wait just past its
     // left side - and a widened UI showed them in the window's margin. A 2D draw wholly past the 16:9 screen's sides
@@ -6147,14 +6252,14 @@ static void job_to_front(Job **head, Job **tail, pthread_mutex_t *lock, void *ar
 // first frames queue up (191 at a Phendrana door), a waited-for one sat behind all of them: 19 ms for the water
 // simulation's program there. The translation is bumped once; its compile job is queued only when the translation is
 // done, so the workers' queue is looked at again while waiting. (true: ready; failed or out of time: skipped after all)
-// A frame waits so long in all: 50 ms for draws (TTYD's small targets are its paper characters, drawn into their
-// textures every frame - a part left out comes back the next), 500 ms for compute work (Grubba's light culling: 0.43 s,
-// below). Once that's spent the frame
-// goes on and its draws are left out until their builds are done: three model shaders that took 4 s each to build held
-// the game 12 s (user's session 2026-12-03; their jump tables are read now, translate.c clamp_before), and a build
-// that slow for any other reason mustn't stop the game either.
+// A frame waits a second in all, for draws and for compute work. Once that's spent the frame goes on and its draws are
+// left out until their builds are done: three model shaders that took 4 s each to build held the game 12 s (user's
+// session 2026-12-03; their jump tables are read now, translate.c clamp_before), and a build that slow for any other
+// reason mustn't stop the game either. Not less: some small targets are drawn once - a speech bubble's portrait, its
+// draw left out after 50 ms of waiting, stayed an empty pink square for the whole bubble (user's clip, 2026-12-03) -
+// and a build takes up to a quarter second now (Grubba's light culling: 0.43 s, below).
 static bool wait_built(_Atomic int *state, void *job, int kind) {
-    static const uint64_t budget_ns[2] = {50000000ull, 500000000ull};
+    static const uint64_t budget_ns[2] = {1000000000ull, 1000000000ull};
     static uint64_t frame_of = ~0ull, spent_ns[2];
     static int nlog;
     if (renderer_present_count() != frame_of) frame_of = renderer_present_count(), spent_ns[0] = spent_ns[1] = 0;
@@ -6351,9 +6456,12 @@ static void draw_(CmdRec *r, bool indexed) {
     if (ui_parked) return;  // (a hidden HUD piece in a widened UI: ui_boxed)
     // A movie's frame made into a picture (shows_movie) in a widened target: in its 16:9 middle, not stretched across
     // it. TTYD turns its movies' planes into a 1600x900 target of its 3D scene, which then fills the window - the
-    // opening's storybook came out stretched.
+    // opening's storybook came out stretched. Not with the 2D stretched to the picture (runtime/hle/game.c
+    // ui_stretched): there what can't be drawn wider is stretched too, movies with it (user, 2026-12-03).
+    extern bool ui_stretched(void);
     bool movie_box = false;
-    if (!boxed && fabsf(pass_sx - pass_sy) > 0.01f * pass_sy && st.rt.ncolor && st.rt.color[0] && shows_movie(pr)) {
+    if (!boxed && !ui_stretched() && fabsf(pass_sx - pass_sy) > 0.01f * pass_sy && st.rt.ncolor && st.rt.color[0] &&
+        shows_movie(pr)) {
         boxed = movie_box = true;
         if (g_debug_frame) LOG("[draw]   wide: a movie, boxed in a widened target\n");
     }
@@ -6414,6 +6522,7 @@ static void draw_(CmdRec *r, bool indexed) {
     }
     vp_edge = edge;
     vp_boxed = boxed && !edge;
+    vp_ui_k = ui_wide_cam ? (float)game_ui_widened() : 1;
 
     uint32_t mode = (uint32_t)r->x[0];
     VkPrimitiveTopology topo;
@@ -6641,6 +6750,8 @@ static void draw_(CmdRec *r, bool indexed) {
         tex_sc[1][i][0] = sc[0]; tex_sc[1][i][1] = sc[1]; tex_wh[1][i][0] = wh[0]; tex_wh[1][i][1] = wh[1];
     }
     if (prof) prof_tex += SDL_GetTicksNS() - prof_tx_;
+    if (!boxed && ui_shift != 0.0f)  // (a HUD piece moved out to a side: ui_boxed - UI units, the UI 1920 times k)
+        vp_ox += ui_shift * vp[2] * vp_sx / (float)(1920.0 * game_ui_widened());
     if (boxed) {  // (ui_boxed, after begin_pass)
         int pw, ph;
         pass_size(&pw, &ph);
@@ -7330,9 +7441,21 @@ static void copy_texture(const TexRefRec *src, const TexRefRec *dst, uint64_t fl
             (void *)st_, st_->width, st_->height, st_->format, slv, sr[0], sr[1], sr[3], sr[4], s->width, s->height, (void *)dt, dt->width,
             dt->height, dt->format, dlv, dr[0], dr[1], dr[3], dr[4], d->width, d->height, sx0, sy0, sw, sh, dx0, dy0, dw, dh,
             (unsigned long long)flags);
+    // Mirrored copies (NVN's copy flags: 4 MIRROR_X, 8 MIRROR_Y): a blit with the destination's corners swapped. TTYD
+    // draws a character into a render target and copies it upside down into the textures its Paper Mode turn maps
+    // onto a bending mesh - as the GPU stores a picture drawn with the lower-left origin, bottom row first, against a
+    // texture's top row first. Copied straight, Mario and his partner hung upside down in the air as the turn began
+    // and ended (user report, 2026-12-03).
+    bool mx = flags & 4, my = flags & 8;
+    if (mx || my) {
+        static int said;
+        if (said < 6 && ++said)
+            LOG("[gpu] a texture copy mirrored%s%s: %ux%u f%#x -> %ux%u f%#x%s\n", mx ? " sideways" : "", my ? " upside down" : "",
+                st_->width, st_->height, st_->format, dt->width, dt->height, dt->format, said == 6 ? " (no more of these)" : "");
+    }
     // two texture objects over one image (textures.c): a copy onto the same texels changes nothing
-    if (s == d && slv == dlv && sly == dly && sx0 == dx0 && sy0 == dy0 && sw == dw && sh == dh) return;
-    if (copy_opt() && sx0 == 0 && sy0 == 0 && dx0 == 0 && dy0 == 0 && sw == (int)s->width && sh == (int)s->height && dw == (int)d->width &&
+    if (!mx && !my && s == d && slv == dlv && sly == dly && sx0 == dx0 && sy0 == dy0 && sw == dw && sh == dh) return;
+    if (!mx && !my && copy_opt() && sx0 == 0 && sy0 == 0 && dx0 == 0 && dy0 == 0 && sw == (int)s->width && sh == (int)s->height && dw == (int)d->width &&
         dh == (int)d->height && slv == 0 && dlv == 0 && sly == 0 && dly == 0 && alias_make(st_, dt, s, d)) {
         if (ct_on()) LOG("[ct] alias made %p -> %p\n", (void *)st_, (void *)dt);
         return;
@@ -7349,7 +7472,7 @@ static void copy_texture(const TexRefRec *src, const TexRefRec *dst, uint64_t fl
         return;
     }
     if (s->samples != d->samples) return;
-    if (sw == dw && sh == dh && s->format == d->format) {
+    if (sw == dw && sh == dh && s->format == d->format && !mx && !my) {
         VkImageCopy c = {.srcSubresource = {sa, slv, sly, 1}, .srcOffset = {sx0, sy0, 0}, .dstSubresource = {da, dlv, dly, 1},
                          .dstOffset = {dx0, dy0, 0}, .extent = {(uint32_t)sw, (uint32_t)sh, 1}};
         vkCmdCopyImage(cb, s->image, VK_IMAGE_LAYOUT_GENERAL, d->image, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
@@ -7361,7 +7484,7 @@ static void copy_texture(const TexRefRec *src, const TexRefRec *dst, uint64_t fl
     VkImageBlit bl = {.srcSubresource = {depth ? (sa & VK_IMAGE_ASPECT_DEPTH_BIT ? VK_IMAGE_ASPECT_DEPTH_BIT : sa) : sa, slv, sly, 1},
                       .srcOffsets = {{sx0, sy0, 0}, {sx0 + sw, sy0 + sh, 1}},
                       .dstSubresource = {depth ? (da & VK_IMAGE_ASPECT_DEPTH_BIT ? VK_IMAGE_ASPECT_DEPTH_BIT : da) : da, dlv, dly, 1},
-                      .dstOffsets = {{dx0, dy0, 0}, {dx0 + dw, dy0 + dh, 1}}};
+                      .dstOffsets = {{mx ? dx0 + dw : dx0, my ? dy0 + dh : dy0, 0}, {mx ? dx0 : dx0 + dw, my ? dy0 : dy0 + dh, 1}}};
     bool linear = (flags & 1) && !depth && !rt_kind(st_->format);
     dl_note("  blit %p lv%u/%u %ux%u (%d,%d %dx%d) -> %p lv%u/%u %ux%u (%d,%d %dx%d) %s", (void *)s->image, slv, s->levels, s->width,
             s->height, sx0, sy0, sw, sh, (void *)d->image, dlv, d->levels, d->width, d->height, dx0, dy0, dw, dh, linear ? "linear" : "nearest");
