@@ -1513,6 +1513,16 @@ static std::string when_text(int64_t t) {  // "Nov 21, 18:23"
     return b;
 }
 
+// An earlier session's log, by when it ran: "Dec 04, 18:20 to 18:35" (its start from its name, its end when it was last
+// written; on another day, the end's date too)
+static std::string session_text(const ReportLog &l) {
+    std::string end = when_text(l.modified);
+    if (!l.started) return "last written " + end;
+    std::string start = when_text(l.started);
+    if (start.size() > 8 && end.size() > 8 && start.compare(0, 6, end, 0, 6) == 0) end = end.substr(8);  // (same day)
+    return start + " to " + end;
+}
+
 static void open_file(const char *path) {  // (its own program: a text editor for a log, the file manager for a folder)
     char url[1200];
     snprintf(url, sizeof url, "file://%s%s", path[0] == '/' ? "" : "/", path);
@@ -1528,16 +1538,20 @@ static void tab_report(bool in_game) {
         report_setup_text(f.setup, sizeof f.setup);
         setup_filled = true;
         if (shot_test) {  // (test: a page filled in, for a screenshot)
-            snprintf(f.title, sizeof f.title, "The game froze when the door to the Ruined Courtyard opened");
+            snprintf(f.title, sizeof f.title, "The game froze when the Glitz Pit's arena door opened");
             snprintf(f.what, sizeof f.what, "The picture stopped for about five seconds and the sound stuttered.");
-            snprintf(f.where, sizeof f.where, "Phendrana Drifts, Ruined Courtyard, the door from the Ruins Entryway. Every time.");
+            snprintf(f.where, sizeof f.where, "Chapter 3, the Glitz Pit, the door from the minor-league locker room to the arena. Every time.");
         }
     }
     ReportState rs;
     report_state(&rs);
-    ReportLog logs[2];
+    ReportLog logs[REPORT_MAX_LOGS];
     int nlogs = report_logs(logs);
-    if (log_sel < 0 || log_sel >= nlogs) log_sel = !in_game && nlogs > 1 ? 1 : 0;  // (the start screen: the run before)
+    if (log_sel < 0 || log_sel >= nlogs) {  // (in the game: this session's; on the start screen: the session before)
+        log_sel = 0;
+        for (int i = 0; i < nlogs; i++)
+            if (logs[i].this_run == in_game) { log_sel = i; break; }
+    }
     // the code shown: GitHub's page opens; on the start screen the code goes on the clipboard too, to paste there (SDL's
     // clipboard is the main thread's: the in-game menu is drawn on the render thread)
     static bool clipped;
@@ -1556,36 +1570,37 @@ static void tab_report(bool in_game) {
         opt_text(label, buf, cap, "Not filled in", d.c_str());
     };
     text_row("Title", f.title, sizeof f.title, "The issue's title: a few words on what went wrong, e.g. \"Freeze when the "
-             "Ruined Courtyard's door opens\". One problem per report, please.");
+             "Glitz Pit's arena door opens\". One problem per report, please.");
     text_row("What happened", f.what, sizeof f.what, "What you saw or heard, and what you expected instead.");
-    text_row("Where and how", f.where, sizeof f.where, "Where, and how to make it happen: the room (the map names it) or the "
-             "menu, cutscene or start screen, and the moment. Does it happen every time? The steps to get there help a lot.");
+    text_row("Where and how", f.where, sizeof f.where, "Where, and how to make it happen: the chapter and place (or the "
+             "battle, menu, cutscene or start screen), and the moment. Does it happen every time? The steps to get there "
+             "help a lot.");
     text_row("Your setup", f.setup, sizeof f.setup, "Filled in from what TTYDRecomp knows: your controller, whether you "
              "started it from Steam, your display, the frame rate, HDR, the upscaler, mods and your graphics card. Add your "
              "CPU, the aspect ratio you play at, or anything else that may matter.");
 
     opt_section("The log");
-    for (int i = 0; i < nlogs; i++) {
-        char label[160], desc[600];
+    for (int i = 0; i < nlogs; i++) {  // (runtime/report.c report_logs: the session logs in user/logs, newest first)
+        char label[160], desc[700];
         long long kb = (logs[i].size + 1023) / 1024;  // (a few bytes: 1 KB, not 0)
         if (logs[i].this_run)
-            snprintf(label, sizeof label, "This run's log  (%lld KB)", kb);
+            snprintf(label, sizeof label, "This session's log  (%lld KB)", kb);
         else
-            snprintf(label, sizeof label, "%s  (%s, %lld KB)", i == 0 ? "An earlier run's log" : "The run before's log",
-                     when_text(logs[i].modified).c_str(), kb);
-        std::string which = logs[i].this_run ? "the log of the run you're in now"
-                                             : "last written " + when_text(logs[i].modified);
-        snprintf(desc, sizeof desc, "%s - %s. Send the log of the run where the problem happened: each start of "
-                 "TTYDRecomp renames the last log to ttydrecomp.previous.log and begins a new one, so after a crash or "
-                 "a freeze it's the run before's. It's sent along with the report, always, with your home folder written "
-                 "as ~ in it.", logs[i].name, which.c_str());
+            snprintf(label, sizeof label, "%s  (%lld KB)", session_text(logs[i]).c_str(), kb);
+        std::string which = logs[i].this_run ? "the log of the session you're in now"
+                                             : "the log of the session " + session_text(logs[i]);
+        snprintf(desc, sizeof desc, "%s - %s. Send the log of the session where the problem happened: each start of "
+                 "TTYDRecomp writes a new log, named by when it started, and the newest 10 are kept - so after a crash "
+                 "or a freeze, it's one from before this session. It's sent along with the report, always, with your "
+                 "home folder written as ~ in it.", logs[i].name, which.c_str());
         if (opt_radio(label, log_sel == i, desc)) log_sel = i;
     }
     if (!nlogs) {
         opt_disable_next();
-        opt_action("No log found", "", "TTYDRecomp writes no log file in this run (it was started from a terminal, or "
-                   "with what it prints sent elsewhere), and there's none from an earlier run. A report can't be sent "
-                   "without one: start TTYDRecomp the usual way, make the problem happen, then report it.");
+        opt_action("No log found", "", "There's no session log in user/logs, next to TTYDRecomp: this session couldn't "
+                   "write one (is the folder read-only?), and none from an earlier session is there. A report can't be "
+                   "sent without one: start TTYDRecomp from a folder it can write to, make the problem happen, then "
+                   "report it.");
     } else if (opt_action("Open the log", "", "Opens the chosen log, so you can see what's sent.")) {
         open_file(logs[log_sel].path);
     }
@@ -1644,8 +1659,8 @@ static void tab_report(bool in_game) {
         if (!ready) d = "Fill these in first:" + missing, opt_disable_next();
         if (opt_action("Send the report", "", d.c_str()) && ready && nlogs) {
             snprintf(f.log_path, sizeof f.log_path, "%s", logs[log_sel].path);
-            snprintf(f.log_label, sizeof f.log_label, "%s", logs[log_sel].this_run ? "the log of the run it was sent from"
-                     : log_sel == 1 ? "the log of the run before the one it was sent from" : "an earlier run's log");
+            snprintf(f.log_label, sizeof f.log_label, "%s", logs[log_sel].this_run ? "the log of the session it was sent from"
+                     : ("the log of an earlier session, " + session_text(logs[log_sel])).c_str());
             report_send(&f);
         }
         if (opt_action("Sign out", rs.login[0] ? rs.login : "", "Forgets the GitHub sign-in now (it's forgotten anyway "
