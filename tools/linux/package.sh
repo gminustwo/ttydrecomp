@@ -48,7 +48,7 @@ mkdir "$APPDIR/usr/bin/gamelib-src"
 cp runtime/cpu.h runtime/simd.h runtime/simd_fp.h runtime/gamelib.h tools/gamelib_entry.c runtime/hle/hle_symbols.txt \
    "$APPDIR/usr/bin/gamelib-src/"
 cp tools/linux/AppRun "$APPDIR/" && chmod +x "$APPDIR/AppRun"
-cp recomplauncher.json "$APPDIR/recomplauncher.json"  # (the launcher reads it from the image)
+[ ! -f recomplauncher.json ] || cp recomplauncher.json "$APPDIR/recomplauncher.json"  # (the launcher reads it from the image; none yet)
 cp tools/linux/ttydrecomp.desktop "$APPDIR/"
 cp docs/icon/icon_1024.png "$APPDIR/ttydrecomp.png" && ln -sf ttydrecomp.png "$APPDIR/.DirIcon"
 
