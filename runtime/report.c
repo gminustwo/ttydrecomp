@@ -5,8 +5,8 @@
 // them of the replies, and they can add screenshots to it. The sign-in is kept in memory only, until TTYDRecomp
 // closes: nothing of it is written anywhere (the log doesn't name the account either).
 //
-// A report always carries its log, so a bug report sent from here can't come without one: the log chosen (this run's
-// ttydrecomp.log or the run before's ttydrecomp.previous.log) goes up first, as a secret gist on the player's
+// A report always carries its log, so a bug report sent from here can't come without one: the log chosen (one of the
+// session logs in user/logs, this session's or an earlier one's) goes up first, as a secret gist on the player's
 // account, and only then the issue, laid out as the Bug report form lays one out, linking it (the repository's log
 // triage reads it from there: tools/log_triage.py). If the issue can't be made, the gist is deleted again. In the log
 // sent, the home folder is written ~ (%USERPROFILE% on Windows), so the account's name on this computer isn't in it.
@@ -34,6 +34,7 @@
 #include <unistd.h>
 #endif
 
+#include "log.h"
 #include "mods.h"
 #include "paths.h"
 #include "platform.h"
@@ -413,34 +414,49 @@ void report_sent_done(void) {
 }
 
 // ------------------------------------------------------------------ the logs
-int report_logs(ReportLog out[2]) {
-    const char *cur = plat_log_path();
+// The session logs (runtime/log.c) in their folder, user/logs (until 2026-12-04 this looked for ttydrecomp.log and
+// ttydrecomp.previous.log, which per-session logs had replaced on 2026-11-29: no log was found, so nothing could be
+// sent). Without a log folder this session (log_start never ran): where the platform layer puts it.
+int report_logs(ReportLog out[REPORT_MAX_LOGS]) {
     char dir[1024];
-    if (cur && *cur) {
-        snprintf(dir, sizeof dir, "%s", cur);
-        char *s = strrchr(dir, '/'), *b = strrchr(dir, '\\');
-        if (b > s) s = b;
-        if (s) *s = 0;
-    } else {  // (what this run prints goes elsewhere: the logs of earlier runs, where they're written)
-#ifdef _WIN32
+    if (log_dir()[0]) snprintf(dir, sizeof dir, "%s", log_dir());
+    else {
+#ifdef _WIN32  // (runtime/platform/windows.c: next to the exe)
         if (!plat_exe_path(dir, sizeof dir)) return 0;
         char *s = strrchr(dir, '\\'), *f = strrchr(dir, '/');
         if (f > s) s = f;
         if (s) *s = 0;
+        snprintf(dir + strlen(dir), sizeof dir - strlen(dir), "\\user\\logs");
 #else
-        snprintf(dir, sizeof dir, "%s", rt_data_root());
+        snprintf(dir, sizeof dir, "%s/user/logs", rt_data_root());
 #endif
     }
-    static const char *const names[2] = {"ttydrecomp.log", "ttydrecomp.previous.log"};
+    const char *cur = plat_log_path(), *cur_name = NULL;
+    if (cur && *cur) {
+        const char *s = strrchr(cur, '/'), *b = strrchr(cur, '\\');
+        if (b > s) s = b;
+        cur_name = s ? s + 1 : cur;
+    }
+    char names[REPORT_MAX_LOGS][64];
+    const int found = log_list(dir, names, REPORT_MAX_LOGS);
     int n = 0;
-    for (int i = 0; i < 2; i++) {
+    for (int i = 0; i < found; i++) {
         ReportLog *l = &out[n];
         snprintf(l->path, sizeof l->path, "%s/%s", dir, names[i]);
         struct stat st;
         if (stat(l->path, &st) != 0 || st.st_size <= 0) continue;
         snprintf(l->name, sizeof l->name, "%s", names[i]);
-        l->this_run = i == 0 && cur && *cur;
+        l->this_run = cur_name && !strcmp(cur_name, names[i]);
         l->size = st.st_size, l->modified = st.st_mtime;
+        l->started = 0;  // (from the name: ttydrecomp_<yyyy-mm-dd>_<hh-mm-ss>[_n].log, local time)
+        struct tm tm;
+        memset(&tm, 0, sizeof tm);
+        if (sscanf(names[i], "ttydrecomp_%d-%d-%d_%d-%d-%d", &tm.tm_year, &tm.tm_mon, &tm.tm_mday, &tm.tm_hour,
+                   &tm.tm_min, &tm.tm_sec) == 6) {
+            tm.tm_year -= 1900, tm.tm_mon -= 1, tm.tm_isdst = -1;
+            const time_t t = mktime(&tm);
+            if (t != (time_t)-1) l->started = (int64_t)t;
+        }
         n++;
     }
     return n;
@@ -628,8 +644,8 @@ static void *send_thread(void *arg) {
     str_cat(&body, f->setup[0] ? f->setup : "_No response_");
     str_printf(&body, "\n\n### Screenshots, video or a capture\n\n_No response_\n\n### Before you send it\n\n"
                "- [X] I'm playing my own copy of Paper Mario: The Thousand-Year Door for Nintendo Switch, version 1.0.1\n"
-               "- [X] The log I attached is from the run where the problem happened, not from a later start of "
-               "TTYDRecomp (if I started it again since, I attached ttydrecomp.previous.log)\n"
+               "- [X] The log I attached is from the play session where the problem happened, not from a later start "
+               "of TTYDRecomp (I checked its date and time)\n"
                "- [%c] I looked at the open issues, and this one isn't there yet\n\n"
                "<sub>Sent from TTYDRecomp's Report a bug tab.</sub>\n", f->checked_issues ? 'X' : ' ');
     Str issue = {0};

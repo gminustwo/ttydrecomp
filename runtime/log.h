@@ -13,6 +13,9 @@ extern "C" {
 // every line, unchanged. A process started again by this one (log_before_exec) goes on in the same file. 0: started.
 int log_start(const char *dir);
 const char *log_path(void);  // this session's file ("": none)
+const char *log_dir(void);   // the session logs' folder, user/logs ("": log_start never ran)
+// The session logs' file names in dir ("" or NULL: log_dir()), newest first - this session's too: at most max of them
+int log_list(const char *dir, char (*out)[64], int max);
 bool log_active(void);
 bool log_stderr_elsewhere(void);  // (stderr also goes to what it was given: a console, a script's file, a launcher's)
 // The start's lines: the build, the package, how the program was started, its folder, the PC (how: the start screen

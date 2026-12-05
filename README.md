@@ -137,7 +137,7 @@ report one problem per issue. What to have at hand:
   - **Windows**: `user\logs` next to `ttydrecomp.exe`
   - **Linux and Steam Deck**: `user/logs` next to the AppImage (or `~/.local/share/ttydrecomp/user/logs` when the
     AppImage's folder can't be written)
-  - **Built from source**: `user/logs` in the folder that holds `extracted/`
+  - **Built from source**: `user/logs` next to the program (`build/user/logs`)
 
   It notes your build, your PC and graphics card, your settings and what you change, where you are in the game, the
   frame rate, and how the session ended. Nothing leaves your PC unless you attach it; your home folder is written as

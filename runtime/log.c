@@ -63,6 +63,7 @@
 #define LOG_NAME "ttydrecomp_"
 
 static char g_path[1024];
+static char g_dir[1024];  // the session logs' folder (log_start's dir), also when this session's file couldn't be made
 static double g_t0;
 static volatile int g_on, g_direct, g_finished, g_stdout_too;
 static volatile unsigned g_sync_asked, g_sync_seen;  // (sync_writer)
@@ -79,6 +80,7 @@ static int g_file = -1, g_read = -1, g_tee = -1;
 #endif
 
 const char *log_path(void) { return g_path; }
+const char *log_dir(void) { return g_dir; }
 bool log_active(void) { return g_on; }
 bool log_stderr_elsewhere(void) {
 #ifdef _WIN32
@@ -444,24 +446,24 @@ static void adopt_old(const char *old, const char *dir) {
     rename(old, to);
 }
 static int name_cmp(const void *a, const void *b) { return strcmp(*(char *const *)b, *(char *const *)a); }  // newest first
-static void prune(const char *dir, int keep) {  // the newest `keep` stay
-    char *names[512];
+// The session logs' file names in dir, newest first (named by their start: a name's order is its age); free each one
+static int list_logs(const char *dir, char **names, int max) {
     int n = 0;
 #ifdef _WIN32
     char pat[1100];
     snprintf(pat, sizeof pat, "%s/" LOG_NAME "*.log", dir);
     WIN32_FIND_DATAA fd;
     HANDLE h = FindFirstFileA(pat, &fd);
-    if (h == INVALID_HANDLE_VALUE) return;
+    if (h == INVALID_HANDLE_VALUE) return 0;
     do {
-        if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && n < 512) names[n++] = strdup(fd.cFileName);
+        if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && n < max) names[n++] = strdup(fd.cFileName);
     } while (FindNextFileA(h, &fd));
     FindClose(h);
 #else
     DIR *d = opendir(dir);
     struct dirent *e;
-    if (!d) return;
-    while ((e = readdir(d)) && n < 512) {
+    if (!d) return 0;
+    while ((e = readdir(d)) && n < max) {
         const size_t l = strlen(e->d_name);
         if (!strncmp(e->d_name, LOG_NAME, sizeof LOG_NAME - 1) && l > 4 && !strcmp(e->d_name + l - 4, ".log"))
             names[n++] = strdup(e->d_name);
@@ -469,6 +471,21 @@ static void prune(const char *dir, int keep) {  // the newest `keep` stay
     closedir(d);
 #endif
     qsort(names, (size_t)n, sizeof *names, name_cmp);
+    return n;
+}
+int log_list(const char *dir, char (*out)[64], int max) {
+    char *names[512];
+    const int n = list_logs(dir && *dir ? dir : g_dir, names, 512);
+    int k = 0;
+    for (int i = 0; i < n; i++) {
+        if (k < max && names[i] && strlen(names[i]) < 64) snprintf(out[k++], 64, "%s", names[i]);
+        free(names[i]);
+    }
+    return k;
+}
+static void prune(const char *dir, int keep) {  // the newest `keep` stay
+    char *names[512];
+    const int n = list_logs(dir, names, 512);
     for (int i = 0; i < n; i++) {
         if (i >= keep && names[i]) {
             char p[1100];
@@ -506,6 +523,7 @@ static bool g_continued;  // (this process goes on in the file of the one that s
 int log_start(const char *dir) {
     if (g_on) return 0;
     g_t0 = mono_s();
+    snprintf(g_dir, sizeof g_dir, "%s", dir);
     home_init();
     const char *cont = getenv("TTYD_LOG_FILE");
     if (cont && *cont) {  // (an update's restart: the same session's file)
