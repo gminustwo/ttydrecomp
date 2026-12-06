@@ -784,19 +784,20 @@ static void tab_display(void) {
         if (opt_choice("Anti-aliasing", &aa, aas, 3, 0, ad, false)) g_settings.antialias = aav[aa];
     }
     // (texture mods: the Mods tab; LAS Recomp's "Remove blur" and "Hide Hero Mode icon" are gone: Link's Awakening only)
-    // Steam Deck presets (settings.c settings_steam_deck_preset; a Deck's first start takes the 30 fps one)
+    // Steam Deck presets (settings.c settings_steam_deck_preset; a Deck's first start takes Performance)
     opt_section(settings_on_steam_deck() ? "Steam Deck" : "Steam Deck / handhelds");
-    if (opt_button("Preset: steady 30 fps",
-                   "Sets the options above for a Steam Deck (or a similar handheld): 30 fps at full game speed, "
-                   "rendered at the screen's own resolution (1280 x 720 on the Deck), 4x texture filtering, no "
-                   "anti-aliasing. The smoothest choice when 60 isn't steady."))
-        settings_steam_deck_preset(30);
-    if (opt_button("Preset: 60 fps",
-                   "Sets the options above for 60 fps on a Steam Deck: rendered at 75% of the screen's resolution "
-                   "(960 x 540 on the Deck) and scaled up with AMD FSR 1, 2x texture filtering, no anti-aliasing. "
-                   "Turn on Show FPS to see whether it holds 60 where you play; if not, the 30 fps preset is "
-                   "smoother."))
-        settings_steam_deck_preset(60);
+    if (opt_button("Preset: Performance",
+                   "Sets the options above for a smooth game on a Steam Deck (or a similar handheld): 60 fps, "
+                   "rendered at the screen's own resolution (1280 x 800 on the Deck), no anti-aliasing, 4x texture "
+                   "filtering. Turn on Show FPS to see whether it holds 60 where you play.",
+                   settings_steam_deck_preset_is(DECK_PERFORMANCE) ? "In use" : ""))
+        settings_steam_deck_preset(DECK_PERFORMANCE);
+    if (opt_button("Preset: Quality",
+                   "Sets the options above for the sharpest picture on a Steam Deck: 30 fps, the game rendered at "
+                   "1080p and drawn smaller onto the screen (supersampling: finer detail, steadier edges), SMAA "
+                   "anti-aliasing, 16x texture filtering.",
+                   settings_steam_deck_preset_is(DECK_QUALITY) ? "In use" : ""))
+        settings_steam_deck_preset(DECK_QUALITY);
     opt_end();
 }
 

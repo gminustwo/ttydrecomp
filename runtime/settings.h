@@ -210,9 +210,12 @@ void settings_load(void);
 void settings_save(void);
 // Running on a Steam Deck (Linux: Steam's SteamDeck=1, or Valve's Jupiter / Galileo board)
 bool settings_on_steam_deck(void);
-// The Video tab's Steam Deck presets (also a Deck's first start, with no settings file yet): 30 = a steady 30 fps at
-// the screen's resolution, 60 = 60 fps from 75% of it with FSR 1
-void settings_steam_deck_preset(int fps);
+// The Video tab's Steam Deck presets (also a Deck's first start, with no settings file yet): DECK_PERFORMANCE = 60 fps
+// at the screen's resolution, no anti-aliasing; DECK_QUALITY = 30 fps from 1080 lines (drawn smaller: supersampled),
+// SMAA, 16x texture filtering. settings_steam_deck_preset_is: the options are as that preset sets them.
+enum { DECK_PERFORMANCE = 0, DECK_QUALITY = 1 };
+void settings_steam_deck_preset(int which);
+bool settings_steam_deck_preset_is(int which);
 // The language code to serve the game ("es", "en-US", ...): the setting, or the host locale for LANG_AUTO
 const char *settings_language(void);
 // That code's name for the menu ("Spanish")

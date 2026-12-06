@@ -19,8 +19,8 @@ bool opt_slider(const char *label, float *v, float lo, float hi, float step, flo
 // (if given) is shown for lo instead (e.g. "Any")
 bool opt_int(const char *label, int *v, int lo, int hi, int step, int def, const char *fmt, const char *desc,
              const char *lo_name = NULL);
-// an action: true when activated
-bool opt_button(const char *label, const char *desc);
+// an action: true when activated (value: shown on the right, as a setting's - "In use")
+bool opt_button(const char *label, const char *desc, const char *value = "");
 // one of a set of choices (a ring on the right, filled when selected); true when chosen
 bool opt_radio(const char *label, bool selected, const char *desc);
 // an action / item row with a value on the right (upper: the label in capitals, as option rows; false: as written,
