@@ -5598,11 +5598,15 @@ static bool pause_stretched(void) {
 // their text at -927, which also wait past the left side to slide in) and those in its bottom corners (below y -290,
 // tx past +-480: the D-pad menu's Party, Gear, Badges, Journal at -672 .. -792). The bar across the top (HP, FP, Star
 // Power, Star Points, coins: y 400 .. 549) stays whole in the middle. -1 / 1: to the left / right; 0: stays.
+// A piece low on the screen (its bottom below y -290) that reaches the 16:9 screen's side goes with that side too: the
+// scroll with an area's name on its first arrival (Rogueport: x 60 .. 960 by y -510 .. -210, at tx 510) stayed put
+// while its text (tx 522, wholly below -290) went out to the side - "Rogueport" hung off the scroll's end at 21:9
+// (user's clip, 2026-12-05).
 static int ui_piece_side(const float e[4], float tx) {
     if (e[2] >= 400) return 0;
-    bool bottom = e[3] <= -290;
-    if (tx <= -860 || (bottom && tx <= -480)) return -1;
-    if (tx >= 860 || (bottom && tx >= 480)) return 1;
+    bool bottom = e[3] <= -290, low = e[2] <= -290;
+    if (tx <= -860 || (bottom && tx <= -480) || (low && e[0] <= -955)) return -1;
+    if (tx >= 860 || (bottom && tx >= 480) || (low && e[1] >= 955)) return 1;
     return 0;
 }
 static bool ui_parked;   // (ui_boxed: this draw, in a widened UI, lies wholly past the 16:9 screen's side: not drawn)
