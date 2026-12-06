@@ -4920,10 +4920,7 @@ static void texture_info_elem(int stage, const ShaderTexture *st_, uint32_t elem
         static int keep = -1;
         if (keep < 0) keep = getenv("LARECOMP_KEEP_LOD_BIAS") != NULL;
         if (!keep && st_->lod_uses == 2 && sd->lod_bias != 0.0f) {
-            NvnSamplerDesc d = *sd;
-            d.lod_bias = 0.0f;
-            d.backend = NULL;  // (its own sampler: vk_sampler keeps one per settings)
-            smp = vk_sampler(&d);
+            smp = vk_sampler_no_bias(sd);  // (kept beside the one with the bias: textures.c)
         } else {
             smp = vk_sampler(sd);
         }
@@ -5425,7 +5422,9 @@ static void dispatch_compute(uint32_t gx, uint32_t gy, uint32_t gz) {
         if (skip == ~0ull) { const char *e = getenv("LARECOMP_SKIP_CS"); skip = e ? (!strcmp(e, "all") ? 1 : strtoull(e, NULL, 16)) : 0; }
         if (skip && (skip == 1 || st.program->stages[5].code_addr == skip)) SKIP(SKIP_LIST);
     }
-    if (cp->si->uses_gmem && getenv("LARECOMP_LOG_CS_SBUF")) {  // (debug) the storage buffers bound to gmem dispatches
+    static int log_cs_sbuf = -1;
+    if (log_cs_sbuf < 0) log_cs_sbuf = getenv("LARECOMP_LOG_CS_SBUF") != NULL;
+    if (cp->si->uses_gmem && log_cs_sbuf) {  // (debug) the storage buffers bound to gmem dispatches
         static uint64_t seen_cs[16];
         static int seen_n[16];
         int k = 0;
@@ -8370,7 +8369,9 @@ static void exec_list(uint64_t handle, int depth) {
         case CMD_CLEAR_COLOR: {
             snap_reason = "clear-color"; snapshots_invalidate(NULL);
             int index = (int)r->x[0];
-            if (getenv("LARECOMP_LOG_CLEARS") && index < st.rt.ncolor && st.rt.color[index])
+            static int log_clears = -1;
+            if (log_clears < 0) log_clears = getenv("LARECOMP_LOG_CLEARS") != NULL;
+            if (log_clears && index < st.rt.ncolor && st.rt.color[index])
                 LOG("[cclear] frame %llu idx %d @%llx %ux%u f%#x target %u mask %#x: %g %g %g %g\n",
                     (unsigned long long)renderer_present_count(), index, (unsigned long long)st.rt.color[index]->addr,
                     st.rt.color[index]->width, st.rt.color[index]->height, st.rt.color[index]->format, st.rt.color[index]->target,

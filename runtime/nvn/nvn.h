@@ -57,6 +57,8 @@ typedef struct {
     float border[4];
     void *backend;
     uint32_t backend_gen;  // (Vulkan: the texture filtering setting backend was made for - vk_sampler)
+    void *backend_lod;     // (... the same without its LOD bias, for levels a shader gives: vk_sampler_no_bias)
+    uint32_t backend_lod_gen;
 } NvnSamplerDesc;
 
 typedef struct {

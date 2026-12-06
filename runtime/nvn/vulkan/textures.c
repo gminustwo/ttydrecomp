@@ -105,7 +105,11 @@ static VkFmt fmt_of(uint32_t f) {
     case 0x4A: return (VkFmt){VK_FORMAT_BC4_SNORM_BLOCK};
     case 0x4B: return (VkFmt){VK_FORMAT_BC5_UNORM_BLOCK};
     // 0x4C = signed RGTC2; LARECOMP_BC5_UNORM=1 decodes it unsigned
-    case 0x4C: return (VkFmt){getenv("LARECOMP_BC5_UNORM") ? VK_FORMAT_BC5_UNORM_BLOCK : VK_FORMAT_BC5_SNORM_BLOCK};
+    case 0x4C: {  // ((test) LARECOMP_BC5_UNORM: read once - formats are looked up at each bind)
+        static int unorm = -1;
+        if (unorm < 0) unorm = getenv("LARECOMP_BC5_UNORM") != NULL;
+        return (VkFmt){unorm ? VK_FORMAT_BC5_UNORM_BLOCK : VK_FORMAT_BC5_SNORM_BLOCK};
+    }
     case 0x4D: return (VkFmt){VK_FORMAT_BC7_UNORM_BLOCK};
     case 0x4E: return (VkFmt){VK_FORMAT_BC7_SRGB_BLOCK};
     case 0x4F: return (VkFmt){VK_FORMAT_BC6H_SFLOAT_BLOCK};
@@ -1772,7 +1776,9 @@ VkSampler vk_sampler(NvnSamplerDesc *d) {
         if (si.maxAnisotropy > lim) si.maxAnisotropy = lim;
         if (si.maxAnisotropy <= 1) si.anisotropyEnable = VK_FALSE;
     }
-    if (getenv("LARECOMP_LOG_SAMPLERS"))
+    static int log_samplers = -1, no_shadow = -1;
+    if (log_samplers < 0) log_samplers = getenv("LARECOMP_LOG_SAMPLERS") != NULL, no_shadow = getenv("LARECOMP_NO_SHADOW") != NULL;
+    if (log_samplers)
         LOG("[sampler] min %u mag %u lod %g..%g bias %g aniso %g -> %g wrap %u %u compare %u\n", mf, d->mag_filter,
             d->lod_min, d->lod_max, d->lod_bias, d->max_aniso, si.anisotropyEnable ? si.maxAnisotropy : 1, d->wrap[0],
             d->wrap[1], d->compare_mode);
@@ -1784,7 +1790,7 @@ VkSampler vk_sampler(NvnSamplerDesc *d) {
     if (stest && mf > 1) { si.minLod = 0; si.maxLod = VK_LOD_CLAMP_NONE; si.anisotropyEnable = VK_TRUE; si.maxAnisotropy = 16; }
     if (d->compare_mode) {
         si.compareEnable = VK_TRUE;
-        si.compareOp = getenv("LARECOMP_NO_SHADOW") ? VK_COMPARE_OP_ALWAYS : compare_op(d->compare_func);
+        si.compareOp = no_shadow ? VK_COMPARE_OP_ALWAYS : compare_op(d->compare_func);
     }
     VkSamplerCustomBorderColorCreateInfoEXT cb = {.sType = VK_STRUCTURE_TYPE_SAMPLER_CUSTOM_BORDER_COLOR_CREATE_INFO_EXT};
     if (border) {
@@ -1801,6 +1807,19 @@ VkSampler vk_sampler(NvnSamplerDesc *d) {
     VkSampler s = sampler_shared(&si, d->border);
     d->backend = (void *)s;
     d->backend_gen = gen;
+    return s;
+}
+
+// The same sampler without its LOD bias (runtime/nvn/vulkan/exec.c texture_info_elem: a slot a shader samples only at
+// levels it gives), kept beside it. Until 2026-12-05 a copy of the description was made for it at each bind, without
+// a sampler of its own: every bind went through the whole of vk_sampler - with Fl4sh's Level of Detail mod on (its
+// -15 bias on the game's samplers) about 5% of the graphics thread's time, most of it in getenv.
+VkSampler vk_sampler_no_bias(NvnSamplerDesc *d) {
+    NvnSamplerDesc t = *d;
+    t.lod_bias = 0.0f;
+    t.backend = d->backend_lod, t.backend_gen = d->backend_lod_gen;
+    VkSampler s = vk_sampler(&t);
+    d->backend_lod = t.backend, d->backend_lod_gen = t.backend_gen;
     return s;
 }
 
