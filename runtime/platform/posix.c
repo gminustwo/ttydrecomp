@@ -25,18 +25,22 @@
 // The session log (runtime/log.c): user/logs/ttydrecomp_<date>_<time>.log in the data folder, the newest 10 kept,
 // whether TTYDRecomp was started from a desktop, Steam or a terminal (which still gets every line). The folder is
 // chosen as runtime/paths.c does (rt_paths_init runs later): LARECOMP_DATA_ROOT, the program's own folder in dev mode
-// (the starting folder has extracted/), else data_dir. (Until 2026-11-29: ttydrecomp.log there, written only without
+// (the starting folder has extracted/; in an AppImage, that starting folder), else data_dir. (Until 2026-11-29: ttydrecomp.log there, written only without
 // a terminal, and ttydrecomp.previous.log the run before - both join the others at the first start.)
 const char *plat_log_path(void) { return log_path(); }
+// An AppImage's program is in its read-only mount, so there the starting folder with extracted/ is the data folder
+// itself (as runtime/paths.c takes it): the folder the Steam shortcut starts it in. Until 2026-12-05 its log went to
+// user/logs in the mount - nothing written, and no log on the user's Steam Deck.
 
 void posix_log_to_file(const char *data_dir) {
     if (prime_headless) return;  // keep the setup progress pipe on every POSIX host
     char dir[1000], exe[900];
-    const char *env = getenv("LARECOMP_DATA_ROOT");
+    const char *env = getenv("LARECOMP_DATA_ROOT"), *ai = getenv("APPIMAGE");
     struct stat st;
+    bool here = stat("extracted", &st) == 0 && S_ISDIR(st.st_mode);
     if (env && *env) snprintf(dir, sizeof dir, "%s/user/logs", env);
-    else if (stat("extracted", &st) == 0 && S_ISDIR(st.st_mode) && plat_exe_path(exe, sizeof exe) && strrchr(exe, '/') &&
-             !strstr(exe, ".app/")) {
+    else if (here && ai && *ai == '/' && getcwd(exe, sizeof exe)) snprintf(dir, sizeof dir, "%s/user/logs", exe);
+    else if (here && plat_exe_path(exe, sizeof exe) && strrchr(exe, '/') && !strstr(exe, ".app/")) {
         *strrchr(exe, '/') = 0;
         snprintf(dir, sizeof dir, "%s/user/logs", exe);
     } else if (data_dir && *data_dir) snprintf(dir, sizeof dir, "%s/user/logs", data_dir);

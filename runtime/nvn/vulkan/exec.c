@@ -185,6 +185,8 @@ static uint64_t stat_pace_over;
 void vk_pace_frame(void) {
     static __thread bool perf_core;  // (the game's graphics thread, our command translation in it: platform.h)
     if (!perf_core) perf_core = true, plat_thread_perf_core(PLAT_PERF_RENDER);
+    extern uint64_t renderer_present_count(void);
+    plat_sample_frame(renderer_present_count());  // ((test) LARECOMP_SAMPLE: runtime/sampleprof.c)
     static int on = -1;
     if (on < 0) { const char *e = getenv("LARECOMP_PACE"); on = !e || atoi(e) != 0; }
     static uint64_t last, last_wait;
@@ -1057,6 +1059,7 @@ static struct {
     uint32_t stencil_ref[2], stencil_mask[2], stencil_vmask[2];
     bool prim_restart;
     bool raster_discard;  // nvnCommandBufferSetRasterizerDiscard
+    bool depth_clamp;     // nvnCommandBufferSetDepthClamp
     uint32_t restart_index;
     uint64_t copy_row_stride, copy_image_stride;
 } st;
@@ -2654,7 +2657,8 @@ typedef struct {
     uint32_t attr_mask;
     uint32_t stride[17], divisor[17], used_streams;
     uint8_t blend[8][8];
-    uint8_t blend_on, a2c, topo_class, poly_fill;
+    uint8_t blend_on, a2c, topo_class, poly_fill;  // (poly_fill: bit 0 filled, bit 1 depth clamped - one byte, so
+                                                   // the shader record's pipelines without clamping keep their keys)
     uint32_t write_mask[8];
 } PipeKey;
 
@@ -2729,7 +2733,8 @@ static void build_pipeline(void *arg) {
                                                  .topology = topo_class_base(k->topo_class)};
     VkPipelineViewportStateCreateInfo vs = {.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO, .viewportCount = 1, .scissorCount = 1};
     VkPipelineRasterizationStateCreateInfo rs = {.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
-                                                 .polygonMode = k->poly_fill ? VK_POLYGON_MODE_FILL : VK_POLYGON_MODE_LINE, .lineWidth = 1};
+                                                 .polygonMode = k->poly_fill & 1 ? VK_POLYGON_MODE_FILL : VK_POLYGON_MODE_LINE, .lineWidth = 1,
+                                                 .depthClampEnable = k->poly_fill & 2 ? VK_TRUE : VK_FALSE};
     VkPipelineMultisampleStateCreateInfo ms = {.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
                                                .rasterizationSamples = (VkSampleCountFlagBits)k->samples, .alphaToCoverageEnable = k->a2c};
     VkPipelineDepthStencilStateCreateInfo ds = {.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
@@ -4298,9 +4303,18 @@ static VkDescriptorBufferInfo gfast_info(void) {
     return (VkDescriptorBufferInfo){gfast_buf, 0, GFAST_SIZE};
 }
 
+// Not on a GPU that shares the CPU's memory (VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU: the Steam Deck's): the heap is
+// already as near to it as a copy would be, and the copies in and back were all cost - TTYD's tiled-lighting dispatch
+// (100x57 tiles, its lights read from a heap buffer) took 1.8 ms on the Deck with them and 1.0 ms without; uncapped,
+// Rogueport Sublevel Three at the user's settings went from 62.9 to 66.2 fps (2026-12-05).
 static void gfast_prepare(VkCommandBuffer cb) {
     static int on = -1;
-    if (on < 0) { const char *e = getenv("LARECOMP_VK_GMEM_FAST"); on = !e || atoi(e) != 0; }
+    if (on < 0) {
+        const char *e = getenv("LARECOMP_VK_GMEM_FAST");
+        on = e ? atoi(e) != 0 : g_vk.props.deviceType != VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
+        LOG("[vk] compute storage buffers %s\n", on ? "copied to device memory around each dispatch (gfast)"
+                                                    : "read in place (a GPU sharing the CPU's memory: no copies)");
+    }
     memset(gmap_tab, 0, sizeof gmap_tab);
     gfast_n = 0;
     gmem_info();  // (the heap import, made on first use)
@@ -4911,10 +4925,7 @@ static void texture_info_elem(int stage, const ShaderTexture *st_, uint32_t elem
         static int keep = -1;
         if (keep < 0) keep = getenv("LARECOMP_KEEP_LOD_BIAS") != NULL;
         if (!keep && st_->lod_uses == 2 && sd->lod_bias != 0.0f) {
-            NvnSamplerDesc d = *sd;
-            d.lod_bias = 0.0f;
-            d.backend = NULL;  // (its own sampler: vk_sampler keeps one per settings)
-            smp = vk_sampler(&d);
+            smp = vk_sampler_no_bias(sd);  // (kept beside the one with the bias: textures.c)
         } else {
             smp = vk_sampler(sd);
         }
@@ -5416,7 +5427,9 @@ static void dispatch_compute(uint32_t gx, uint32_t gy, uint32_t gz) {
         if (skip == ~0ull) { const char *e = getenv("LARECOMP_SKIP_CS"); skip = e ? (!strcmp(e, "all") ? 1 : strtoull(e, NULL, 16)) : 0; }
         if (skip && (skip == 1 || st.program->stages[5].code_addr == skip)) SKIP(SKIP_LIST);
     }
-    if (cp->si->uses_gmem && getenv("LARECOMP_LOG_CS_SBUF")) {  // (debug) the storage buffers bound to gmem dispatches
+    static int log_cs_sbuf = -1;
+    if (log_cs_sbuf < 0) log_cs_sbuf = getenv("LARECOMP_LOG_CS_SBUF") != NULL;
+    if (cp->si->uses_gmem && log_cs_sbuf) {  // (debug) the storage buffers bound to gmem dispatches
         static uint64_t seen_cs[16];
         static int seen_n[16];
         int k = 0;
@@ -5596,13 +5609,15 @@ static bool ui_parked;   // (ui_boxed: this draw, in a widened UI, lies wholly p
 static bool ui_wide_cam; // (ui_boxed: this draw goes through a UI camera widened for the window: its scissor moves too)
 static bool ui_tall_cam; // (ui_boxed: ... made taller for a taller window: its scissor moves too)
 static bool ui_vstretch; // (ui_boxed: this draw, in a taller window, stretched up and down to the window's: draw_)
+static float ui_bar_rest; // (ui_boxed: this draw, a cutscene bar in a taller window: where its inner edge rests, UI units)
+static float ui_bar_s;    // (... and how much it's stretched from there, its outer edge to the window's: draw_; 0 none)
 extern double game_ui_tall(void);  // runtime/hle/game.c
 extern double game_ui_widened(void);  // runtime/hle/game.c
 static bool ui_boxed(Prog *pr, CmdRec *r, bool indexed) {
     // (each draw's own: a HUD piece's shift carried over to the depth-only draws after it - the stage curtain's, as a
     // file starts, 640 pixels to the left of its color: only a sliver of it showed - user's clip, 2026-12-03)
     ui_stretch = ui_parked = ui_vstretch = false;
-    ui_shift = 0;
+    ui_shift = ui_bar_s = 0;
     ui_wide_cam = game_ui_widened() > 1.005 && pass_sx > pass_sy * 1.01f && st.rt.ncolor && ui_camera(pr);
     ui_tall_cam = game_ui_tall() > 1.005 && pass_sy > pass_sx * 1.01f && st.rt.ncolor && ui_camera(pr);
     if (g_debug_frame && r->x[2] <= 4096) {  // (where a 2D draw's vertices land, in the game's screen units)
@@ -5636,14 +5651,30 @@ static bool ui_boxed(Prog *pr, CmdRec *r, bool indexed) {
     // proportions in the middle. Nothing boxed: the game's other 2D (fades) is stretched with the picture. Quads over
     // the whole screen through the UI camera (menus' dimming, black backdrops) are stretched up and down to the
     // window's top and bottom, and so are menus over the dimmed game with "Pause screen" Stretched.
+    // The black bars of a cutscene (the game's "cinema": CinemaIn / CinemaOut) are quads across the 16:9 screen, 100
+    // units tall, resting at its top and bottom edges (y 440 .. 540 and -540 .. -440) and sliding out past them to
+    // +-650. They stayed there: the scene showed above the top one and below the bottom one, 60 units of it each (user's
+    // Steam Deck clip, 2026-12-04). A band like that - the 16:9 screen's whole width, up to 300 units tall, its outer
+    // edge at that screen's top or bottom or past it - is stretched from where its inner edge rests (540 less its
+    // height) to the window's edge (ui_bar_s: draw_), so resting it covers all of the window past the cutscene's
+    // picture, and sliding it covers as much of its share as on the 16:9 screen.
     if (pass_sy > pass_sx * 1.01f) {
         if (ui_tall_cam) {
+            float e[4];
             if (r->x[2] <= 6 && ui_quad_covers_screen(pr, r, indexed)) {
                 ui_vstretch = true;
                 ui_menu_frame = renderer_present_count();
                 if (g_debug_frame) LOG("[draw]   tall: a quad over the whole 16:9 screen: stretched\n");
             } else if (renderer_present_count() - ui_menu_frame <= 1 && pause_stretched()) {
                 ui_vstretch = true;
+            } else if (r->x[2] <= 6 && ui_draw_extent(pr, r, indexed, e) && fabsf(e[0] + 960) < 3 && fabsf(e[1] - 960) < 3 &&
+                       e[3] - e[2] >= 1 && e[3] - e[2] <= 300 && (e[3] >= 538 || e[2] <= -538)) {
+                float h = e[3] - e[2], t = (float)game_ui_tall();
+                ui_bar_rest = (e[3] >= 538 ? 1 : -1) * (540 - h);
+                ui_bar_s = (540 * t - (540 - h)) / h;
+                if (g_debug_frame)
+                    LOG("[draw]   tall: a band at the 16:9 screen's %s (y %.0f .. %.0f): stretched by %.3f from %.0f\n",
+                        e[3] >= 538 ? "top" : "bottom", e[2], e[3], (double)ui_bar_s, (double)ui_bar_rest);
             }
         }
         return false;
@@ -6685,7 +6716,9 @@ static void draw_(CmdRec *r, bool indexed) {
     }
     k.a2c = st.ms[0xC] != 0;
     k.topo_class = cls;
-    k.poly_fill = st.poly[2] != 1;
+    // (depth clamping, nvnCommandBufferSetDepthClamp: depth past the near and far planes clamped, not clipped - the
+    // game turns it on for a few draws: OrigamiKingRecomp counted 14 of its 728 pipelines)
+    k.poly_fill = (st.poly[2] != 1) | (st.depth_clamp && g_vk.depth_clamp ? 2 : 0);
     uint64_t ph = hash_words(0xcbf29ce484222325ull, &k, sizeof k);
     if (!g_vk.eds) ph = hash_words(ph, &dk, sizeof dk);
     if (!ph) ph = 1;
@@ -6792,6 +6825,17 @@ static void draw_(CmdRec *r, bool indexed) {
         vp_sy *= t;
         vp_oy = (vp_oy - ph * 0.5f) * t + ph * 0.5f;
         if (g_debug_frame) LOG("[draw]   tall: stretched up and down by %.3f\n", (double)t);
+    }
+    if (!boxed && ui_bar_s > 0) {  // (ui_boxed: a cutscene bar in a taller window, stretched from where its inner edge
+        // rests - that place in the pass: the UI camera's y row (cbuf 5 row 18) through this viewport, NDC +1 at its y
+        // as set_viewport has it, the shaders' y negated with a lower-left window origin: vkey.flip_y)
+        const float *m = (const float *)(uintptr_t)st.ubuf[0][2].addr + 17 * 4;
+        float vy = vp[1] * vp_sy + vp_oy, vh = vp[3] * vp_sy;
+        float ndc = (m[5] * ui_bar_rest + m[7]) * (vkey.flip_y ? -1 : 1);
+        float at = vy + vh * (1 - ndc) * 0.5f;
+        vp_sy *= ui_bar_s;
+        vp_oy = (vp_oy - at) * ui_bar_s + at;
+        if (g_debug_frame) LOG("[draw]   tall: a bar stretched by %.3f about pass y %.1f\n", (double)ui_bar_s, (double)at);
     }
     if (boxed) {  // (ui_boxed, after begin_pass)
         int pw, ph;
@@ -8328,11 +8372,20 @@ static void exec_list(uint64_t handle, int depth) {
         }
         case CMD_SET_PRIMITIVE_RESTART: st.prim_restart = r->x[0] != 0; st.restart_index = (uint32_t)r->x[1]; break;
         case CMD_SET_RASTERIZER_DISCARD: st.raster_discard = r->x[0] != 0; break;
+        case CMD_SET_DEPTH_CLAMP: {
+            st.depth_clamp = r->x[0] != 0;
+            static int told;
+            if (st.depth_clamp && !told++) LOG("[nvn] depth clamping turned on (the device %s)\n",
+                                               g_vk.depth_clamp ? "clamps" : "can't clamp: clipped as before");
+            break;
+        }
         case CMD_SET_COPY_STRIDES: st.copy_row_stride = r->x[0]; st.copy_image_stride = r->x[1]; break;
         case CMD_CLEAR_COLOR: {
             snap_reason = "clear-color"; snapshots_invalidate(NULL);
             int index = (int)r->x[0];
-            if (getenv("LARECOMP_LOG_CLEARS") && index < st.rt.ncolor && st.rt.color[index])
+            static int log_clears = -1;
+            if (log_clears < 0) log_clears = getenv("LARECOMP_LOG_CLEARS") != NULL;
+            if (log_clears && index < st.rt.ncolor && st.rt.color[index])
                 LOG("[cclear] frame %llu idx %d @%llx %ux%u f%#x target %u mask %#x: %g %g %g %g\n",
                     (unsigned long long)renderer_present_count(), index, (unsigned long long)st.rt.color[index]->addr,
                     st.rt.color[index]->width, st.rt.color[index]->height, st.rt.color[index]->format, st.rt.color[index]->target,
