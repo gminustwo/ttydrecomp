@@ -88,6 +88,10 @@ bool plat_replace_file(const char *from, const char *to);  // rename over an exi
 // Name of the host function containing pc (guest functions are f_<addr>), NULL if unknown.
 const char *plat_symbol(uint64_t pc, uint64_t *offset);
 void plat_print_backtrace(void);
+// (test) LARECOMP_SAMPLE=<from>:<to>: where the calling thread - the game's graphics thread, each presented frame
+// (runtime/nvn/vulkan/exec.c vk_pace_frame) - spends its busy time between those frames, sampled every millisecond
+// of it, written as counts by function to build/samples.txt (LARECOMP_SAMPLE_OUT): runtime/sampleprof.c
+void plat_sample_frame(uint64_t frame);
 void plat_fatal_notice(void);  // a fatal error is about to end the process: tell the user (Windows release: message box)
 void plat_crash_handler_install(void);  // per thread where the OS needs it (alternate signal stack)
 // Called by the crash handler (runtime/dispatch.c): true = fault handled (watchpoint), resume.
