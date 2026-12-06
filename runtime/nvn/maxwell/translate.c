@@ -1004,11 +1004,19 @@ static bool writes_reg(uint64_t w, int r) {
     if ((top & 0xfff0) == 0x5b60 || (top & 0xfff0) == 0x4b60 || (top & 0xfef0) == 0x3660 ||  // ISETP
         (top & 0xfff8) == 0x5090 || (top & 0xfff8) == 0xf0a8 || (top & 0xfff8) == 0xef98)    // PSETP, BAR, MEMBAR
         return false;
+    // DEPBAR, SYNC, NOP: no destination - their low byte is no register (a DEPBAR's 0 read as "writes r0" ended the
+    // trace of TTYD's lighting shaders' table index, c[6][0x1c] in r0: 240 of them didn't translate)
+    if ((top & 0xfff8) == 0xf0f0 || (top & 0xfff8) == 0xf0f8 || (top & 0xfff8) == 0x50b0) return false;
     // texture ops may write up to four registers (the short forms a second pair from bits 28-35): counted as writes,
     // so a handle passing near one isn't traced through it
     if ((top >> 12) == 0xc || (top >> 12) == 0xd) {
         int d1 = (int)bits(w, 28, 8);
-        return (r >= d && r < d + 4) || (r >= d1 && r < d1 + 2);
+        // the short forms (TEXS, TLDS, TLD4S) write two pairs at most, d and d1 (RZ: none); the long ones up to four
+        // from d. (TEXS r8 counted as writing r8-r11 hid the LDG that gave r10 a lighting shader's handle - TTYD's
+        // Glitz Pit arena.)
+        if ((top & 0xf600) == 0xd000 || (top & 0xfe00) == 0xda00 || (top & 0xff40) == 0xdf00)
+            return (d != RZ && r >= d && r < d + 2) || (d1 != RZ && r >= d1 && r < d1 + 2);
+        return r >= d && r < d + 4;
     }
     int n = 1;  // loads of 64 / 128 bits: two / four registers (LDG, LDL / LDS, LDC by their size; ALD by its count)
     if ((top & 0xfff8) == 0xeed0 || (top & 0xfff0) == 0xef40 || (top & 0xfff8) == 0xef90) {

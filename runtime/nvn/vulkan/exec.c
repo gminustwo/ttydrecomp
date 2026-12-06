@@ -6498,6 +6498,38 @@ static void draw_(CmdRec *r, bool indexed) {
                 break;
             }
     }
+    {   // (test) LARECOMP_WATCH_CB=<fs hex>:<v|f><cbuf>.<word>,...: those constant buffer words of that fragment
+        // shader's first draw each frame, as floats ("[cbwatch]" lines: which per-frame values move, and by how much)
+        static const char *spec = (const char *)1;
+        static uint64_t want, last_frame = ~0ull;
+        if (spec == (const char *)1) {
+            spec = getenv("LARECOMP_WATCH_CB");
+            if (spec) want = strtoull(spec, NULL, 16);
+        }
+        extern uint64_t vk_frame_counter(void);
+        if (spec && st.program->stages[1].code_addr == want && vk_frame_counter() != last_frame) {
+            last_frame = vk_frame_counter();
+            char line[512];
+            int n = snprintf(line, sizeof line, "[cbwatch] frame %llu", (unsigned long long)last_frame);
+            for (const char *p = strchr(spec, ':'); p && *++p && n < (int)sizeof line - 40;) {
+                int stage = *p == 'v' ? 0 : 1, c = 0, w = 0;
+                if (*p == 's' && sscanf(p + 1, "%d.%d", &c, &w) == 2 && c >= 0 && c < 4 && st.vbuf[c].addr &&
+                    (uint64_t)w * 4 + 4 <= st.vbuf[c].size)  // (s<stream>.<word>: a vertex stream's word)
+                    n += snprintf(line + n, sizeof line - n, " s%d.%d %08x", c, w,
+                                  ((const uint32_t *)(uintptr_t)st.vbuf[c].addr)[w]);
+                else if (*p != 's' && sscanf(p + 1, "%d.%d", &c, &w) == 2 && c >= 3 && c < 18 && st.ubuf[stage][c - 3].addr &&
+                    (uint64_t)w * 4 + 4 <= st.ubuf[stage][c - 3].size)
+                    n += snprintf(line + n, sizeof line - n, " %c%d.%d %.6g", *p, c, w,
+                                  ((const float *)(uintptr_t)st.ubuf[stage][c - 3].addr)[w]);
+                p = strchr(p, ',');
+            }
+            for (int i = 0; i < pr->fi->ntex && i < 4 && n < (int)sizeof line - 40; i++) {  // (the textures it reads)
+                NvnTexture *t = shader_texture_object(1, &pr->fi->tex[i]);
+                n += snprintf(line + n, sizeof line - n, " t%d %llx", i, t ? (unsigned long long)t->addr : 0ull);
+            }
+            LOG("%s\n", line);
+        }
+    }
     if (ct_on()) ct_draw(pr, "draw");
     alias_draw_check();
     resolve_feedback(pr);
@@ -7200,7 +7232,7 @@ static void debug_draw(Prog *pr, CmdRec *r, bool indexed) {
             if (!((pr->vi->cbuf_mask >> c) & 1) || !st.ubuf[0][c - 3].addr) continue;
             const uint32_t *u = (const uint32_t *)(uintptr_t)st.ubuf[0][c - 3].addr;
             LOG("[draw]   vcb%d %llx size %u:", c, (unsigned long long)st.ubuf[0][c - 3].addr, (unsigned)st.ubuf[0][c - 3].size);
-            for (int k = 0; k < 32 && k * 4 < (int)st.ubuf[0][c - 3].size; k++) LOG(" %#x", u[k]);
+            for (int k = 0; k < 64 && k * 4 < (int)st.ubuf[0][c - 3].size; k++) LOG(" %#x", u[k]);
             LOG("\n");
         }
         for (int c = 3; c < 18; c++) {
