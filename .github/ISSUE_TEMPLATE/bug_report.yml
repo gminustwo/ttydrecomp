@@ -26,6 +26,7 @@ body:
         - Windows (the release zip)
         - Steam Deck (the AppImage)
         - Linux desktop, x86_64 (the AppImage)
+        - macOS, Apple Silicon (the dmg)
         - Built from source
     validations:
       required: true
@@ -57,6 +58,7 @@ body:
         **A bug report needs the log of the play session where the problem happened.** Every start of TTYDRecomp writes a new log, named by the date and time it started (`ttydrecomp_2026-12-04_18-36-22.log`), and keeps the newest 10. If you started TTYDRecomp again after the problem, the newest log is from that later start: pick the one from the session where it happened, by its date and time. Drag it into this box.
         - **Windows**: the `user\logs` folder next to `ttydrecomp.exe`
         - **Steam Deck / Linux**: the `user/logs` folder next to the AppImage (or `~/.local/share/ttydrecomp/user/logs` if the AppImage's folder can't be written)
+        - **macOS**: `~/Library/Application Support/io.github.ttydrecomp/user/logs`
         - **Built from source**: `user/logs` next to the program (`build/user/logs`)
 
         It lists your build, your PC, your settings, where you were in the game, the frame rate, and what the game was doing in a freeze or a crash. Your home folder is written as `~` (`%USERPROFILE%` on Windows).

@@ -1,0 +1,207 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "TTYDRecomp",
+  "repo": "gminustwo/ttydrecomp",
+  "inputs": [
+    {
+      "id": "base",
+      "label": "Paper Mario: The Thousand-Year Door v1.0.1 (with its update): its .nup package, or the extracted exefs + romfs",
+      "role": "game",
+      "formats": [{ "type": "file", "extensions": ["nup"] }, { "type": "folder" }],
+      "check": { "nup_build_id": "0effe4af1dec3a79" }
+    }
+  ],
+  "prepare": {
+    "program": ["ttydrecomp.exe", "TTYDRecomp.AppImage"],
+    "args": ["--prepare", "--game={input:base}", "--done={data}/ttydrecomp.prepared"],
+    "label": "Preparing Paper Mario: The Thousand-Year Door",
+    "done": ["{data}/ttydrecomp.prepared"]
+  },
+  "start": {
+    "program": ["ttydrecomp.exe", "TTYDRecomp.AppImage"],
+    "args": ["--play", "--done={data}/ttydrecomp.prepared"]
+  },
+  "config": [
+    {
+      "id": "main",
+      "format": "ini",
+      "file": [
+        { "path": "{install}/user/ttydrecomp.ini", "if": "{install}/ttydrecomp.exe" },
+        { "path": "{local}/ttydrecomp/user/ttydrecomp.ini" }
+      ]
+    }
+  ],
+  "settings": [
+    {
+      "id": "fullscreen",
+      "label": "Full screen",
+      "group": "Video",
+      "choices": [
+        {"label": "Off", "set": {"fullscreen": "0"}},
+        {"label": "On", "set": {"fullscreen": "1"}}
+      ],
+      "defaults": {"fullscreen": "0"}
+    },
+    {
+      "id": "game_fps",
+      "label": "Frame rate",
+      "group": "Video",
+      "choices": [
+        {"label": "30 fps (original)", "set": {"game_fps": "30"}},
+        {"label": "60 fps", "set": {"game_fps": "60"}},
+        {"label": "90 fps", "set": {"game_fps": "90"}},
+        {"label": "120 fps", "set": {"game_fps": "120"}},
+        {"label": "144 fps", "set": {"game_fps": "144"}}
+      ],
+      "defaults": {"game_fps": "30"}
+    },
+    {
+      "id": "mod_res",
+      "label": "Game resolution",
+      "group": "Video",
+      "help": "The size the game itself draws at (Fl4sh's resolution mods, built in).",
+      "choices": [
+        {"label": "Switch (original)", "set": {"mod_res": "0"}},
+        {"label": "1280x720", "set": {"mod_res": "3"}},
+        {"label": "1920x1080", "set": {"mod_res": "1"}},
+        {"label": "2560x1440", "set": {"mod_res": "4"}},
+        {"label": "3440x1440", "set": {"mod_res": "5"}},
+        {"label": "3840x2160 (4K)", "set": {"mod_res": "2"}}
+      ],
+      "defaults": {"mod_res": "0"}
+    },
+    {
+      "id": "vsync",
+      "label": "V-Sync",
+      "group": "Video",
+      "choices": [
+        {"label": "Off", "set": {"vsync": "0"}},
+        {"label": "On", "set": {"vsync": "1"}}
+      ],
+      "defaults": {"vsync": "1"}
+    },
+    {
+      "id": "aspect",
+      "label": "Screen shape",
+      "group": "Video",
+      "choices": [
+        {"label": "Fill window", "set": {"aspect": "unlocked"}},
+        {"label": "Original (16:9)", "set": {"aspect": "original"}}
+      ],
+      "defaults": {"aspect": "unlocked"}
+    },
+    {
+      "id": "ui",
+      "label": "HUD and menus",
+      "group": "Video",
+      "help": "On a screen wider or taller than 16:9: the HUD in its own proportions with its corner pieces at the screen's edges, or stretched with the picture.",
+      "choices": [
+        {"label": "True proportions", "set": {"ui": "fitted"}},
+        {"label": "Stretched", "set": {"ui": "stretched"}}
+      ],
+      "defaults": {"ui": "fitted"}
+    },
+    {
+      "id": "preload_shaders",
+      "label": "Preload shaders",
+      "group": "Video",
+      "help": "Build shaders before playing when starting from TTYDRecomp's start screen.",
+      "choices": [
+        {"label": "Off", "set": {"preload_shaders": "0"}},
+        {"label": "On", "set": {"preload_shaders": "1"}}
+      ],
+      "defaults": {"preload_shaders": "1"}
+    },
+    {
+      "id": "show_fps",
+      "label": "Show FPS",
+      "group": "Video",
+      "choices": [
+        {"label": "Off", "set": {"show_fps": "0"}},
+        {"label": "On", "set": {"show_fps": "1"}}
+      ],
+      "defaults": {"show_fps": "0"}
+    },
+    {
+      "id": "fast_text",
+      "label": "Faster text",
+      "group": "Gameplay",
+      "help": "Fl4sh's Faster Text Speed: text prints faster and can be skipped.",
+      "choices": [
+        {"label": "Off", "set": {"fast_text": "0"}},
+        {"label": "On", "set": {"fast_text": "1"}}
+      ],
+      "defaults": {"fast_text": "0"}
+    },
+    {
+      "id": "easy_superguard",
+      "label": "Easy Superguard",
+      "group": "Gameplay",
+      "help": "Fl4sh's Easy Superguard: a guard (A) counts as a Superguard (B).",
+      "choices": [
+        {"label": "Off", "set": {"easy_superguard": "0"}},
+        {"label": "On", "set": {"easy_superguard": "1"}}
+      ],
+      "defaults": {"easy_superguard": "0"}
+    },
+    {
+      "id": "cheat_999",
+      "label": "999 of everything",
+      "group": "Cheats",
+      "advanced": true,
+      "help": "Coins, BP, Star Pieces and Pianta coins at 999, Star Points and Shine Sprites at 99, kept full while it's on.",
+      "choices": [
+        {"label": "Off", "set": {"cheat_999": "0"}},
+        {"label": "On", "set": {"cheat_999": "1"}}
+      ],
+      "defaults": {"cheat_999": "0"}
+    },
+    {
+      "id": "check_updates",
+      "label": "Check for TTYDRecomp updates",
+      "group": "Updates",
+      "help": "Applies to TTYDRecomp's own start screen; RecompLauncher manages its updates independently.",
+      "choices": [
+        {"label": "Off", "set": {"check_updates": "0"}},
+        {"label": "On", "set": {"check_updates": "1"}}
+      ],
+      "defaults": {"check_updates": "1"}
+    },
+    {
+      "id": "launch_preload",
+      "label": "Preload before launch",
+      "group": "Video",
+      "in": "args",
+      "help": "Show shader preparation before playing instead of loading alongside the game.",
+      "choices": [
+        {"label": "Off", "args": []},
+        {"label": "On", "args": ["--preload-shaders"]}
+      ]
+    }
+  ],
+  "groups": [
+    { "id": "Cheats", "advanced": true }
+  ],
+  "saves": ["{install}/user/save", "{local}/ttydrecomp/user/save"],
+  "folders": {
+    "saves": [
+      { "path": "{install}/user/save", "if": "{install}/ttydrecomp.exe" },
+      { "path": "{local}/ttydrecomp/user/save" }
+    ],
+    "logs": [
+      { "path": "{install}/user/logs", "if": "{install}/ttydrecomp.exe" },
+      { "path": "{local}/ttydrecomp/user/logs" }
+    ],
+    "data": [
+      { "path": "{install}", "if": "{install}/ttydrecomp.exe" },
+      { "path": "{local}/ttydrecomp" }
+    ]
+  },
+  "actions": [
+    { "id": "saves", "label": "Save folder", "open": "saves" },
+    { "id": "logs", "label": "Log folder", "help": "One log per play session, named by its date and time; the newest 10 are kept.", "open": "logs" },
+    { "id": "cache", "label": "Shader cache", "help": "Shaders and pipelines the game has built. Clearing it only helps if graphics look wrong after an update; they are built again on the next start.", "clear": "data/cache" }
+  ],
+  "looks": { "graphics": "vulkan" }
+}

@@ -6,8 +6,9 @@
 [![Ko-fi](https://img.shields.io/badge/Ko--fi-support-FF5E5B?logo=kofi&logoColor=white)](https://ko-fi.com/rengar12707)
 [![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-support-FFDD00?logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/rengar)
 
-**TTYDRecomp** runs *Paper Mario: The Thousand-Year Door* (Nintendo Switch, 2024) natively on Windows and Linux,
-including the Steam Deck. The game's code is statically recompiled; its graphics run on Vulkan.
+**TTYDRecomp** runs *Paper Mario: The Thousand-Year Door* (Nintendo Switch, 2024) natively on Windows, Linux
+(including the Steam Deck) and macOS on Apple Silicon. The game's code is statically recompiled; its graphics run on
+Vulkan.
 
 Bug reports and feature requests go on [Issues](https://github.com/gminustwo/ttydrecomp/issues).
 
@@ -24,8 +25,9 @@ Bug reports and feature requests go on [Issues](https://github.com/gminustwo/tty
 > log of the play session where the problem happened. Each start of TTYDRecomp writes a new log in `user/logs/`,
 > named by the date and time it started. [Reporting a problem](#reporting-a-problem) says where it is.
 
-TTYDRecomp is in its early days, and the work goes on. The downloads will be on
-[Releases](https://github.com/gminustwo/ttydrecomp/releases).
+TTYDRecomp is in its early days, and the work goes on. Download it from
+[Releases](https://github.com/gminustwo/ttydrecomp/releases/latest): `TTYDRecomp-<version>-windows.zip`,
+`TTYDRecomp-<version>-linux-x86_64.AppImage` or `TTYDRecomp-<version>-macOS.dmg`.
 
 ## Features
 
@@ -54,6 +56,7 @@ TTYDRecomp is in its early days, and the work goes on. The downloads will be on
 - **Windows:** Windows 10 or 11, 64-bit
 - **Linux:** a 64-bit x86 distribution with glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36, Arch, SteamOS on
   the Steam Deck, ...)
+- **macOS:** a Mac with Apple Silicon (M1 or newer) and macOS 15 or newer (the graphics run on MoltenVK, bundled)
 - A graphics card with a Vulkan driver (any current NVIDIA, AMD or Intel driver; on Linux, Mesa's RADV / ANV or
   NVIDIA's). A 64-bit x86 CPU with SSE4.2; AVX2 (2013 or newer) runs the game code faster
 - 8 GB of RAM (16 GB recommended), and about 6 GB of disk once set up (the game files and the recompiled game)
@@ -90,6 +93,21 @@ settings (`user/ttydrecomp.ini`) and logs (`user/logs/`).
 Everything it writes stays in the AppImage's folder, as on Windows (`extracted/` and `user/`); if that folder can't be
 written, `~/.local/share/ttydrecomp` instead. If the AppImage won't start with a FUSE error, install your
 distribution's `fuse3` package. More in [docs/linux.md](docs/linux.md).
+
+### macOS
+
+1. Download `TTYDRecomp-<version>-macOS.dmg` from [Releases](https://github.com/gminustwo/ttydrecomp/releases), open
+   it and drag `TTYDRecomp.app` onto Applications.
+2. The app is not notarized, so macOS marks the download and won't let it run its setup tools. Clear the mark once in
+   Terminal (again after each update):
+
+       xattr -dr com.apple.quarantine /Applications/TTYDRecomp.app
+
+3. Open it. The start screen works as on Windows: choose the folder that holds `exefs` and `romfs`, **Set up**, then
+   **Play**.
+
+The Mac keeps everything in `~/Library/Application Support/io.github.ttydrecomp` (game files, and saves, settings and
+logs in its `user/` folder). The macOS build is new for this game: more in [docs/macos.md](docs/macos.md).
 
 ### Updating
 
@@ -139,6 +157,7 @@ report one problem per issue. What to have at hand:
   - **Windows**: `user\logs` next to `ttydrecomp.exe`
   - **Linux and Steam Deck**: `user/logs` next to the AppImage (or `~/.local/share/ttydrecomp/user/logs` when the
     AppImage's folder can't be written)
+  - **macOS**: `~/Library/Application Support/io.github.ttydrecomp/user/logs`
   - **Built from source**: `user/logs` next to the program (`build/user/logs`)
 
   It notes your build, your PC and graphics card, your settings and what you change, where you are in the game, the
