@@ -528,13 +528,25 @@ static void write_settings(void *o) {
 
 // The settings in the log (bug reports: what the player had set): all of them once, as "key value" pairs, then each
 // change as it's saved ("[settings] changed: fov 55 -> 90"). Not the window's own bookkeeping (the Wii Remote's
-// calibrated middle, the one-time tip).
+// calibrated middle, the one-time tip), and not Metroid Prime's settings, which TTYD keeps in its file but has no rows
+// for and doesn't use: a reader would take them for TTYD's.
 static char g_logged[16384];  // the ini text last logged
+static bool key_in(const char *key, size_t klen, const char *const *list, size_t n) {
+    for (size_t i = 0; i < n; i++)
+        if (strlen(list[i]) == klen && !strncmp(key, list[i], klen)) return true;
+    return false;
+}
 static bool logged_key(const char *key, size_t klen) {
     static const char *const skip[] = {"wiimote_mid", "menu_tip_seen", "bind_keys"};
-    for (size_t i = 0; i < sizeof skip / sizeof *skip; i++)
-        if (strlen(skip[i]) == klen && !strncmp(key, skip[i], klen)) return false;
-    return true;
+    static const char *const prime[] = {
+        "fov", "weapon_fov", "skippable_cutscenes", "gyro", "crosshair", "discord_status", "achievements",
+        "completion_hidden", "mouse_aim", "mouse_sens", "mouse_invert", "mouse_flick_jump", "keyboard_only",
+        "key_turn_ease", "flick_stick", "legacy_sticks", "swap_map_sticks", "invert_map_x", "invert_map_y",
+        "hint_seconds", "hint_on_l3", "infinite_energy", "infinite_missiles", "infinite_power_bombs", "unlock_hard",
+        "wiimote", "wiimote_area", "wiimote_smooth", "gamecube_layout", "suit_colors", "suit_helmet", "suit_armor",
+        "suit_body"};
+    if (key_in(key, klen, skip, sizeof skip / sizeof *skip)) return false;
+    return PRIME_OPTIONS || !key_in(key, klen, prime, sizeof prime / sizeof *prime);
 }
 static void settings_text(char *buf, size_t cap) {
     Out o = {NULL, buf, 0, cap};
