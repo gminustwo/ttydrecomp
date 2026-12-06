@@ -1222,6 +1222,7 @@ void renderer_texture_mark_presented(NvnTexture *t);
 uint64_t renderer_present_count(void);
 void renderer_save_texture_tex(TexBackend *b, const char *path);
 static void save_texture(TexBackend *b, const char *path, bool raw, bool alpha);
+static void record_write(const void *rgba, uint32_t w, uint32_t h);  // (LARECOMP_RECORD)
 static void renderer_save_texture_alpha(TexBackend *b, const char *path);
 static float pass_sx = 1, pass_sy = 1;
 static float vp_sx = 1, vp_sy = 1, vp_ox = 0, vp_oy = 0;
@@ -8247,7 +8248,7 @@ static void save_texture(TexBackend *b, const char *path, bool raw, bool alpha) 
     if (!b || !b->image || (b->aspect & ~VK_IMAGE_ASPECT_COLOR_BIT)) return;
     extern const float *vk_shot_crop(void);
     float crop[4] = {0, 0, 1, 1};
-    if (!raw && strstr(path, "frame_")) memcpy(crop, vk_shot_crop(), sizeof crop);
+    if (!raw && (strstr(path, "frame_") || !strcmp(path, "record:"))) memcpy(crop, vk_shot_crop(), sizeof crop);
     uint32_t w = (uint32_t)(b->width * crop[2]), h = (uint32_t)(b->height * crop[3]);
     if (!w || !h) return;
     vk_end_pass();
@@ -8293,11 +8294,70 @@ static void save_texture(TexBackend *b, const char *path, bool raw, bool alpha) 
     VkBufferImageCopy c = {.bufferOffset = out.off, .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, .imageExtent = {w, h, 1}};
     vkCmdCopyImageToBuffer(cb, img, VK_IMAGE_LAYOUT_GENERAL, out.buf, 1, &c);
     renderer_flush();
-    vk_save_png(path, out.ptr, w, h);
+    if (!strcmp(path, "record:")) record_write(out.ptr, w, h);
+    else vk_save_png(path, out.ptr, w, h);
     vkDestroyImageView(g_vk.dev, tv, NULL);
     vmaDestroyImage(g_vk.vma, img, mem);
 }
 void renderer_save_texture_tex(TexBackend *b, const char *path) { save_texture(b, path, false, false); }
+
+// (test) LARECOMP_RECORD=<file.mp4>: the game's image each frame from LARECOMP_RECORD_FROM to LARECOMP_RECORD_TO
+// (frame numbers) as a video, raw frames piped into ffmpeg's hardware H.264 encoder (LARECOMP_RECORD_FFMPEG: which
+// ffmpeg; MSYS2's by default) at the game's frame rate. PNG shots of every frame take so long that the game, stepping
+// by the time each frame took, moves on in bigger steps: this keeps it at its pace. Windows only, no console window.
+#ifdef _WIN32
+#include <windows.h>
+static HANDLE rec_pipe, rec_proc;
+static uint32_t rec_w, rec_h;
+static void record_write(const void *rgba, uint32_t w, uint32_t h) {
+    if (!rec_pipe && !rec_proc) {
+        const char *out = getenv("LARECOMP_RECORD"), *ff = getenv("LARECOMP_RECORD_FFMPEG");
+        if (!ff || !*ff) ff = "C:/msys64/ucrt64/bin/ffmpeg.exe";
+        extern int game_frame_rate(void);
+        char cmd[1600];
+        snprintf(cmd, sizeof cmd, "\"%s\" -loglevel error -y -f rawvideo -pix_fmt rgba -s %ux%u -r %d -i - -c:v h264_nvenc "
+                 "-preset p7 -rc vbr -cq 14 -b:v 0 -pix_fmt yuv420p \"%s\"", ff, w, h, game_frame_rate(), out);
+        SECURITY_ATTRIBUTES sa = {sizeof sa, NULL, TRUE};
+        HANDLE rd, wr;
+        if (!CreatePipe(&rd, &wr, &sa, 8u << 20)) { rec_proc = INVALID_HANDLE_VALUE; return; }
+        SetHandleInformation(wr, HANDLE_FLAG_INHERIT, 0);
+        STARTUPINFOA si = {.cb = sizeof si, .dwFlags = STARTF_USESTDHANDLES, .hStdInput = rd,
+                           .hStdOutput = GetStdHandle(STD_ERROR_HANDLE), .hStdError = GetStdHandle(STD_ERROR_HANDLE)};
+        PROCESS_INFORMATION pi;
+        if (!CreateProcessA(NULL, cmd, NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi)) {
+            LOG("[record] ffmpeg didn't start (%lu): %s\n", (unsigned long)GetLastError(), cmd);
+            CloseHandle(rd), CloseHandle(wr);
+            rec_proc = INVALID_HANDLE_VALUE;
+            return;
+        }
+        CloseHandle(rd);
+        CloseHandle(pi.hThread);
+        rec_pipe = wr, rec_proc = pi.hProcess, rec_w = w, rec_h = h;
+        LOG("[record] %ux%u at %d fps to %s\n", w, h, game_frame_rate(), out);
+    }
+    if (!rec_pipe || w != rec_w || h != rec_h) return;  // (a size change: the video keeps its first size)
+    const uint8_t *p = rgba;
+    for (size_t left = (size_t)w * h * 4; left;) {
+        DWORD n = 0;
+        if (!WriteFile(rec_pipe, p, left > (1u << 24) ? 1u << 24 : (DWORD)left, &n, NULL) || !n) {
+            LOG("[record] the pipe to ffmpeg closed\n");
+            CloseHandle(rec_pipe), rec_pipe = NULL;
+            return;
+        }
+        p += n, left -= n;
+    }
+}
+void renderer_record_finish(void) {
+    if (!rec_pipe) return;
+    CloseHandle(rec_pipe), rec_pipe = NULL;
+    WaitForSingleObject(rec_proc, 30000);
+    LOG("[record] finished\n");
+}
+#else
+static void record_write(const void *rgba, uint32_t w, uint32_t h) { (void)rgba, (void)w, (void)h; }
+void renderer_record_finish(void) {}
+#endif
+void renderer_record_frame(TexBackend *b) { save_texture(b, "record:", false, false); }
 void renderer_save_texture_raw(TexBackend *b, const char *path) { save_texture(b, path, true, false); }
 static void renderer_save_texture_alpha(TexBackend *b, const char *path) { save_texture(b, path, false, true); }
 
