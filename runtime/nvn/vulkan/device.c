@@ -1182,6 +1182,19 @@ void backend_present(NvnTexture *t) {
             if (*next == ',') next++;
         }
     }
+    {   // (test) LARECOMP_RECORD=<file.mp4>, LARECOMP_RECORD_FROM / _TO=<frame>: a video of the game's image (exec.c)
+        static int rec = -1;
+        static long rec_from, rec_to;
+        if (rec < 0) {
+            rec = getenv("LARECOMP_RECORD") != NULL;
+            rec_from = getenv("LARECOMP_RECORD_FROM") ? atol(getenv("LARECOMP_RECORD_FROM")) : 0;
+            rec_to = getenv("LARECOMP_RECORD_TO") ? atol(getenv("LARECOMP_RECORD_TO")) : 0x7fffffffL;
+        }
+        extern void renderer_record_frame(TexBackend *b);
+        extern void renderer_record_finish(void);
+        if (rec && (long)total_frames >= rec_from && (long)total_frames <= rec_to) renderer_record_frame(b);
+        if (rec && (long)total_frames == rec_to + 1) renderer_record_finish();
+    }
     static long shot_from = -1;
     if (shot_from < 0) { const char *e = getenv("LARECOMP_SCREENSHOT_FROM"); shot_from = e ? atol(e) : 0; }
     if (shot_every && total_frames % shot_every == 0 && (long)total_frames >= shot_from) {
