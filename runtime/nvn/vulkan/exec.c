@@ -4298,9 +4298,18 @@ static VkDescriptorBufferInfo gfast_info(void) {
     return (VkDescriptorBufferInfo){gfast_buf, 0, GFAST_SIZE};
 }
 
+// Not on a GPU that shares the CPU's memory (VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU: the Steam Deck's): the heap is
+// already as near to it as a copy would be, and the copies in and back were all cost - TTYD's tiled-lighting dispatch
+// (100x57 tiles, its lights read from a heap buffer) took 1.8 ms on the Deck with them and 1.0 ms without; uncapped,
+// Rogueport Sublevel Three at the user's settings went from 62.9 to 66.2 fps (2026-12-05).
 static void gfast_prepare(VkCommandBuffer cb) {
     static int on = -1;
-    if (on < 0) { const char *e = getenv("LARECOMP_VK_GMEM_FAST"); on = !e || atoi(e) != 0; }
+    if (on < 0) {
+        const char *e = getenv("LARECOMP_VK_GMEM_FAST");
+        on = e ? atoi(e) != 0 : g_vk.props.deviceType != VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
+        LOG("[vk] compute storage buffers %s\n", on ? "copied to device memory around each dispatch (gfast)"
+                                                    : "read in place (a GPU sharing the CPU's memory: no copies)");
+    }
     memset(gmap_tab, 0, sizeof gmap_tab);
     gfast_n = 0;
     gmem_info();  // (the heap import, made on first use)
