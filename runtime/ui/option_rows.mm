@@ -186,7 +186,7 @@ bool opt_int(const char *label, int *v, int lo, int hi, int step, int def, const
     return true;
 }
 
-bool opt_button(const char *label, const char *desc) { return row(label, "", false, desc) == 2; }
+bool opt_button(const char *label, const char *desc, const char *value) { return row(label, value, false, desc) == 2; }
 
 bool opt_radio(const char *label, bool selected, const char *desc) {
     bool off = g_next_disabled;

@@ -166,15 +166,25 @@ bool settings_on_steam_deck(void) {
 #endif
 }
 
-// The Deck's screen is 1280 x 800: the game's 16:9 image is 1280 x 720 at Match display. Its GPU shares the memory
-// bandwidth with the CPU, so the texture filtering comes down too, and SMAA stays off.
-void settings_steam_deck_preset(int fps) {
-    g_settings.frame_rate = fps == 30 ? 30 : 60;
-    g_settings.res_mode = fps == 30 ? RES_MATCH : RES_Q75;
+// The Deck's screen is 1280 x 800, the picture filling it (16:10: taller views). Measured on the user's Deck (2026-12-05,
+// Rogueport Sublevel Three, uncapped): 104 fps at Match display without anti-aliasing, 66 fps from 1080 lines with SMAA.
+// Performance takes the first at 60 fps; Quality the second at 30, where it has room to spare, with the texture
+// filtering up too.
+void settings_steam_deck_preset(int which) {
+    bool q = which == DECK_QUALITY;
+    g_settings.frame_rate = q ? 30 : 60;
+    g_settings.res_mode = q ? RES_FIXED : RES_MATCH;
+    if (q) g_settings.res_lines = 1080;
     g_settings.upscaler = UPSCALE_FSR1;
-    g_settings.antialias = AA_OFF;
-    g_settings.aniso = fps == 30 ? 4 : 2;
-    LOG("[settings] Steam Deck preset: %d fps\n", g_settings.frame_rate);
+    g_settings.antialias = q ? AA_SMAA : AA_OFF;
+    g_settings.aniso = q ? 16 : 4;
+    LOG("[settings] Steam Deck preset: %s\n", q ? "Quality (30 fps, 1080 lines, SMAA)" : "Performance (60 fps, Match display)");
+}
+bool settings_steam_deck_preset_is(int which) {
+    bool q = which == DECK_QUALITY;
+    return g_settings.frame_rate == (q ? 30 : 60) && g_settings.res_mode == (q ? RES_FIXED : RES_MATCH) &&
+           (!q || g_settings.res_lines == 1080) && g_settings.upscaler == UPSCALE_FSR1 &&
+           g_settings.antialias == (q ? AA_SMAA : AA_OFF) && g_settings.aniso == (q ? 16 : 4);
 }
 
 const char *settings_language_name(void) {
@@ -197,8 +207,8 @@ void settings_load(void) {
         LOG("[settings] larecomp.ini renamed to %s\n", SETTINGS_FILE);
         f = fopen(SETTINGS_FILE, "r");
     }
-    if (!f) {  // (a first start: on a Steam Deck its steady 30 fps preset)
-        if (settings_on_steam_deck()) settings_steam_deck_preset(30);
+    if (!f) {  // (a first start: on a Steam Deck its Performance preset)
+        if (settings_on_steam_deck()) settings_steam_deck_preset(DECK_PERFORMANCE);
         log_settings(true);
         return;
     }

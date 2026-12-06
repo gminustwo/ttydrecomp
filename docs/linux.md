@@ -27,10 +27,15 @@ dialog, which is why the setup is done in Desktop Mode. Each session writes its 
 AppImage: attach the one from the session with the problem to bug reports.
 
 ### Performance on the Deck
-On its first start on a Deck (no `ttydrecomp.ini` yet) TTYDRecomp picks its **steady 30 fps** preset: 30 fps at
-full game speed, rendered at 1280 x 720, 4x texture filtering, no anti-aliasing. The Video tab has both presets
-under "Steam Deck": **Preset: steady 30 fps** and **Preset: 60 fps** (960 x 540 scaled up with AMD FSR 1, 2x
-filtering). Either can be changed afterwards like any option.
+The Video tab has two presets under "Steam Deck" (the one in use says so):
+- **Preset: Performance**: 60 fps, rendered at the screen's own 1280 x 800, no anti-aliasing, 4x texture filtering.
+  TTYDRecomp picks it on its first start on a Deck (no `ttydrecomp.ini` yet).
+- **Preset: Quality**: 30 fps, rendered at 1080p and drawn smaller onto the screen (supersampling), SMAA, 16x texture
+  filtering.
+
+Either can be changed afterwards like any option. The internal resolution and anti-aliasing matter most: in Rogueport
+Sublevel Three, uncapped, a Deck ran 104 fps at the screen's resolution without anti-aliasing and 66 fps at 1080p with
+SMAA.
 
 Video -> **Show FPS** shows the frame rate and, below it, what a frame takes in milliseconds: GAME (the game's world
 update), RENDER (the game's drawing and TTYDRecomp's translation of it to Vulkan, on the CPU) and GPU. The largest is
