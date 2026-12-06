@@ -1169,8 +1169,11 @@ static bool tex_slot_from_handle(Ctx *c, int b, int type, bool dc, bool array, i
             }
         } else if (n == 1) {
             *slot = tex_slot_bindless(c, 1 + (hs[0].cb << 16 | hs[0].off), type, dc, array, 1, 0, 0);
-        } else {
-            fail(c, "bindless tex: handle r%d not from a cbuf (pc %#x)", b, c->pc);
+        } else {  // (with the register's last two writes in the code before it: what wasn't followed)
+            long i = c->insn && b != RZ ? last_def(c, b, (long)(c->pc / 8)) : -1, j = i > 0 ? last_def(c, b, i) : -1;
+            fail(c, "bindless tex: handle r%d not from a cbuf (pc %#x; written at %#lx by %016llx, before that at %#lx by "
+                 "%016llx)", b, c->pc, i * 8, i >= 0 ? (unsigned long long)c->insn[i] : 0ull, j * 8,
+                 j >= 0 ? (unsigned long long)c->insn[j] : 0ull);
             return false;
         }
     }
@@ -1759,7 +1762,9 @@ static void emit_insn(Ctx *c, uint64_t w, uint32_t pc) {
             if (dyn) c->info->cbuf_size[idx] = 0x10000;
             set_reg(c, d + i, cb);
             if (!dyn && d + i != RZ) c->reg_cbuf[d + i] = 1 + ((uint32_t)idx << 16 | (uint32_t)(off + 4 * i));
-            if (dyn && !hold && scale && d + i != RZ && off + 4 * i >= 0 && off + 4 * i < 0x10000) {
+            // (an element of a handle array: tracked also when the load overwrites its own index - LDC.64 R22,
+            // c[14][R22]: the element's index, hix, is taken at `pos`, before the load, where Ri still holds it)
+            if (dyn && scale && d + i != RZ && off + 4 * i >= 0 && off + 4 * i < 0x10000) {
                 c->reg_cbuf_dyn[d + i] = 1 + ((uint32_t)idx << 16 | (uint32_t)(off + 4 * i));
                 c->reg_dyn_stride[d + i] = scale;
                 c->reg_dyn_src[d + i] = (uint8_t)a;
@@ -1916,7 +1921,19 @@ static void emit_insn(Ctx *c, uint64_t w, uint32_t pc) {
         bool copy = OPM(0x5c98000000000000ull, 0xfff8000000000000ull) && src != RZ && d != RZ;
         uint32_t copied = copy ? c->reg_cbuf[src] : 0, copied_alt = copy ? handle_alt(c, src) : 0;
         uint32_t before = d != RZ ? c->reg_cbuf[d] : 0;
+        // (an element of a handle array, copied: still that element - a fragment shader of the opening's Keelhaul Key
+        // scene, cel-shaded models with a ramp texture per material, loads its handle with LDC.64 R22, c[14][R3 << 3]
+        // and moves it to R18 for the lookup; untraced, it didn't translate and its ~30 draws a frame were skipped
+        // (2026-12-05). Not under a predicate: then it may not be that element.)
+        uint32_t copied_dyn = copy && !guarded ? c->reg_cbuf_dyn[src] : 0;
+        uint32_t dyn_stride = copied_dyn ? c->reg_dyn_stride[src] : 0;
+        uint8_t dyn_src = copied_dyn ? c->reg_dyn_src[src] : 0;
+        size_t dyn_pos = copied_dyn ? c->reg_dyn_pos[src] : 0;
         set_reg(c, d, B(false));
+        if (copied_dyn) {
+            c->reg_cbuf_dyn[d] = copied_dyn, c->reg_dyn_stride[d] = dyn_stride;
+            c->reg_dyn_src[d] = dyn_src, c->reg_dyn_pos[d] = dyn_pos;
+        }
         if (OPM(0x4c98000000000000ull, 0xfff8000000000000ull) && d != RZ) {  // (from a cbuf word: a handle, maybe)
             c->reg_cbuf[d] = 1 + ((uint32_t)bits(w, 34, 5) << 16 | (uint32_t)bits(w, 20, 14) * 4);
             // under a predicate, over another word: either of two handles (TTYD's lighting pass: @P0 / @!P0 pairs).
