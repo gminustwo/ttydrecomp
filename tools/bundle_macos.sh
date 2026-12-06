@@ -107,6 +107,20 @@ for f in "$C/Frameworks"/*.dylib; do  # (their own build rpaths, if any: point t
     install_name_tool -add_rpath "@loader_path" "$f" 2>/dev/null || true
 done
 
+# ---- the build machine's home folder out of the bundle: FFmpeg's libraries keep their configure line and the Vulkan
+# loader its config folder, both naming the deps' build prefix (neither is used at run time). Replaced by as many
+# bytes, so nothing in the files moves: the home folder's path becomes /opt/b and slashes (still one path). Before the
+# signatures below.
+if [ "${#HOME}" -ge 7 ]; then
+    pad="/opt/b$(printf '%*s' $((${#HOME} - 6)) '' | tr ' ' '/')"
+    while read -r f; do
+        grep -qaF "$HOME" "$f" || continue
+        chmod u+w "$f"
+        HOME_PATH="$HOME" PAD="$pad" perl -0777 -pi -e 'BEGIN { $h = $ENV{HOME_PATH}; $p = $ENV{PAD} } s/\Q$h\E/$p/g' "$f"
+        echo "the build's home folder taken out of ${f#$APP/}"
+    done < <(find "$APP" -type f)
+fi
+
 # ---- every Mach-O inside, its minimum macOS
 machos() { find "$APP" -type f -perm +111 -o -type f -name '*.dylib' -o -type f -name '*.so' | while read -r f; do
     file -b "$f" | grep -q Mach-O && echo "$f"; done | sort -u; }

@@ -1,8 +1,9 @@
 # TTYDRecomp on macOS (Apple Silicon)
 
-Status: **not built or tried for TTYDRecomp yet.** The macOS side (`make app` makes `build/TTYDRecomp.app`) comes from
-PrimeRecomp, where it builds and runs on Apple Silicon; the notes below are from there. Intel Macs are not supported
-(the game code is built for Apple Silicon).
+Status: **built for TTYDRecomp since v0.0.1, not played on a Mac yet.** The macOS side (`make dmg` makes
+`build/TTYDRecomp.app` and `build/dist/TTYDRecomp-<version>-macOS.dmg`) comes from PrimeRecomp, where it builds and
+runs on Apple Silicon; the notes below are from there. Intel Macs are not supported (the game code is built for Apple
+Silicon).
 
 What MoltenVK needed (runtime/nvn/vulkan):
 - Geometry shaders: Apple's GPUs have none. A geometry shader that projects each vertex and shades the face (as
