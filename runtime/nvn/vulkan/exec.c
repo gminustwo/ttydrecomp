@@ -5596,13 +5596,15 @@ static bool ui_parked;   // (ui_boxed: this draw, in a widened UI, lies wholly p
 static bool ui_wide_cam; // (ui_boxed: this draw goes through a UI camera widened for the window: its scissor moves too)
 static bool ui_tall_cam; // (ui_boxed: ... made taller for a taller window: its scissor moves too)
 static bool ui_vstretch; // (ui_boxed: this draw, in a taller window, stretched up and down to the window's: draw_)
+static float ui_bar_rest; // (ui_boxed: this draw, a cutscene bar in a taller window: where its inner edge rests, UI units)
+static float ui_bar_s;    // (... and how much it's stretched from there, its outer edge to the window's: draw_; 0 none)
 extern double game_ui_tall(void);  // runtime/hle/game.c
 extern double game_ui_widened(void);  // runtime/hle/game.c
 static bool ui_boxed(Prog *pr, CmdRec *r, bool indexed) {
     // (each draw's own: a HUD piece's shift carried over to the depth-only draws after it - the stage curtain's, as a
     // file starts, 640 pixels to the left of its color: only a sliver of it showed - user's clip, 2026-12-03)
     ui_stretch = ui_parked = ui_vstretch = false;
-    ui_shift = 0;
+    ui_shift = ui_bar_s = 0;
     ui_wide_cam = game_ui_widened() > 1.005 && pass_sx > pass_sy * 1.01f && st.rt.ncolor && ui_camera(pr);
     ui_tall_cam = game_ui_tall() > 1.005 && pass_sy > pass_sx * 1.01f && st.rt.ncolor && ui_camera(pr);
     if (g_debug_frame && r->x[2] <= 4096) {  // (where a 2D draw's vertices land, in the game's screen units)
@@ -5636,14 +5638,30 @@ static bool ui_boxed(Prog *pr, CmdRec *r, bool indexed) {
     // proportions in the middle. Nothing boxed: the game's other 2D (fades) is stretched with the picture. Quads over
     // the whole screen through the UI camera (menus' dimming, black backdrops) are stretched up and down to the
     // window's top and bottom, and so are menus over the dimmed game with "Pause screen" Stretched.
+    // The black bars of a cutscene (the game's "cinema": CinemaIn / CinemaOut) are quads across the 16:9 screen, 100
+    // units tall, resting at its top and bottom edges (y 440 .. 540 and -540 .. -440) and sliding out past them to
+    // +-650. They stayed there: the scene showed above the top one and below the bottom one, 60 units of it each (user's
+    // Steam Deck clip, 2026-12-04). A band like that - the 16:9 screen's whole width, up to 300 units tall, its outer
+    // edge at that screen's top or bottom or past it - is stretched from where its inner edge rests (540 less its
+    // height) to the window's edge (ui_bar_s: draw_), so resting it covers all of the window past the cutscene's
+    // picture, and sliding it covers as much of its share as on the 16:9 screen.
     if (pass_sy > pass_sx * 1.01f) {
         if (ui_tall_cam) {
+            float e[4];
             if (r->x[2] <= 6 && ui_quad_covers_screen(pr, r, indexed)) {
                 ui_vstretch = true;
                 ui_menu_frame = renderer_present_count();
                 if (g_debug_frame) LOG("[draw]   tall: a quad over the whole 16:9 screen: stretched\n");
             } else if (renderer_present_count() - ui_menu_frame <= 1 && pause_stretched()) {
                 ui_vstretch = true;
+            } else if (r->x[2] <= 6 && ui_draw_extent(pr, r, indexed, e) && fabsf(e[0] + 960) < 3 && fabsf(e[1] - 960) < 3 &&
+                       e[3] - e[2] >= 1 && e[3] - e[2] <= 300 && (e[3] >= 538 || e[2] <= -538)) {
+                float h = e[3] - e[2], t = (float)game_ui_tall();
+                ui_bar_rest = (e[3] >= 538 ? 1 : -1) * (540 - h);
+                ui_bar_s = (540 * t - (540 - h)) / h;
+                if (g_debug_frame)
+                    LOG("[draw]   tall: a band at the 16:9 screen's %s (y %.0f .. %.0f): stretched by %.3f from %.0f\n",
+                        e[3] >= 538 ? "top" : "bottom", e[2], e[3], (double)ui_bar_s, (double)ui_bar_rest);
             }
         }
         return false;
@@ -6792,6 +6810,17 @@ static void draw_(CmdRec *r, bool indexed) {
         vp_sy *= t;
         vp_oy = (vp_oy - ph * 0.5f) * t + ph * 0.5f;
         if (g_debug_frame) LOG("[draw]   tall: stretched up and down by %.3f\n", (double)t);
+    }
+    if (!boxed && ui_bar_s > 0) {  // (ui_boxed: a cutscene bar in a taller window, stretched from where its inner edge
+        // rests - that place in the pass: the UI camera's y row (cbuf 5 row 18) through this viewport, NDC +1 at its y
+        // as set_viewport has it, the shaders' y negated with a lower-left window origin: vkey.flip_y)
+        const float *m = (const float *)(uintptr_t)st.ubuf[0][2].addr + 17 * 4;
+        float vy = vp[1] * vp_sy + vp_oy, vh = vp[3] * vp_sy;
+        float ndc = (m[5] * ui_bar_rest + m[7]) * (vkey.flip_y ? -1 : 1);
+        float at = vy + vh * (1 - ndc) * 0.5f;
+        vp_sy *= ui_bar_s;
+        vp_oy = (vp_oy - at) * ui_bar_s + at;
+        if (g_debug_frame) LOG("[draw]   tall: a bar stretched by %.3f about pass y %.1f\n", (double)ui_bar_s, (double)at);
     }
     if (boxed) {  // (ui_boxed, after begin_pass)
         int pw, ph;
