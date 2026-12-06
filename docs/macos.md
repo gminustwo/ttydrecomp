@@ -35,9 +35,10 @@ momentarily black object; later runs use the caches (`cache/` in the data folder
 Needs: a Mac with Apple Silicon (M1 or newer) and macOS 15 or newer, and about 8 GB of free disk space.
 
 Everything the app writes lives in `~/Library/Application Support/io.github.ttydrecomp`: game files (`extracted/`),
-the game code library, saves, settings (`ttydrecomp.ini`), shader caches. Started from Finder the log is
-`ttydrecomp.log` there (the run before is `ttydrecomp.previous.log`): attach it to bug reports. "Delete game files"
-on the start screen removes the copied game files again. `LARECOMP_DATA_ROOT=<dir>` uses another folder.
+the game code library, shader caches, and in `user/` saves, settings (`user/ttydrecomp.ini`) and a log for each
+session (`user/logs/`, named by the date and time it started; the newest 10 are kept, so a later start doesn't replace
+the one with the problem): attach the log of the session where the problem happened to bug reports. "Delete game
+files" on the start screen removes the copied game files again. `LARECOMP_DATA_ROOT=<dir>` uses another folder.
 
 The renderer is the same Vulkan renderer as on Windows and Linux, on MoltenVK (Vulkan on Metal, bundled), so the
 upscaler option is AMD FSR 1 as on the other systems.

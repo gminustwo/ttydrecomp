@@ -898,8 +898,24 @@ void log_start_lines(const char *how) {
     fprintf(stderr, "[start] started %s%s%s%s%s\n", how ? how : "?", steam ? ", through Steam" : ", not through Steam",
             rl ? ", through RecompLauncher" : "", rl && rlv ? " " : "", rl && rlv ? rlv : "");
     char drive[200];
-    drive_text(have_dir ? dir : ".", drive, sizeof drive);
-    fprintf(stderr, "[start] the program's folder %s, on %s\n", have_dir ? dir : "?", drive);
+#if !defined(__ANDROID__) && !defined(__APPLE__) && !defined(_WIN32)
+    if (appimage && *appimage == '/') {
+        // (an AppImage runs from its own read-only FUSE mount, which says nothing about the player's drive: the
+        // folder the AppImage is in holds its data, so that's the one named)
+        char adir[1024];
+        snprintf(adir, sizeof adir, "%s", appimage);
+        char *s = strrchr(adir, '/');
+        if (s == adir) s[1] = 0;
+        else *s = 0;
+        drive_text(adir, drive, sizeof drive);
+        fprintf(stderr, "[start] the AppImage's folder %s, on %s (the program runs from the AppImage's mount, %s)\n",
+                adir, drive, have_dir ? dir : "?");
+    } else
+#endif
+    {
+        drive_text(have_dir ? dir : ".", drive, sizeof drive);
+        fprintf(stderr, "[start] the program's folder %s, on %s\n", have_dir ? dir : "?", drive);
+    }
     if (g_on)
         fprintf(stderr, "[start] this session's log: %s (the newest %d are kept; one without an \"[exit]\" line at its "
                 "end ended in a crash, or its process was ended)\n", g_path, LOG_KEEP);

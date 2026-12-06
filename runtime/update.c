@@ -1,6 +1,6 @@
-// In-app updates (issue #36: "will this launcher allow you to update from the gui rather than having to manually
-// replace file and folder?"). The start screen asks GitHub for the latest release (Settings > Prelaunch: Check for
-// updates, on by default) and, when it's newer, offers it:
+// In-app updates (PrimeRecomp's issue #36: "will this launcher allow you to update from the gui rather than having to
+// manually replace file and folder?"). The start screen asks GitHub for the newest release, pre-releases too
+// (Settings > Prelaunch: Check for updates, on by default) and, when it's newer, offers it:
 // - Windows (a release folder: ttydgen/ next to the exe): its zip downloaded and unpacked into update/, then the
 //   program files swapped in place - the ones there now renamed to <name>.old-update (a running exe and the DLLs it
 //   has loaded can be renamed, not overwritten), the new ones moved in - so a Steam or Playnite shortcut keeps
@@ -11,7 +11,8 @@
 // Everything goes through the system's curl (Windows 10+, macOS and Linux have it; the FFmpeg here has no network) and,
 // on Windows, its tar (bsdtar: zip files). Nothing is sent but the requests themselves.
 // Tests: LARECOMP_UPDATE_FROM=<version>: as if this were that version (also with a source checkout, which doesn't
-// check otherwise); LARECOMP_UPDATE_AUTO=1: install what's found at once and exit (no restart).
+// check otherwise); LARECOMP_UPDATE_AUTO=1: install what's found at once and exit (no restart);
+// LARECOMP_UPDATE_API=<url>: the release list from there (file:// works: a local list).
 #include "update.h"
 
 #include <dirent.h>
@@ -33,7 +34,12 @@
 
 extern const char *rt_version(void);  // runtime/ui/launcher.mm
 
-#define LATEST "https://api.github.com/repos/gminustwo/ttydrecomp/releases/latest"
+// GitHub's ".../releases/latest" skips pre-releases, so the release list is asked for and the highest version taken
+#define RELEASES "https://api.github.com/repos/gminustwo/ttydrecomp/releases?per_page=30"
+static const char *releases_url(void) {
+    const char *e = getenv("LARECOMP_UPDATE_API");
+    return e && *e ? e : RELEASES;
+}
 
 #if defined(_WIN32)
 #define ASSET_END "-windows.zip"
@@ -204,6 +210,50 @@ static bool copy_installs(void) {
 }
 
 // ------------------------------------------------------------------ the check
+// The top-level objects of a JSON array, one at a time: [*b, *e) the next one from p on (strings and nesting
+// respected); false: no more
+static bool next_object(const char *p, const char **b, const char **e) {
+    while (*p && *p != '{') p++;
+    if (!*p) return false;
+    *b = p;
+    int depth = 0;
+    bool str = false;
+    for (; *p; p++) {
+        if (str) {
+            if (*p == '\\' && p[1]) p++;
+            else if (*p == '"') str = false;
+        } else if (*p == '"') str = true;
+        else if (*p == '{') depth++;
+        else if (*p == '}' && --depth == 0) { *e = p + 1; return true; }
+    }
+    return false;
+}
+// The release to offer from GitHub's release list: the non-draft one with the highest version (a copy, NULL: none -
+// or the answer isn't a list)
+static char *pick_release(const char *list) {
+    const char *p = list;
+    if (!strncmp(p, "\xEF\xBB\xBF", 3)) p += 3;  // (a UTF-8 byte order mark: a list saved by an editor, in tests)
+    while (*p == ' ' || *p == '\n' || *p == '\r' || *p == '\t') p++;
+    if (*p != '[') return NULL;
+    char *best = NULL;
+    int bv[3] = {-1, -1, -1};
+    for (const char *b, *e; next_object(p, &b, &e); p = e) {
+        char *o = malloc((size_t)(e - b) + 1);
+        if (!o) break;
+        memcpy(o, b, (size_t)(e - b));
+        o[e - b] = 0;
+        char tag[64] = "";
+        int v[3];
+        bool draft = strstr(o, "\"draft\": true") || strstr(o, "\"draft\":true");
+        json_str(o, "tag_name", tag, sizeof tag);
+        if (!draft && parse_version(tag, v) &&
+            (v[0] > bv[0] || (v[0] == bv[0] && (v[1] > bv[1] || (v[1] == bv[1] && v[2] > bv[2]))))) {
+            free(best), best = o, memcpy(bv, v, sizeof bv);
+        } else free(o);
+    }
+    return best;
+}
+
 static void *check_thread(void *arg) {
     (void)arg;
     char curl[512], out[1100], log[1100];
@@ -215,7 +265,7 @@ static void *check_thread(void *arg) {
     mkdir(dir, 0755);
     remove(out);
     const char *argv[] = {curl, "-fsSL", "--max-time", "20", "-H", "Accept: application/vnd.github+json",
-                          "-A", "TTYDRecomp-updater", "-o", out, LATEST, NULL};
+                          "-A", "TTYDRecomp-updater", "-o", out, releases_url(), NULL};
     PlatProc p = plat_spawn(argv, log, false);
     int r = p ? plat_proc_wait(p, true) : -1;
     size_t len = 0;
@@ -227,6 +277,10 @@ static void *check_thread(void *arg) {
         set_state(g_force_msg ? UPD_FAILED : UPD_NONE, m);
         return NULL;
     }
+    // the release with the highest version (drafts aren't listed to others, and are skipped anyway): its object cut
+    // out of the list (or the whole answer, when it's one release)
+    char *rel = pick_release(j);
+    if (rel) free(j), j = rel, len = strlen(j);
     UpdateInfo u;
     memset(&u, 0, sizeof u);
     json_str(j, "tag_name", u.tag, sizeof u.tag);
