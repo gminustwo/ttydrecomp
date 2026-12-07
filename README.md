@@ -2,15 +2,15 @@
 
 [![release](https://img.shields.io/github/v/release/gminustwo/ttydrecomp?filter=v%2A&sort=semver&display_name=tag&label=release&color=orange)](https://github.com/gminustwo/ttydrecomp/releases/latest)
 [![downloads](https://img.shields.io/github/downloads/gminustwo/ttydrecomp/total?label=downloads&color=brightgreen)](https://github.com/gminustwo/ttydrecomp/releases)
-[![Patreon](https://img.shields.io/badge/Patreon-support-F96854?logo=patreon&logoColor=white)](https://www.patreon.com/rengar1)
-[![Ko-fi](https://img.shields.io/badge/Ko--fi-support-FF5E5B?logo=kofi&logoColor=white)](https://ko-fi.com/rengar12707)
+[![Discord](https://img.shields.io/discord/1578498908102066188?label=Discord&logo=discord&logoColor=white&color=5865F2)](https://discord.gg/RKHtppyDE9)
 [![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-support-FFDD00?logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/rengar)
 
 **TTYDRecomp** runs *Paper Mario: The Thousand-Year Door* (Nintendo Switch, 2024) natively on Windows, Linux
 (including the Steam Deck) and macOS on Apple Silicon. The game's code is statically recompiled; its graphics run on
 Vulkan.
 
-Bug reports and feature requests go on [Issues](https://github.com/gminustwo/ttydrecomp/issues).
+Chat and news: the project's Discord server, https://discord.gg/RKHtppyDE9 (also **DISCORD** on the start screen
+after v0.0.1; bug reports and feature requests go on [Issues](https://github.com/gminustwo/ttydrecomp/issues), below).
 
 > [!NOTE]
 > **No game files are included.** You need your own copy of Paper Mario: The Thousand-Year Door for Nintendo Switch,
