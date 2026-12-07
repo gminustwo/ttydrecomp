@@ -9,8 +9,8 @@
 (including the Steam Deck) and macOS on Apple Silicon. The game's code is statically recompiled; its graphics run on
 Vulkan.
 
-Chat and news: the project's Discord server, https://discord.gg/RKHtppyDE9 (also **DISCORD** on the start screen
-after v0.0.1; bug reports and feature requests go on [Issues](https://github.com/gminustwo/ttydrecomp/issues), below).
+Chat and news: the project's Discord server, https://discord.gg/RKHtppyDE9 (also **DISCORD** on the start
+screen; bug reports and feature requests go on [Issues](https://github.com/gminustwo/ttydrecomp/issues), below).
 
 > [!NOTE]
 > **No game files are included.** You need your own copy of Paper Mario: The Thousand-Year Door for Nintendo Switch,
