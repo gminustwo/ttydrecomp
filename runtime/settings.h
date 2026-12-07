@@ -211,7 +211,7 @@ void settings_save(void);
 // Running on a Steam Deck (Linux: Steam's SteamDeck=1, or Valve's Jupiter / Galileo board)
 bool settings_on_steam_deck(void);
 // The Video tab's Steam Deck presets (also a Deck's first start, with no settings file yet): DECK_PERFORMANCE = 60 fps
-// at the screen's resolution, no anti-aliasing; DECK_QUALITY = 30 fps from 1080 lines (drawn smaller: supersampled),
+// at the screen's resolution, no anti-aliasing; DECK_QUALITY = 60 fps from 1080 lines (drawn smaller: supersampled),
 // SMAA, 16x texture filtering. settings_steam_deck_preset_is: the options are as that preset sets them.
 enum { DECK_PERFORMANCE = 0, DECK_QUALITY = 1 };
 void settings_steam_deck_preset(int which);

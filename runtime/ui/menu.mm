@@ -793,7 +793,7 @@ static void tab_display(void) {
                    settings_steam_deck_preset_is(DECK_PERFORMANCE) ? "In use" : ""))
         settings_steam_deck_preset(DECK_PERFORMANCE);
     if (opt_button("Preset: Quality",
-                   "Sets the options above for the sharpest picture on a Steam Deck: 30 fps, the game rendered at "
+                   "Sets the options above for the sharpest picture on a Steam Deck: 60 fps, the game rendered at "
                    "1080p and drawn smaller onto the screen (supersampling: finer detail, steadier edges), SMAA "
                    "anti-aliasing, 16x texture filtering.",
                    settings_steam_deck_preset_is(DECK_QUALITY) ? "In use" : ""))
