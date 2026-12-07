@@ -30,7 +30,7 @@ AppImage: attach the one from the session with the problem to bug reports.
 The Video tab has two presets under "Steam Deck" (the one in use says so):
 - **Preset: Performance**: 60 fps, rendered at the screen's own 1280 x 800, no anti-aliasing, 4x texture filtering.
   TTYDRecomp picks it on its first start on a Deck (no `ttydrecomp.ini` yet).
-- **Preset: Quality**: 30 fps, rendered at 1080p and drawn smaller onto the screen (supersampling), SMAA, 16x texture
+- **Preset: Quality**: 60 fps, rendered at 1080p and drawn smaller onto the screen (supersampling), SMAA, 16x texture
   filtering.
 
 Either can be changed afterwards like any option. The internal resolution and anti-aliasing matter most: in Rogueport
