@@ -92,7 +92,9 @@ TTYDRecomp is in its early days, and the work goes on. Download it from
    extract it somewhere you can write to (Documents or a games folder - not Program Files).
 2. Run `ttydrecomp.exe`. The start screen asks for your game files: choose the folder that holds `exefs` and `romfs`,
    then **Set up**. It copies what it needs and recompiles the game on your PC. This happens once and takes a few
-   minutes.
+   minutes. **Use all processor cores**, above **Set up** (on by default), recompiles on every core of your CPU. If
+   setup fails, or your PC freezes or restarts during it, turn it off: setup then uses half of the cores, which takes
+   longer but is easier on the processor. It's also in Settings > Prelaunch.
 3. Press **Play**.
 
 Everything TTYDRecomp writes stays in its own folder: the game files in `extracted/`, and in `user/` your saves,
