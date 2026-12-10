@@ -48,6 +48,15 @@ TTYDRecomp is in its early days, and the work goes on. Download it from
 - Shaders built on the start screen before the game starts, so nothing hitches the first time it's drawn
 - Emulator mods (F1 menu, Mods tab): game file (RomFS) mods made for Ryujinx / yuzu or a modded Switch
 - Save import: the start screen lists the saves of this game that Switch emulators keep on this computer
+- Achievements (F1 menu, Achievements tab; off until you turn them on): the story's milestones - each chapter's boss
+  and Crystal Star, the partners joining and reaching Super and Ultra Rank, the boots, hammers and curses, levels 10,
+  20 and 30, all 100 Star Pieces, 50 nights at inns, 15 Power Bounce jumps in a row - earned as they happen in play,
+  with a popup, and kept in `achievements.txt` next to the `save` folder. They follow RetroAchievements' set for the
+  GameCube game (by LogicalFallacy and Pie345), in our own words; what a file already holds when it's loaded doesn't
+  count, cheats don't stop them. Popups can be turned off on their own (still earned). More of the set to come
+- RetroAchievements (Achievements tab): log in with your retroachievements.org account (or from your phone, with a QR
+  code); the achievements you earn are to go to that GameCube set in Casual mode, as RetroAchievements lets ports use
+  their sets. Only a login token is kept, in `retroachievements.txt` next to the `save` folder, not your password
 - A start screen that sets the game up from your own files and checks for updates, installing them in place
 - Report a bug from inside TTYDRecomp (F1 menu: Report a bug): your answers and the log go to
   [Issues](https://github.com/gminustwo/ttydrecomp/issues) under your own GitHub account
@@ -225,6 +234,8 @@ The release downloads include these components; their source code is available h
 | SMAA (shader and lookup textures, built in) | 2013 (repository master) | MIT | https://github.com/iryoku/smaa |
 | miniz (its inflater, built in) | 3.1.2 | MIT | https://github.com/richgel999/miniz |
 | zstd (its decompressor, built in: `.nup` packages) | 1.5.7 | BSD 3-clause | https://github.com/facebook/zstd/releases/tag/v1.5.7 |
+| rcheevos (its server API, built in: RetroAchievements) | 12.5.0 (commit 5a109c7) | MIT | https://github.com/RetroAchievements/rcheevos |
+| QR Code generator, C version (built in: logging in from a phone) | commit 9a217d4 | MIT | https://github.com/nayuki/QR-Code-generator |
 | AMD FSR SDK runtime, Windows: `amd_fidelityfx_loader_vk.dll`, `amd_fidelityfx_upscaler_vk.dll` (AMD's signed binaries; FSR 3 / 4) | 2.4.0 | AMD's license (binary redistribution; `AMD-FSR-LICENSE.md`) | https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/releases/tag/v2.4.0 (`tools/fetch_ffx.sh`) |
 
 The build scripts that fetch and build these (with checksums) are in this repository: `tools/build_deps_windows.sh`,

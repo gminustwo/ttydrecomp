@@ -32,6 +32,7 @@ Settings g_settings = {
     .check_updates = true,
     .discord = true,
     .achievements = false,  // (off until the player turns them on: no popups over the game)
+    .ach_popups = true,
     .deadzone = {0.05f, 0.05f},
     .movie_audio = true,
     .show_fps = false,
@@ -383,6 +384,7 @@ void settings_load(void) {
         else if (!strcmp(key, "check_updates")) g_settings.check_updates = atoi(val) != 0;
         else if (!strcmp(key, "discord_status")) g_settings.discord = atoi(val) != 0;
         else if (!strcmp(key, "achievements")) g_settings.achievements = atoi(val) != 0;
+        else if (!strcmp(key, "achievement_popups")) g_settings.ach_popups = atoi(val) != 0;
         else if (!strcmp(key, "completion_hidden")) g_settings.completion_hidden = atoi(val) != 0;
         else bind_settings_load(key, val);  // bind_pad_* / bind_key_*: runtime/hle/bindings.c
     }
@@ -470,7 +472,8 @@ static void write_settings(void *o) {
     put(o, "fov = %d\nweapon_fov = %d\nskippable_cutscenes = %d\ngyro = %d\n", g_settings.fov, g_settings.weapon_fov,
             g_settings.skippable_cutscenes, g_settings.gyro);
     put(o, "crosshair = %d\n", g_settings.crosshair);
-    put(o, "discord_status = %d\nachievements = %d\ncompletion_hidden = %d\n", g_settings.discord, g_settings.achievements,
+    put(o, "discord_status = %d\nachievements = %d\nachievement_popups = %d\ncompletion_hidden = %d\n", g_settings.discord,
+        g_settings.achievements, g_settings.ach_popups,
         g_settings.completion_hidden);
     put(o, "mouse_aim = %d\nmouse_sens = %.2f\nmouse_invert = %d\n", g_settings.mouse_aim, g_settings.mouse_sens,
             g_settings.mouse_invert);
@@ -540,7 +543,7 @@ static bool key_in(const char *key, size_t klen, const char *const *list, size_t
 static bool logged_key(const char *key, size_t klen) {
     static const char *const skip[] = {"wiimote_mid", "menu_tip_seen", "bind_keys"};
     static const char *const prime[] = {
-        "fov", "weapon_fov", "skippable_cutscenes", "gyro", "crosshair", "discord_status", "achievements",
+        "fov", "weapon_fov", "skippable_cutscenes", "gyro", "crosshair", "discord_status",
         "completion_hidden", "mouse_aim", "mouse_sens", "mouse_invert", "mouse_flick_jump", "keyboard_only",
         "key_turn_ease", "flick_stick", "legacy_sticks", "swap_map_sticks", "invert_map_x", "invert_map_y",
         "hint_seconds", "hint_on_l3", "infinite_energy", "infinite_missiles", "infinite_power_bombs", "unlock_hard",

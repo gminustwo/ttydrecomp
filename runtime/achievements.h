@@ -1,8 +1,9 @@
-// Achievements: Metroid Prime's milestones - its bosses, upgrades, maps, rooms, scans, Hard mode and a few challenges
-// (the milestones of RetroAchievements' Metroid Prime set for the GameCube, by TheMysticalOne and Ghal416; names and
-// words our own) - earned as they happen in play (runtime/hle/achievements.c) and kept in achievements.txt in the data
-// folder, apart from the game's saves. The F1 menu's Achievements tab and the popup when one is earned:
-// runtime/ui/achievements_ui.mm. Started from kryptalivian's pull request #100.
+// Achievements: Paper Mario: The Thousand-Year Door's milestones - its chapters and bosses, the partners, the boots
+// and hammers, the curses, Mario's levels and a few counts (the milestones of RetroAchievements' set for the GameCube
+// game, by LogicalFallacy and Pie345; names and words our own) - earned as they happen in play
+// (runtime/hle/achievements.c) and kept in achievements.txt in the data folder, apart from the game's saves. The F1
+// menu's Achievements tab and the popup when one is earned: runtime/ui/achievements_ui.mm. Sent to the player's
+// RetroAchievements account when logged in: runtime/retroach.c.
 #pragma once
 #include <stdbool.h>
 #include <stdint.h>
@@ -11,10 +12,10 @@
 extern "C" {
 #endif
 
-enum { ACH_STORY, ACH_UPGRADES, ACH_CHALLENGES, ACH_HARD, ACH_EXPLORE, ACH_COMPLETE, ACH_GROUPS };
+enum { ACH_STORY, ACH_PARTNERS, ACH_UPGRADES, ACH_GROWTH, ACH_GROUPS };
 // (the picture on each: runtime/ui/achievements_ui.mm draws them)
-enum { ACH_BADGE_BOSS, ACH_BADGE_BEAM, ACH_BADGE_GEAR, ACH_BADGE_SUIT, ACH_BADGE_MISSILE, ACH_BADGE_BOMB,
-       ACH_BADGE_ARTIFACT, ACH_BADGE_ESCAPE, ACH_BADGE_MAP, ACH_BADGE_SCAN, ACH_BADGE_TIME };
+enum { ACH_BADGE_BOSS, ACH_BADGE_STAR, ACH_BADGE_PARTNER, ACH_BADGE_BOOTS, ACH_BADGE_HAMMER, ACH_BADGE_CURSE,
+       ACH_BADGE_LEVEL, ACH_BADGE_PIECE, ACH_BADGE_INN, ACH_BADGE_JUMP };
 
 typedef struct {
     const char *id;     // kept in achievements.txt: never changed once released
@@ -27,20 +28,20 @@ const AchInfo *ach_info(int i);
 const char *ach_group_name(int group);
 // when it was earned (Unix time), or 0
 int64_t ach_earned(int i);
-// how far along a counted one is (items, scans, artifacts, a world's rooms), from the latest play: false when it has no
-// count or none is known yet (nothing played since the start). percent: have is a percentage (need: the one to reach)
+// how far along a counted one is (a level, Star Pieces, nights at an inn, partners at a rank), from the latest play:
+// false when it has no count or none is known yet (nothing played since the start). percent: have is a percentage
 bool ach_progress(int i, int *have, int *need, bool *percent);
 // achievements.txt couldn't be read or written (the tab says so)
 bool ach_file_error(void);
 // the next one earned since the last call, for the popup (-1: none)
 int ach_next_popup(void);
 
-// From the game (runtime/hle/playlog.c, runtime/services/fs.c; the game's thread):
-// each frame Samus is in play: the game state, her player state and the state manager
+// From the game (runtime/hle/game.c game_pace_present, the game's thread): each presented frame
+void achievements_ttyd_frame(void);
+
+// (Metroid Prime's hooks, which TTYD's code still calls - runtime/hle/playlog.c, runtime/services/fs.c: nothing here)
 void achievements_frame(uint64_t game_state, uint64_t player_state, uint64_t state_manager);
-// she entered another room (its name: "Phendrana Drifts / 19_Ice_Thardus", NULL until the names are read)
 void achievements_room(const uint8_t id[16], const char *name);
-// a save file is being read: what it holds isn't earned now (the next frame in play is where counting starts again)
 void achievements_save_read(void);
 
 #ifdef __cplusplus
