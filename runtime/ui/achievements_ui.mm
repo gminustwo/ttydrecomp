@@ -77,6 +77,16 @@ static void badge(ImDrawList *dl, int kind, ImVec2 c, float r, ImU32 ink) {
         dl->AddRect(P(-0.7f, -0.3f), P(-0.25f, 0.05f), ink, r * 0.1f, 0, t);
         L(-0.85f, 0.35f, 0.85f, 0.35f);
         break;
+    case ACH_BADGE_COIN:  // a coin
+        dl->AddCircle(c, r * 0.82f, ink, 24, t);
+        dl->AddRect(P(-0.14f, -0.48f), P(0.14f, 0.48f), ink, r * 0.12f, 0, t);
+        break;
+    case ACH_BADGE_NOTE: {  // a note with a folded corner
+        ImVec2 q[5] = {P(-0.65f, -0.85f), P(0.35f, -0.85f), P(0.65f, -0.55f), P(0.65f, 0.85f), P(-0.65f, 0.85f)};
+        dl->AddPolyline(q, 5, ink, ImDrawFlags_Closed, t);
+        L(-0.4f, -0.3f, 0.4f, -0.3f), L(-0.4f, 0.05f, 0.4f, 0.05f), L(-0.4f, 0.4f, 0.15f, 0.4f);
+        break;
+    }
     case ACH_BADGE_JUMP:  // a jump's arc over a stomp
         dl->AddBezierQuadratic(P(-0.85f, 0.6f), P(0, -1.2f), P(0.85f, 0.6f), ink, t);
         L(0.55f, 0.75f, 0.85f, 0.6f), L(0.85f, 0.6f, 0.95f, 0.9f);

@@ -12,10 +12,10 @@
 extern "C" {
 #endif
 
-enum { ACH_STORY, ACH_PARTNERS, ACH_UPGRADES, ACH_GROWTH, ACH_GROUPS };
+enum { ACH_STORY, ACH_PARTNERS, ACH_UPGRADES, ACH_GROWTH, ACH_SIDE, ACH_GROUPS };
 // (the picture on each: runtime/ui/achievements_ui.mm draws them)
 enum { ACH_BADGE_BOSS, ACH_BADGE_STAR, ACH_BADGE_PARTNER, ACH_BADGE_BOOTS, ACH_BADGE_HAMMER, ACH_BADGE_CURSE,
-       ACH_BADGE_LEVEL, ACH_BADGE_PIECE, ACH_BADGE_INN, ACH_BADGE_JUMP };
+       ACH_BADGE_LEVEL, ACH_BADGE_PIECE, ACH_BADGE_INN, ACH_BADGE_JUMP, ACH_BADGE_COIN, ACH_BADGE_NOTE };
 
 typedef struct {
     const char *id;     // kept in achievements.txt: never changed once released

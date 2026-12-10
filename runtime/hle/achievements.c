@@ -32,6 +32,7 @@ int flags_story_index(void);
 int flags_partner_joined(int id);
 int flags_partner_rank(int id);
 int flags_pouch_u16(unsigned off);
+int flags_shop_points(void);
 bool flags_read_gswf(const char *const *names, int n, int32_t *out);
 bool flags_read_gsw(const char *const *names, int n, int32_t *out);
 const char *game_level_name(void);
@@ -45,7 +46,11 @@ enum Kind {
     K_RANK_ALL,   // every partner at rank n or above (1 Super, 2 Ultra)
     K_GSW,        // the number s reaches n
     K_POUCH,      // the pouch's number at offset n2 reaches n
+    K_FLAG,       // flag s is on
+    K_FLAGS,      // n of the flags named s with 1 to n2 ("GSWF_IRI_COMP_%02d") are on
+    K_SPECIAL,    // a moment special() sees between two looks (n: which)
 };
+enum { S_PUNIS_AT_MAGNUS, S_CAKE_WIN, S_SHOP_300 };
 typedef struct {
     AchInfo info;
     int kind;
@@ -117,10 +122,36 @@ static const Ach k_ach[] = {
       0),
     A("inn_50", "Frequent Guest", "Spend 50 nights at inns.", GROWTH, INN, K_GSW, "GSW_EVENT_KINOPIO_HOUSE_COUNT", 50, 0),
     A("power_bounce_15", "Bounce House", "Land 15 Power Bounce jumps in a row.", GROWTH, JUMP, K_POUCH, NULL, 15, 0x46),
+    // Along the way (the story's steps where the remake sets them; flags by the events that set them)
+    A("punis_at_magnus", "Full Army", "Bring every puni along to Magnus von Grapple in the Great Tree.", STORY, PARTNER,
+      K_SPECIAL, NULL, S_PUNIS_AT_MAGNUS, 0),
+    A("cake_win", "Sugar Crash", "Win a Glitz Pit fight after eating the poisoned cake.", STORY, BOSS, K_SPECIAL, NULL,
+      S_CAKE_WIN, 0),
+    A("frankie", "True Love", "Watch Frankie confess his love to Francesca.", STORY, STAR, K_STEP, "STG5_64", 0, 0),
+    A("stew", "Stew Sleuth", "Solve the case of the stolen stew on the Excess Express.", STORY, STAR, K_STEP, "STG6_05",
+      0, 0),
+    A("sticky", "Sticky Business", "Solve the case of the sticky explosion on the Excess Express.", STORY, STAR, K_STEP,
+      "STG6_27", 0, 0),
+    A("eight_bit", "Retro", "Turn into 8-bit Mario in the X-Naut Fortress.", STORY, LEVEL, K_FLAG,
+      "GSWF_AJI_15_ROOM_KEY", 0, 0),
+    A("jabble", "Spiky Recruit", "Get Jabble to join the punis.", PARTNERS, PARTNER, K_FLAG, "GSWF_MRI_CHIBITOGE", 0, 0),
+    A("mowz", "Anonymous Admirer", "Finish the anonymous trouble: its sender joins the party.", PARTNERS, PARTNER,
+      K_PARTNER, NULL, P_MOWZ, 0),
+    // Side quests
+    A("coins_back", "Change Returned", "Find the thief who took your coins in Rogueport and get them back.", SIDE, COIN,
+      K_FLAG, "GSEF_GOR_02_DEARU_EVENT_SKIP", 0, 0),
+    A("trouble_1", "Happy to Help", "Finish a trouble from the Trouble Center.", SIDE, NOTE, K_FLAGS, "GSWF_IRI_COMP_%02d",
+      1, 30),
+    A("trouble_10", "Trouble Shooter", "Finish 10 troubles.", SIDE, NOTE, K_FLAGS, "GSWF_IRI_COMP_%02d", 10, 30),
+    A("trouble_20", "In Demand", "Finish 20 troubles.", SIDE, NOTE, K_FLAGS, "GSWF_IRI_COMP_%02d", 20, 30),
+    A("trouble_30", "No Trouble Left", "Finish every trouble.", SIDE, NOTE, K_FLAGS, "GSWF_IRI_COMP_%02d", 30, 30),
+    A("shop_300", "Loyal Customer", "Collect 300 shop points.", SIDE, COIN, K_SPECIAL, NULL, S_SHOP_300, 0),
+    A("pit_100", "Bottom of the Pit", "Defeat what waits on the 100th floor of the Pit of 100 Trials.", SIDE, BOSS, K_FLAG,
+      "GSWF_JON_ZONBABA_DEAD", 0, 0),
 };
 #define N_ACH ((int)(sizeof k_ach / sizeof *k_ach))
 
-static const char *const k_groups[ACH_GROUPS] = {"Story", "Partners", "Boots, hammers and curses", "Mario"};
+static const char *const k_groups[ACH_GROUPS] = {"Story", "Partners", "Boots, hammers and curses", "Mario", "Side quests"};
 
 // ------------------------------------------------------------------ earned: achievements.txt
 // One line per achievement earned: its id and when (Unix time). Read once; each new one appended.
@@ -172,23 +203,39 @@ static void award(int i, const char *why) {
 
 // ------------------------------------------------------------------ the look, twice a second
 // The flags the list asks about, by name (sorted, for gameflags.c's one walk), and the steps' places
-static const char *g_gswf[N_ACH], *g_gsw[N_ACH];
-static char g_item_flag[N_ACH][80];
-static int g_ngswf, g_ngsw, g_step_at[N_ACH];
+#define MAX_NAMES 512
+static const char *g_gswf[MAX_NAMES], *g_gsw[MAX_NAMES];
+static char g_name_pool[MAX_NAMES][80];
+static int g_ngswf, g_ngsw, g_npool, g_step_at[N_ACH];
 static bool g_prepared;
 static int cmp_str(const void *a, const void *b) { return strcmp(*(const char *const *)a, *(const char *const *)b); }
+static const char *pooled(const char *fmt, int k) {  // (a name made from a pattern, kept for the run)
+    if (g_npool == MAX_NAMES) return "";
+    snprintf(g_name_pool[g_npool], sizeof g_name_pool[0], fmt, k);
+    return g_name_pool[g_npool++];
+}
+static const char *pooled_s(const char *fmt, const char *v) {
+    if (g_npool == MAX_NAMES) return "";
+    snprintf(g_name_pool[g_npool], sizeof g_name_pool[0], fmt, v);
+    return g_name_pool[g_npool++];
+}
+static const char *g_item_flag[N_ACH];  // (K_ITEM: its SysItem_<item>_Collected)
+static void want_gswf(const char *name) { if (g_ngswf < MAX_NAMES) g_gswf[g_ngswf++] = name; }
+static void want_gsw(const char *name) { if (g_ngsw < MAX_NAMES) g_gsw[g_ngsw++] = name; }
 static void prepare(void) {
     g_prepared = true;
     for (int i = 0; i < N_ACH; i++) {
         const Ach *a = &k_ach[i];
         g_step_at[i] = a->kind == K_STEP ? flags_step_index(a->s) : -1;
         if (a->kind == K_STEP && g_step_at[i] < 0) LOG("[achievements] \"%s\": no step %s in the game's list\n", a->info.title, a->s);
-        if (a->kind == K_ITEM) {
-            snprintf(g_item_flag[i], sizeof g_item_flag[i], "SysItem_%s_Collected", a->s);
-            g_gswf[g_ngswf++] = g_item_flag[i];
-        }
-        if (a->kind == K_GSW) g_gsw[g_ngsw++] = a->s;
+        if (a->kind == K_ITEM) want_gswf(g_item_flag[i] = pooled_s("SysItem_%s_Collected", a->s));
+        if (a->kind == K_GSW) want_gsw(a->s);
+        if (a->kind == K_FLAG) want_gswf(a->s);
+        if (a->kind == K_FLAGS)
+            for (int k = 1; k <= a->n2; k++) want_gswf(pooled(a->s, k));
     }
+    want_gsw("GSW_MRI_PUNI_NUM_NOW"), want_gsw("GSW_MRI_PUNI_MAX_NOW");  // (special: all the punis at Magnus)
+    want_gswf("GSWF_TOU_08_DOKU_CAKE_EAT");                           // (special: a win after the poisoned cake)
     qsort(g_gswf, (size_t)g_ngswf, sizeof *g_gswf, cmp_str);
     qsort(g_gsw, (size_t)g_ngsw, sizeof *g_gsw, cmp_str);
 }
@@ -201,8 +248,11 @@ static int find_name(const char *const *list, int n, const char *name) {
 typedef struct {
     bool ok;
     int step, level, ranks_at[3];  // ranks_at[r]: partners at rank r or above
-    int32_t gswf[N_ACH], gsw[N_ACH];
+    int star_points, shop_points;
+    int32_t gswf[MAX_NAMES], gsw[MAX_NAMES];
 } Look;
+static int gswf_of(const Look *l, const char *name) { int k = find_name(g_gswf, g_ngswf, name); return k >= 0 ? l->gswf[k] : 0; }
+static int gsw_of(const Look *l, const char *name) { int k = find_name(g_gsw, g_ngsw, name); return k >= 0 ? l->gsw[k] : 0; }
 static bool look(Look *l) {
     memset(l, 0, sizeof *l);
     const char *map = game_level_name();
@@ -213,6 +263,8 @@ static bool look(Look *l) {
     for (int r = 0; r < 3; r++)
         for (int id = 1; id < 8; id++) l->ranks_at[r] += flags_partner_joined(id) > 0 && flags_partner_rank(id) >= r;
     if (!flags_read_gswf(g_gswf, g_ngswf, l->gswf) || !flags_read_gsw(g_gsw, g_ngsw, l->gsw)) return false;
+    l->star_points = flags_pouch_u16(0x3e);
+    l->shop_points = flags_shop_points();
     l->ok = true;
     return true;
 }
@@ -222,16 +274,43 @@ static int count_of(const Look *l, int i, int *need) {
     switch (a->kind) {
     case K_STEP: return g_step_at[i] >= 0 && l->step >= g_step_at[i];
     case K_PARTNER: return flags_partner_joined(a->n) > 0;
-    case K_ITEM: { int k = find_name(g_gswf, g_ngswf, g_item_flag[i]); return k >= 0 && l->gswf[k]; }
+    case K_ITEM: return gswf_of(l, g_item_flag[i]) != 0;
+    case K_FLAG: return gswf_of(l, a->s) != 0;
+    case K_FLAGS: {
+        int c = 0;
+        char name[80];
+        for (int k = 1; k <= a->n2; k++) snprintf(name, sizeof name, a->s, k), c += gswf_of(l, name) != 0;
+        *need = a->n;
+        return c;
+    }
+    case K_SPECIAL: return 0;  // (earned by special(), not by a count)
     case K_LEVEL: *need = a->n; return l->level;
     case K_RANK_ALL: *need = 7; return l->ranks_at[a->n < 3 ? a->n : 2];
-    case K_GSW: { int k = find_name(g_gsw, g_ngsw, a->s); *need = a->n; return k >= 0 ? l->gsw[k] : 0; }
+    case K_GSW: *need = a->n; return gsw_of(l, a->s);
     case K_POUCH: { int v = flags_pouch_u16((unsigned)a->n2); *need = a->n; return v > 0 ? v : 0; }
     }
     return 0;
 }
 
+// The moments a count can't show, between the last look (p) and this one (l)
+static bool special(int which, const Look *p, const Look *l) {
+    switch (which) {
+    case S_PUNIS_AT_MAGNUS: {  // the story reaches Magnus von Grapple (STG2_24) with every puni in the party
+        int at = flags_step_index("STG2_24"), n = gsw_of(l, "GSW_MRI_PUNI_NUM_NOW"), max = gsw_of(l, "GSW_MRI_PUNI_MAX_NOW");
+        return at >= 0 && p->step < at && l->step >= at && max > 0 && n >= max;
+    }
+    case S_CAKE_WIN:  // Star Points from a fight at the Glitz Pit while the poisoned cake's in effect (STG3_20_12)
+        return gswf_of(l, "GSWF_TOU_08_DOKU_CAKE_EAT") && l->step == flags_step_index("STG3_20_12") &&
+               p->star_points >= 0 && l->star_points > p->star_points;
+    case S_SHOP_300:  // 300 shop points: seen there, or taken back down for the prize since the last look
+        return (p->shop_points < 300 && l->shop_points >= 300) ||
+               (p->shop_points >= 280 && l->shop_points >= 0 && l->shop_points < p->shop_points - 200);
+    }
+    return false;
+}
+
 static bool g_met[N_ACH];        // what each asked at the last look (the starting point after a load)
+static Look g_prev;              // (the last look, for special())
 static bool g_base_ok;           // g_met holds a look from this file
 static char g_last_map[32] = "-";
 static bool g_was_on;
@@ -262,6 +341,7 @@ void achievements_ttyd_frame(void) {
     pthread_mutex_unlock(&g_lock);
     if (!g_base_ok) {
         memcpy(g_met, met, sizeof met);
+        g_prev = l;
         g_base_ok = true;
         int already = 0;
         char ids[1024] = "";
@@ -280,13 +360,15 @@ void achievements_ttyd_frame(void) {
         return;
     }
     for (int i = 0; i < N_ACH; i++) {
-        if (met[i] && !g_met[i]) {
+        bool now = k_ach[i].kind == K_SPECIAL ? special(k_ach[i].n, &g_prev, &l) : met[i] && !g_met[i];
+        if (now) {
             char why[96];
             snprintf(why, sizeof why, "area %s, step %d", map, l.step);
             award(i, why);
         }
         g_met[i] = met[i];
     }
+    g_prev = l;
 }
 
 RT_ON_RESET(achievements_reset) {
@@ -324,7 +406,7 @@ bool ach_file_error(void) {
 bool ach_progress(int i, int *have, int *need, bool *percent) {
     if (i < 0 || i >= N_ACH) return false;
     int k = k_ach[i].kind;
-    if (k != K_LEVEL && k != K_RANK_ALL && k != K_GSW && k != K_POUCH) return false;
+    if (k != K_LEVEL && k != K_RANK_ALL && k != K_GSW && k != K_POUCH && k != K_FLAGS) return false;
     *percent = false;
     pthread_mutex_lock(&g_lock);
     bool ok = g_shown.ok;

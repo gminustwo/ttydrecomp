@@ -72,6 +72,9 @@ static const struct {
     {"curse_plane", 446714}, {"curse_paper", 430289}, {"curse_tube", 446719}, {"curse_boat", 430302},
     {"level_10", 446739}, {"level_20", 446740}, {"level_30", 446741}, {"star_pieces", 430321}, {"inn_50", 430306},
     {"power_bounce_15", 430336},
+    {"punis_at_magnus", 446756}, {"cake_win", 430294}, {"frankie", 446723}, {"stew", 446724}, {"sticky", 446725},
+    {"eight_bit", 430312}, {"jabble", 446752}, {"mowz", 446738}, {"coins_back", 430330}, {"trouble_1", 446734},
+    {"trouble_10", 446735}, {"trouble_20", 446736}, {"trouble_30", 446737}, {"shop_300", 430329}, {"pit_100", 430337},
 };
 #define N_IDS ((int)(sizeof k_ids / sizeof *k_ids))
 
