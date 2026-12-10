@@ -378,6 +378,10 @@ int flags_battle_units(BattleUnit *out) {
         if (!(heap_ptr(u, 0x470) || main_ptr(u, 0x470)) || !std_string(u + 0x18, out[i].kind, sizeof out[i].kind)) continue;
         out[i].ptr = u;
         out[i].hp = *(volatile int32_t *)(uintptr_t)(u + 0x46c);
+        out[i].allergic = *(volatile int32_t *)(uintptr_t)(u + 0x4d4);
+        out[i].atk_turns = *(volatile int32_t *)(uintptr_t)(u + 0x4c0), out[i].atk = *(volatile int32_t *)(uintptr_t)(u + 0x4c4);
+        out[i].def_turns = *(volatile int32_t *)(uintptr_t)(u + 0x4c8), out[i].def = *(volatile int32_t *)(uintptr_t)(u + 0x4cc);
+        out[i].fast = *(volatile int32_t *)(uintptr_t)(u + 0x4e8);
         n++;
     }
     return n;

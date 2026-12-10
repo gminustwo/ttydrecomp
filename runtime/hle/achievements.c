@@ -57,7 +57,9 @@ enum Kind {
     K_WORN,       // the badges s names ("ITEM_BADGE_A ITEM_BADGE_B") all worn at once (n: how many there are)
 };
 enum { B_GUS, B_EARLY_BIRD, B_TWO_FOR_ONE, B_GOLD_FUZZY, B_MAGNUS_HANDS, B_BOWSER_PIT, B_RAWK_HAWK, B_WINGS, B_ATOMIC_BOO,
-       B_BOO_BOO, B_FRIENDS, B_GRODUS, B_AMAZY, B_CRUMP_QUICK, B_MUTED, B_DOUBLE_PAIN, B_CORTEZ_SWORD };
+       B_BOO_BOO, B_FRIENDS, B_GRODUS, B_AMAZY, B_CRUMP_QUICK, B_MUTED, B_DOUBLE_PAIN, B_CORTEZ_SWORD, B_SHOWSTOPPER,
+       B_GULP_POKEY, B_GRUBBA_FAST, B_ALLERGIC, B_POISON_SHROOM, B_SWEET_TREAT, B_SWEET_FEAST, B_POWER_LIFT,
+       B_CROWD };
 enum { L_BADGES, L_RECIPES, L_TATTLES, L_COUNT };
 enum { S_PUNIS_AT_MAGNUS, S_CAKE_WIN, S_SHOP_300 };
 typedef struct {
@@ -174,6 +176,23 @@ static const Ach k_ach[] = {
       BATTLE, BOSS, K_BATTLE, NULL, B_CORTEZ_SWORD, 0),
     A("double_pain", "Twice the Pain", "Defeat the Shadow Queen wearing Double Pain.", BATTLE, BOSS, K_BATTLE, NULL,
       B_DOUBLE_PAIN, 0),
+    A("showstopper", "Curtain Call", "Defeat Bowser or Kammy Koopa in the Palace of Shadow with Showstopper.", BATTLE,
+      STAR, K_BATTLE, NULL, B_SHOWSTOPPER, 0),
+    A("gulp_pokey", "Whole Pokey", "Have Yoshi gulp down a Pokey or a Poison Pokey.", BATTLE, JUMP, K_BATTLE, NULL,
+      B_GULP_POKEY, 0),
+    A("grubba_fast", "Clean Fight", "Defeat Macho Grubba with him going Fast no more than once.", BATTLE, BOSS,
+      K_BATTLE, NULL, B_GRUBBA_FAST, 0),
+    A("allergic", "Achoo", "Make Mario Allergic in a battle.", BATTLE, JUMP, K_BATTLE, NULL, B_ALLERGIC, 0),
+    A("poison_shroom", "Lucky Mushroom", "Have a Poisoned Shroom heal Mario in a battle.", BATTLE, JUMP, K_BATTLE, NULL,
+      B_POISON_SHROOM, 0),
+    A("sweet_treat", "Sweet Tooth", "Recover at least 10 HP and 6 FP with one Sweet Treat.", BATTLE, STAR, K_BATTLE,
+      NULL, B_SWEET_TREAT, 0),
+    A("sweet_feast", "Second Helping", "Recover at least 40 HP and 18 FP with one Sweet Feast.", BATTLE, STAR, K_BATTLE,
+      NULL, B_SWEET_FEAST, 0),
+    A("power_lift", "Pumped Up", "Raise both Attack and Defense by 3 with one Power Lift.", BATTLE, STAR, K_BATTLE, NULL,
+      B_POWER_LIFT, 0),
+    A("crowd", "Crowd Pleaser", "Earn more than 3 bars of Star Power with one action.", BATTLE, STAR, K_BATTLE, NULL,
+      B_CROWD, 0),
     A("gus", "Past the Guard", "Defeat Gus in Rogueport.", BATTLE, JUMP, K_BATTLE, NULL, B_GUS, 0),
     A("early_bird", "Early Bird", "Defeat Gus before the Blooper.", BATTLE, JUMP, K_BATTLE, NULL, B_EARLY_BIRD, 0),
     A("two_for_one", "Both Tentacles", "Defeat the Blooper, taking out its tentacles together each time.", BATTLE,
@@ -400,6 +419,12 @@ static struct {
     char kind[64][48];
     int party_lost, partners_seen;    // HP Mario and the partner lost; UNITKIND_PARTY_* units seen
     bool other_partner;               // (a partner other than Bobbery, UNITKIND_PARTY_BARREL, seen)
+    int grubba_fast;                  // (Macho Grubba going Fast: his Fast turns from 0 to more)
+    int32_t fast_was[64];
+    uint32_t action_seq;              // (the action - a weapon asked for - the sums below are for)
+    int action_hp, action_fp, action_ap;  // (HP Mario and the partner, FP and Star Power gained in it)
+    int32_t fp_was, ap_was;
+    char action_weapon[64];
     bool bobbery;
     int seen[2], fell[2];             // [0] the Gullible partners (Doopliss's side), [1] Swoopers
     int hands_fell;                   // Magnus von Grapple's hands (ROCKET_PUNCH) destroyed
@@ -418,6 +443,43 @@ static bool enemy_starts(const char *kind, const char *name) {
     return !strncmp(kind, "UNITKIND_ENEMY_", 15) && !strncmp(kind + 15, name, strlen(name));
 }
 static bool party_kind(const char *kind) { return !strcmp(kind, "UNITKIND_MARIO") || !strncmp(kind, "UNITKIND_PARTY_", 15); }
+// Each attack's weapon: the attack scripts ask btl::command::GetWeaponAddress (0x700075e320: the unit id in w0, the
+// std::string it returns through x8) for the attacker's weapon - its name, MARIO_WEAPON_SUKI (Showstopper),
+// PARTY_WEAPON_PYS_LV1_* (Yoshi's Gulp), ITEM_WEAPON_* ... The last one asked for is the one hitting now.
+static GuestFn g_get_weapon;
+static char g_weapon[64];
+static uint32_t g_weapon_seq;  // (a count: each weapon asked for)
+static bool std_str(uint64_t s, char *out, size_t cap) {
+    if (!((s >= HEAP_BASE && s + 24 <= HEAP_BASE + HEAP_MAX) || (s >= 0x7000000000ull && s + 24 <= 0x7100000000ull))) return false;
+    uint8_t b = *(volatile uint8_t *)(uintptr_t)s;
+    uint64_t len = b & 1 ? *(volatile uint64_t *)(uintptr_t)(s + 8) : b >> 1;
+    uint64_t data = b & 1 ? *(volatile uint64_t *)(uintptr_t)(s + 16) : s + 1;
+    if (!len || len >= cap) return false;
+    memcpy(out, (const void *)(uintptr_t)data, len);
+    out[len] = 0;
+    for (uint64_t i = 0; i < len; i++) if (out[i] < 0x20 || out[i] > 0x7e) return false;
+    return true;
+}
+static void rt_get_weapon(Cpu *c) {
+    uint64_t res = c->x[8];
+    g_get_weapon(c);
+    char w[64];
+    if (!std_str(res, w, sizeof w)) return;
+    g_weapon_seq++;
+    if (!strcmp(w, g_weapon)) return;
+    snprintf(g_weapon, sizeof g_weapon, "%s", w);
+    static unsigned logged;
+    if (logged < 300) logged++, LOG("[battle] weapon %s\n", w);
+}
+void achievements_hooks_init(void) {
+    static bool hooked;
+    if (hooked) return;
+    g_get_weapon = dispatch_lookup(0x700075e320);
+    if (!g_get_weapon) return;
+    hle_override(0x700075e320, rt_get_weapon, "btl::command::GetWeaponAddress");
+    hooked = true;
+}
+
 static void battle_award(int which, const char *kind) {
     if (!g_base_ok || !g_settings.achievements) return;
     for (int i = 0; i < N_ACH; i++)
@@ -456,6 +518,13 @@ static void battle_defeated(const char *kind) {
     if (enemy_is(kind, "RAMPELL") && g_btl.seen[0] > 0 && g_btl.fell[0] >= g_btl.seen[0]) battle_award(B_FRIENDS, kind);
     if (enemy_is(kind, "BATTEN_LEADER")) battle_award(B_GRODUS, kind);
     if (enemy_is(kind, "TWINKLING_PANSY")) battle_award(B_AMAZY, kind);
+    if ((enemy_is(kind, "KOOPA") || enemy_is(kind, "KAMEC_OBABA")) && !strncmp(area, "las", 3) &&
+        !strcmp(g_weapon, "MARIO_WEAPON_SUKI"))  // (Showstopper)
+        battle_award(B_SHOWSTOPPER, kind);
+    if ((enemy_is(kind, "SAMBO") || enemy_is(kind, "SAMBO_MUMMY")) &&
+        (!strncmp(g_weapon, "PARTY_WEAPON_PYS_LV1", 20) || !strncmp(g_weapon, "PARTY_WEAPON_SWALLOW", 20)))  // (Gulp)
+        battle_award(B_GULP_POKEY, kind);
+    if (enemy_is(kind, "MACHO_GANCE") && g_btl.grubba_fast <= 1) battle_award(B_GRUBBA_FAST, kind);
     if (enemy_is(kind, "GONBABA") && flags_badge_worn("ITEM_BADGE_PIKKYORO_R") == 0) battle_award(B_MUTED, kind);
     if (enemy_is(kind, "SHADOW_QUEEN") && flags_badge_worn("ITEM_BADGE_2BAI_DAMAGE") > 0) battle_award(B_DOUBLE_PAIN, kind);
     if (enemy_is(kind, "CORTEZ") && flags_badge_worn("ITEM_BADGE_HAMMER_ONLY") > 0 && g_btl.bobbery && !g_btl.other_partner)
@@ -468,6 +537,7 @@ static void battle_frame(void) {
     if (!g_btl.on) {  // a new battle
         memset(&g_btl, 0, sizeof g_btl);
         g_btl.on = true;
+        g_btl.fp_was = g_btl.ap_was = -1;
         char kinds[512] = "";
         size_t at = 0;
         for (int i = 0; i < 64; i++)
@@ -495,13 +565,48 @@ static void battle_frame(void) {
             if (enemy_is(u[i].kind, "BASABASA")) g_btl.seen[1]++;
         } else if (u[i].ptr) {
             if (party_kind(u[i].kind) && u[i].hp < g_btl.hp[i]) g_btl.party_lost += g_btl.hp[i] - u[i].hp;
+            if (party_kind(u[i].kind) && u[i].hp > g_btl.hp[i] && g_btl.hp[i] > 0) {
+                g_btl.action_hp += u[i].hp - g_btl.hp[i];
+                if (!strcmp(u[i].kind, "UNITKIND_MARIO") && !strcmp(g_weapon, "ITEM_WEAPON_POISON_KINOKO"))
+                    battle_award(B_POISON_SHROOM, "UNITKIND_MARIO");
+            }
             if (g_btl.hp[i] > 0 && u[i].hp <= 0 && !strncmp(u[i].kind, "UNITKIND_ENEMY_", 15)) battle_defeated(u[i].kind);
             g_btl.hp[i] = u[i].hp;
         }
         if (!u[i].ptr) continue;
+        if (enemy_is(u[i].kind, "MACHO_GANCE") && u[i].fast > 0 && g_btl.fast_was[i] <= 0) g_btl.grubba_fast++;
+        g_btl.fast_was[i] = u[i].fast;
+        if (!strcmp(u[i].kind, "UNITKIND_MARIO")) {
+            if (u[i].allergic > 0) battle_award(B_ALLERGIC, "UNITKIND_MARIO");
+            if (!strcmp(g_weapon, "MARIO_WEAPON_MUKI") && u[i].atk >= 3 && u[i].def >= 3)  // (Power Lift)
+                battle_award(B_POWER_LIFT, "UNITKIND_MARIO");
+        }
         if (enemy_is(u[i].kind, "GESSO") && u[i].hp > 0) gesso_up = true;
         int arm = enemy_is(u[i].kind, "GESSO_LEFT_ARM") ? 0 : enemy_is(u[i].kind, "GESSO_RIGHT_ARM") ? 1 : -1;
         if (arm >= 0) arm_seen[arm] = true, arm_up[arm] = arm_up[arm] || u[i].hp > 0;
+    }
+    // (each action's gains: FP and Star Power from the pouch - work + 0x1c and + 0x22, pouch::SetFP / GetAP)
+    {
+        extern int flags_pouch_u16(unsigned off);
+        int32_t fp = flags_pouch_u16(0x1c), ap = flags_pouch_u16(0x22);
+        if (g_btl.action_seq != g_weapon_seq) {
+            static unsigned logged;
+            if ((g_btl.action_hp || g_btl.action_fp || g_btl.action_ap) && logged < 200)
+                logged++, LOG("[battle] that action (%s): +%d HP, +%d FP, +%d Star Power\n", g_btl.action_weapon,
+                              g_btl.action_hp, g_btl.action_fp, g_btl.action_ap);
+            g_btl.action_seq = g_weapon_seq, g_btl.action_hp = g_btl.action_fp = g_btl.action_ap = 0;
+            snprintf(g_btl.action_weapon, sizeof g_btl.action_weapon, "%s", g_weapon);
+        }
+        else {
+            if (fp > g_btl.fp_was && g_btl.fp_was >= 0) g_btl.action_fp += fp - g_btl.fp_was;
+            if (ap > g_btl.ap_was && g_btl.ap_was >= 0) g_btl.action_ap += ap - g_btl.ap_was;
+        }
+        g_btl.fp_was = fp, g_btl.ap_was = ap;
+        if (!strcmp(g_weapon, "MARIO_WEAPON_GENKI0") && g_btl.action_hp >= 10 && g_btl.action_fp >= 6)
+            battle_award(B_SWEET_TREAT, "UNITKIND_MARIO");
+        if (!strcmp(g_weapon, "MARIO_WEAPON_GENKI1") && g_btl.action_hp >= 40 && g_btl.action_fp >= 18)
+            battle_award(B_SWEET_FEAST, "UNITKIND_MARIO");
+        if (g_btl.action_ap >= 300) battle_award(B_CROWD, "UNITKIND_MARIO");  // (100 a bar: 3 at Chapter 3's 300)
     }
     // (the Blooper's tentacles: one down - its unit at 0 HP or gone - while the other still stands)
     bool alone = gesso_up && (arm_seen[0] || arm_seen[1]) && arm_up[0] != arm_up[1];

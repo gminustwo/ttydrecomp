@@ -455,6 +455,8 @@ void game_hooks_init(void) {  // (each boot, after dispatch_init)
     extern void motion_hooks_init(void);  // runtime/hle/motion.c
     motion_hooks_init();
     evt_skip_hook();
+    extern void achievements_hooks_init(void);  // runtime/hle/achievements.c (the battles' weapons)
+    achievements_hooks_init();
 }
 
 // The game's allocator reserves `want` bytes of address space for itself at startup (tools/patches.py, 62 GB): it
