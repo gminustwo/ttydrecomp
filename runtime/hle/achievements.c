@@ -64,6 +64,8 @@ static const Ach k_ach[] = {
       STORY, STAR, K_STEP, "STG2_25", 0, 0),
     A("grubba", "Title Shot", "Defeat Macho Grubba at the Glitz Pit and take the Gold Star.", STORY, STAR, K_STEP,
       "STG3_32", 0, 0),
+    A("doopliss_first", "Who's That?", "Beat the mysterious stranger in Creepy Steeple the first time.", STORY, BOSS,
+      K_STEP, "STG4_10_02", 0, 0),
     A("doopliss", "Name Reclaimed", "Defeat Doopliss in Creepy Steeple, take back your name and the Ruby Star.", STORY,
       STAR, K_STEP, "STG4_15_03", 0, 0),
     A("crump_keelhaul", "Repel Boarders", "Drive Lord Crump and his X-Nauts off Keelhaul Key.", STORY, BOSS, K_STEP,

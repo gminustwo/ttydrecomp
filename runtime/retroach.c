@@ -56,15 +56,24 @@ static const rc_api_host_t *host(void) {  // (LARECOMP_RA_HOST: a test server; e
     return &h;
 }
 
-// Each of ours (runtime/hle/achievements.c) and its achievement in the set, matched by what it asks - placed once the
-// set is known as the server gives it (cache/retroachievements-set.json, at the first login): until then nothing is sent
+// Each of ours (runtime/hle/achievements.c) and its achievement in the set (2026-12-09, from the set as the server gave
+// it at the user's login: game 4000, 124 achievements, 1000 points; each matched by what its conditions ask - the
+// GameCube game's story sequence, which the remake's step list follows, its partners' and pouch's fields, its flags)
 static const struct {
     const char *ours;
     uint32_t id;
 } k_ids[] = {
-    {"", 0},
+    {"blooper", 446715}, {"hooktail", 430281}, {"magnus", 446718}, {"grubba", 430297}, {"doopliss_first", 446720},
+    {"doopliss", 446722}, {"crump_keelhaul", 430328}, {"smorg", 446727}, {"garnet", 446728}, {"fahr_cannon", 430311},
+    {"magnus2", 430332}, {"gloomtail", 446729}, {"sirens", 446730}, {"bowser_kammy", 446732}, {"ending", 446733},
+    {"goombella", 446713}, {"koops", 430286}, {"flurrie", 446716}, {"yoshi", 430287}, {"vivian", 446721},
+    {"bobbery", 430300}, {"rank_super", 430338}, {"rank_ultra", 430322},
+    {"super_boots", 446717}, {"super_hammer", 430291}, {"ultra_boots", 446726}, {"ultra_hammer", 430310},
+    {"curse_plane", 446714}, {"curse_paper", 430289}, {"curse_tube", 446719}, {"curse_boat", 430302},
+    {"level_10", 446739}, {"level_20", 446740}, {"level_30", 446741}, {"star_pieces", 430321}, {"inn_50", 430306},
+    {"power_bounce_15", 430336},
 };
-#define N_IDS ((int)(sizeof k_ids / sizeof *k_ids) - 1)  // (the empty last)
+#define N_IDS ((int)(sizeof k_ids / sizeof *k_ids))
 
 static uint32_t set_id_of(const char *ours) {
     // (test) LARECOMP_RA_IDS=<ours>=<id>,...: those placed there instead (with a stand-in server, LARECOMP_RA_HOST)
