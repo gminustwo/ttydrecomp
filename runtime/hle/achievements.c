@@ -33,6 +33,7 @@ int flags_partner_joined(int id);
 int flags_partner_rank(int id);
 int flags_pouch_u16(unsigned off);
 int flags_shop_points(void);
+int flags_count_on(const char *prefix, const char *suffix);
 bool flags_read_gswf(const char *const *names, int n, int32_t *out);
 bool flags_read_gsw(const char *const *names, int n, int32_t *out);
 const char *game_level_name(void);
@@ -49,7 +50,9 @@ enum Kind {
     K_FLAG,       // flag s is on
     K_FLAGS,      // n of the flags named s with 1 to n2 ("GSWF_IRI_COMP_%02d") are on
     K_SPECIAL,    // a moment special() sees between two looks (n: which)
+    K_LOG,        // n entries of log n2 (L_*) on
 };
+enum { L_BADGES, L_RECIPES, L_TATTLES, L_COUNT };
 enum { S_PUNIS_AT_MAGNUS, S_CAKE_WIN, S_SHOP_300 };
 typedef struct {
     AchInfo info;
@@ -146,6 +149,13 @@ static const Ach k_ach[] = {
     A("trouble_20", "In Demand", "Finish 20 troubles.", SIDE, NOTE, K_FLAGS, "GSWF_IRI_COMP_%02d", 20, 30),
     A("trouble_30", "No Trouble Left", "Finish every trouble.", SIDE, NOTE, K_FLAGS, "GSWF_IRI_COMP_%02d", 30, 30),
     A("shop_300", "Loyal Customer", "Collect 300 shop points.", SIDE, COIN, K_SPECIAL, NULL, S_SHOP_300, 0),
+    // The Journal's logs: the game's badges (88, romfs data/character/data_character_item.elf), the Tattle log's
+    // entries (134, data/battle/data_Monosiri.elf), the recipes (RetroAchievements' 57)
+    A("badges_half", "Badge Collector", "Find 44 of the game's 88 badges.", GROWTH, BADGE, K_LOG, NULL, 44, L_BADGES),
+    A("badges_all", "Every Badge", "Find all 88 badges.", GROWTH, BADGE, K_LOG, NULL, 88, L_BADGES),
+    A("tattles_half", "Field Notes", "Fill half of the Tattle log.", GROWTH, NOTE, K_LOG, NULL, 67, L_TATTLES),
+    A("tattles_all", "Know-It-All", "Fill the whole Tattle log.", GROWTH, NOTE, K_LOG, NULL, 134, L_TATTLES),
+    A("recipes_all", "Master Chef", "Cook all 57 of Zess T.'s recipes.", SIDE, NOTE, K_LOG, NULL, 57, L_RECIPES),
     A("pit_100", "Bottom of the Pit", "Defeat what waits on the 100th floor of the Pit of 100 Trials.", SIDE, BOSS, K_FLAG,
       "GSWF_JON_ZONBABA_DEAD", 0, 0),
 };
@@ -248,7 +258,7 @@ static int find_name(const char *const *list, int n, const char *name) {
 typedef struct {
     bool ok;
     int step, level, ranks_at[3];  // ranks_at[r]: partners at rank r or above
-    int star_points, shop_points;
+    int star_points, shop_points, logs[L_COUNT];
     int32_t gswf[MAX_NAMES], gsw[MAX_NAMES];
 } Look;
 static int gswf_of(const Look *l, const char *name) { int k = find_name(g_gswf, g_ngswf, name); return k >= 0 ? l->gswf[k] : 0; }
@@ -264,6 +274,9 @@ static bool look(Look *l) {
         for (int id = 1; id < 8; id++) l->ranks_at[r] += flags_partner_joined(id) > 0 && flags_partner_rank(id) >= r;
     if (!flags_read_gswf(g_gswf, g_ngswf, l->gswf) || !flags_read_gsw(g_gsw, g_ngsw, l->gsw)) return false;
     l->star_points = flags_pouch_u16(0x3e);
+    l->logs[L_BADGES] = flags_count_on("SysItem_ITEM_BADGE_", "_Collected");  // (the badge log: every badge ever had)
+    l->logs[L_RECIPES] = flags_count_on("GSWF_COOKED_", "");                  // (gor_01_Cooking's cooking_flag)
+    l->logs[L_TATTLES] = flags_count_on("GSWF_BTL_MONOSIRI_", "");            // (the Tattle log's, 0x7000790f50)
     l->shop_points = flags_shop_points();
     l->ok = true;
     return true;
@@ -284,6 +297,7 @@ static int count_of(const Look *l, int i, int *need) {
         return c;
     }
     case K_SPECIAL: return 0;  // (earned by special(), not by a count)
+    case K_LOG: *need = a->n; return l->logs[a->n2] > 0 ? l->logs[a->n2] : 0;
     case K_LEVEL: *need = a->n; return l->level;
     case K_RANK_ALL: *need = 7; return l->ranks_at[a->n < 3 ? a->n : 2];
     case K_GSW: *need = a->n; return gsw_of(l, a->s);
@@ -406,7 +420,7 @@ bool ach_file_error(void) {
 bool ach_progress(int i, int *have, int *need, bool *percent) {
     if (i < 0 || i >= N_ACH) return false;
     int k = k_ach[i].kind;
-    if (k != K_LEVEL && k != K_RANK_ALL && k != K_GSW && k != K_POUCH && k != K_FLAGS) return false;
+    if (k != K_LEVEL && k != K_RANK_ALL && k != K_GSW && k != K_POUCH && k != K_FLAGS && k != K_LOG) return false;
     *percent = false;
     pthread_mutex_lock(&g_lock);
     bool ok = g_shown.ok;

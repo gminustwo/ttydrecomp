@@ -75,6 +75,8 @@ static const struct {
     {"punis_at_magnus", 446756}, {"cake_win", 430294}, {"frankie", 446723}, {"stew", 446724}, {"sticky", 446725},
     {"eight_bit", 430312}, {"jabble", 446752}, {"mowz", 446738}, {"coins_back", 430330}, {"trouble_1", 446734},
     {"trouble_10", 446735}, {"trouble_20", 446736}, {"trouble_30", 446737}, {"shop_300", 430329}, {"pit_100", 430337},
+    {"badges_half", 446773}, {"badges_all", 446743}, {"tattles_half", 446774}, {"tattles_all", 446744},
+    {"recipes_all", 446742},
 };
 #define N_IDS ((int)(sizeof k_ids / sizeof *k_ids))
 

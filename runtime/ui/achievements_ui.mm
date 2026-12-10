@@ -77,6 +77,11 @@ static void badge(ImDrawList *dl, int kind, ImVec2 c, float r, ImU32 ink) {
         dl->AddRect(P(-0.7f, -0.3f), P(-0.25f, 0.05f), ink, r * 0.1f, 0, t);
         L(-0.85f, 0.35f, 0.85f, 0.35f);
         break;
+    case ACH_BADGE_BADGE:  // a round badge on its pin
+        dl->AddCircle(P(0, 0.1f), r * 0.68f, ink, 24, t);
+        star(0, 0.12f, 0.36f, false);
+        L(-0.25f, -0.75f, 0.25f, -0.75f), L(0, -0.75f, 0, -0.58f);
+        break;
     case ACH_BADGE_COIN:  // a coin
         dl->AddCircle(c, r * 0.82f, ink, 24, t);
         dl->AddRect(P(-0.14f, -0.48f), P(0.14f, 0.48f), ink, r * 0.12f, 0, t);
