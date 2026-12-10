@@ -52,7 +52,7 @@ TTYDRecomp is in its early days, and the work goes on. Download it from
 - Shaders built on the start screen before the game starts, so nothing hitches the first time it's drawn
 - Emulator mods (F1 menu, Mods tab): game file (RomFS) mods made for Ryujinx / yuzu or a modded Switch
 - Save import: the start screen lists the saves of this game that Switch emulators keep on this computer
-- Achievements (F1 menu, Achievements tab; off until you turn them on), 80 so far: the story's milestones - each
+- Achievements (F1 menu, Achievements tab; off until you turn them on), 100 so far: the story's milestones - each
   chapter's boss and Crystal Star, Doopliss the first time, the partners joining and reaching Super and Ultra Rank, the
   boots, hammers and curses, levels 10, 20 and 30, all 100 Star Pieces, 50 nights at inns, 15 Power Bounce jumps in a
   row - side quests (the Trouble Center, the Pit of 100 Trials, shop points, Jabble, 8-bit Mario, Grifty's and Wonky's

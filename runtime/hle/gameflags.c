@@ -145,6 +145,17 @@ void flags_debug_frame(uint64_t frame) {
         fprintf(f, "badges %d recipes %d tattles %d\n", flags_count_on("SysItem_ITEM_BADGE_", "_Collected"),
                 flags_count_on("GSWF_COOKED_", ""), flags_tattles());
         uint64_t o = *(volatile uint64_t *)(uintptr_t)(0x7000000000ull + 0xece680);
+        {   // (the Pianta Parlor's scoreboard: yuu_03 setRanking, 0x7000a24ef0 - work + 0x5760 + i * 0x28: rank, record
+            //  float, pianta coins, date)
+            uint64_t w = work_obj();
+            for (int i = 0; w && heap_ptr(w, 0x5760 + 24 * 0x28) && i < 24; i++) {
+                uint64_t e = w + 0x5760 + (uint64_t)i * 0x28;
+                char d[40] = "";
+                std_string(e + 0x10, d, sizeof d);
+                fprintf(f, "ranking %d: rank %d record %.3f monte %d date %s\n", i, *(volatile int32_t *)(uintptr_t)e,
+                        (double)*(volatile float *)(uintptr_t)(e + 4), *(volatile int32_t *)(uintptr_t)(e + 8), d);
+            }
+        }
         {
             uint64_t w = work_obj();
             char b[64];
@@ -378,6 +389,10 @@ int flags_battle_units(BattleUnit *out) {
         if (!(heap_ptr(u, 0x470) || main_ptr(u, 0x470)) || !std_string(u + 0x18, out[i].kind, sizeof out[i].kind)) continue;
         out[i].ptr = u;
         out[i].hp = *(volatile int32_t *)(uintptr_t)(u + 0x46c);
+        out[i].allergic = *(volatile int32_t *)(uintptr_t)(u + 0x4d4);
+        out[i].atk_turns = *(volatile int32_t *)(uintptr_t)(u + 0x4c0), out[i].atk = *(volatile int32_t *)(uintptr_t)(u + 0x4c4);
+        out[i].def_turns = *(volatile int32_t *)(uintptr_t)(u + 0x4c8), out[i].def = *(volatile int32_t *)(uintptr_t)(u + 0x4cc);
+        out[i].fast = *(volatile int32_t *)(uintptr_t)(u + 0x4e8);
         n++;
     }
     return n;
@@ -402,4 +417,23 @@ int flags_badge_worn(const char *id) {
     for (int i = 0; i < 200; i++)
         if (std_string(w + 0x23f0 + (uint64_t)i * 0x18, s, sizeof s) && !strcmp(s, id)) n++;
     return n;
+}
+// The Pianta Parlor's scoreboards (gor_03's cabinet; yuu.bin SetYuu0nRankingData -> yuu_0n setRanking, 0x7000a24ef0
+// and its copies): per game the top 5 results, best first, 0x28 apart - rank s32, record float, pianta coins s32,
+// the date - at work + 0x54f0 (Plane, yuu_00), + 0x55c0 (Boat, yuu_01), + 0x5690 (Tube, yuu_02), + 0x5760 (Paper,
+// yuu_03). The best record and the most coins of a game's table (false: none or not known).
+bool flags_minigame_best(unsigned table, float *record, int *coins) {
+    uint64_t w = work_obj();
+    if (!w || !heap_ptr(w, table + 5 * 0x28)) return false;
+    bool any = false;
+    *record = 0, *coins = 0;
+    for (int i = 0; i < 5; i++) {
+        uint64_t e = w + table + (uint64_t)i * 0x28;
+        float r = *(volatile float *)(uintptr_t)(e + 4);
+        int m = *(volatile int32_t *)(uintptr_t)(e + 8);
+        if (r > *record) *record = r;
+        if (m > *coins) *coins = m;
+        any = any || r > 0;
+    }
+    return any;
 }
