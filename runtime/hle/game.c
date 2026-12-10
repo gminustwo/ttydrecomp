@@ -246,9 +246,12 @@ int32_t rt_whole_steps(uint64_t key, float step, uint64_t site) {
                 : (int32_t)step;
     static int off = -1;  // (test) LARECOMP_NO_WHOLE_STEPS=1: the game's own number, to compare
     if (off < 0) off = getenv("LARECOMP_NO_WHOLE_STEPS") != NULL;
-    static _Atomic uint32_t seen;  // (each site's first use, logged with the frame rate: where the timers run)
+    static _Atomic uint32_t seen;  // (each site's first use, logged with the frame rate: where the timers run; 32 at most)
     {
-        static const uint64_t sites[] = {0x70002bd408, 0x7000526450, 0x70006b107c, 0x700099367c, 0x70009936ec};
+        static const uint64_t sites[] = {0x70002bd408, 0x7000526450, 0x70006b107c, 0x700099367c, 0x70009936ec,
+                                         0x70006a2910, 0x7000275634, 0x700049fc2c, 0x700049fcc4, 0x700049fd88,
+                                         0x700049fe40, 0x700049fe84, 0x700049ff3c, 0x700049ffe4, 0x70004a031c,
+                                         0x7000a62484, 0x7000a70034};
         for (unsigned s = 0; s < sizeof sites / sizeof sites[0]; s++)
             if (sites[s] == site && !(atomic_fetch_or(&seen, 1u << s) & (1u << s)))
                 LOG("[steps] whole-step site %llx first used (%s, step %.3f, area %s)\n", (unsigned long long)site,
@@ -282,6 +285,74 @@ int32_t rt_whole_steps(uint64_t key, float step, uint64_t site) {
         }
     }
     return slot[i].whole;
+}
+
+// The GameCube-style pad's key repeat (tools/patches.py PAD_REPEAT_LOADS): its counters count 30-FPS frames, not
+// calls. A counter's value as loaded before the game's `subs #1`: + 1 - the 30-FPS frames this game frame (clock 0's
+// step, in 60 Hz vsyncs, halved and added up from frame to frame; one sum a frame for both counters), never past the
+// counter, so it still stops at 0 and the game repeats the key there. A counter at 0 or below (no key held) as it was.
+uint32_t rt_pad_repeat_load(uint32_t v) {
+    static uint32_t frame_seen;
+    static float acc;
+    static int32_t ticks = 1;
+    uint32_t frame = *(volatile uint32_t *)(uintptr_t)(MAIN_BASE + 0x2520810);  // (the game's frame number)
+    if (frame != frame_seen) {
+        frame_seen = frame;
+        uint64_t o = *(volatile uint64_t *)(uintptr_t)(MAIN_BASE + 0x2525028);
+        float step = o >= HEAP_BASE && o < HEAP_BASE + HEAP_MAX ? *(volatile float *)(uintptr_t)(o + 0x30) : 2.0f;
+        if (!(step > 0 && step < 1000)) step = 2.0f;
+        acc += step * 0.5f;
+        ticks = (int32_t)acc;
+        acc -= (float)ticks;
+    }
+    int32_t n = (int32_t)v;
+    if (n <= 0) return v;
+    int32_t t = ticks < n ? ticks : n;
+    return (uint32_t)(n + 1 - t);
+}
+
+// Characters' vertical motion (tools/patches.py _vmotion, 0x70005050ec's loop): the motion at st (+4 speed, +8, +0xc
+// and +0x10 its changes, +0x14 the counter in vsyncs, +0x20 a scale), n > 0 passes (the step, or twice it), mode bit 0
+// a constant speed. Each pass a vsync: the counter + 1, the speed changed on entering an odd one, the speed times the
+// scale added; a last partial pass (above 60 FPS) by its fraction, split where it enters a new vsync. Returns the
+// distance.
+float rt_vmotion(uint64_t st, float n, uint32_t mode) {
+    float *v = (float *)(uintptr_t)(st + 4), *acc = (float *)(uintptr_t)(st + 8), *jerk = (float *)(uintptr_t)(st + 0xc);
+    float *count = (float *)(uintptr_t)(st + 0x14);
+    float scale = *(float *)(uintptr_t)(st + 0x20), dy = 0;
+    if (!(n < 1000)) n = 1000;  // (as the game's loop would end, near enough)
+    if (mode & 1) {  // (a constant speed)
+        float sv = scale * *v;
+        for (; n > 0; n -= 1) {
+            float d = n < 1 ? sv * n : sv;  // (separate from the sum: no fused multiply-add, the game's rounding)
+            dy = d + dy;
+        }
+        return dy;
+    }
+    float k = *count, snap = *(float *)(uintptr_t)(st + 0x10);
+    for (; n > 0; n -= 1) {
+        float f = n < 1 ? n : 1, k1 = k + f;
+        int32_t in0 = (int32_t)ceilf(k), in1 = (int32_t)ceilf(k1);  // (the vsync the counter is in: entered a new one?)
+        if (in1 > in0) {
+            float pre = (float)in0 - k;  // (the pass's part still in the vsync before, at its speed: 0 at whole steps)
+            if (pre > 0) {
+                float d = scale * *v;
+                d *= pre;
+                dy = d + dy;
+                f -= pre;
+            }
+            if (in1 & 1) {
+                float j = snap + *jerk, a = j + *acc;
+                *jerk = j, *acc = a, *v = a + *v;
+            }
+        }
+        float d = scale * *v;
+        if (f < 1) d *= f;
+        dy = d + dy;
+        k = k1;
+    }
+    *count = k;
+    return dy;
 }
 
 // Cheats tab "999 of everything" (Fl4sh's 999+ Everything): each frame, through the game's pointer to Mario's
@@ -367,6 +438,31 @@ void game_pace_present(Cpu *c, int interval) {
         if (speed > 1 && speed <= 16) period = (uint64_t)(period / speed);
     }
     if (skip_fast()) period = 0;  // (a cutscene run to its end out of sight: as fast as the frames come)
+    {   // (debug) LARECOMP_WATCH_STEP=<present no.>: from then on, which code reads clock 1's step (the frame-step object
+        // + 0x68), all five clocks - dispatch.c's page watch, each function + offset logged once ([watch])
+        static long at = -2;
+        if (at == -2) at = getenv("LARECOMP_WATCH_STEP") ? atol(getenv("LARECOMP_WATCH_STEP")) : -1;
+        extern uint64_t renderer_present_count(void);
+        uint64_t o = *(volatile uint64_t *)(uintptr_t)(MAIN_BASE + 0x2525028);
+        if (at >= 0 && renderer_present_count() >= (uint64_t)at && o >= HEAP_BASE && o < HEAP_BASE + HEAP_MAX) {
+            extern uint64_t g_watch_lo, g_watch_hi;
+            extern void watch_arm(void);
+            g_watch_lo = o + 0x20, g_watch_hi = o + 0x138;  // (all five clocks)
+            watch_arm();
+            LOG("[watch] the clocks at %llx\n", (unsigned long long)g_watch_lo);
+            at = -1;
+        }
+    }
+    {   // (debug) LARECOMP_QUANT_CLOCK=<i>: clock i's speed 0 and 2 on alternate frames (whole steps at 120 FPS) - which
+        // clock a whole-step use rides on
+        static int q = -2;
+        if (q == -2) q = getenv("LARECOMP_QUANT_CLOCK") ? atoi(getenv("LARECOMP_QUANT_CLOCK")) : -1;
+        uint64_t o = *(volatile uint64_t *)(uintptr_t)(MAIN_BASE + 0x2525028);
+        if (q >= 0 && q < 5 && o >= HEAP_BASE && o < HEAP_BASE + HEAP_MAX) {
+            static uint32_t n;
+            *(volatile float *)(uintptr_t)(o + 0x20 + 0x38 * (uint64_t)q + 0xc) = (++n & 1) ? 2.0f : 0.0f;
+        }
+    }
     uint64_t now = plat_now_ns();
     if (!next || now > next + 4 * period) next = now;
     else plat_sleep_until_ns(next);

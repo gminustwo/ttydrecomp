@@ -14,6 +14,9 @@
 
 typedef __uint128_t u128;
 #define SI static inline __attribute__((always_inline))
+#ifdef RT_CVT_TRACE
+void rt_cvt_note(double x);  // (runtime/dispatch.c: its return address names the generated function)
+#endif
 #define SN static __attribute__((noinline))
 #define SIMD_CAT2(a, b) a##_##b
 #define SIMD_CAT(a, b) SIMD_CAT2(a, b)

@@ -283,7 +283,10 @@ static void *watch_thread(void *a) {
     (void)a;
     int r = plat_protect(watch_page, PLAT_PAGE, PLAT_PROT_NONE);
     fprintf(stderr, "[watch] page %llx protect -> %d\n", (unsigned long long)watch_page, r);
-    for (;;) { plat_protect(watch_page, PLAT_PAGE, PLAT_PROT_NONE); usleep(100); }
+    static int spin = -1;  // (debug) LARECOMP_WATCH_SPIN=1: re-armed without a pause (every access, or nearly; on a busy
+                           // page, Mario's actor, it hangs the game)
+    if (spin < 0) spin = getenv("LARECOMP_WATCH_SPIN") != NULL;
+    for (;;) { plat_protect(watch_page, PLAT_PAGE, PLAT_PROT_NONE); if (!spin) usleep(100); }
     return NULL;
 }
 void watch_arm(void) {
@@ -293,10 +296,29 @@ void watch_arm(void) {
     pthread_create(&t, NULL, watch_thread, NULL);
 }
 
+// (debug game library, built with -DRT_CVT_TRACE: private/tools/build_trace_lib.sh) A fraction made a whole number:
+// each generated function + offset doing it, once, with the value - the frame steps above 60 FPS (0.5 at 120) show up.
+__attribute__((noinline, visibility("default"))) void rt_cvt_note(double x) {
+    uint64_t ra = (uint64_t)__builtin_return_address(0);
+    static uint64_t seen[512];
+    static int nseen;
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+    pthread_mutex_lock(&lock);
+    bool found = false;
+    for (int i = 0; i < nseen && !found; i++) found = seen[i] == ra;
+    if (!found && nseen < 512) {
+        seen[nseen++] = ra;
+        uint64_t off = 0;
+        const char *nm = host_sym(ra, &off);
+        fprintf(stderr, "[cvt] %s+%llx made %g whole\n", nm ? nm : "?", (unsigned long long)off, x);
+    }
+    pthread_mutex_unlock(&lock);
+}
+
 bool rt_fault_watch(uint64_t fa, uint64_t pc) {
     if (!watch_page || fa < watch_page || fa >= watch_page + PLAT_PAGE) return false;
     if (fa >= g_watch_lo && fa < g_watch_hi) {
-        static char seen[64][48];
+        static char seen[160][48];
         static int nseen;
         const char *nm = host_sym(pc, NULL);
         if (!nm) nm = "?";
@@ -304,7 +326,7 @@ bool rt_fault_watch(uint64_t fa, uint64_t pc) {
         snprintf(key, sizeof key, "%.36s+%llx", nm, (unsigned long long)(fa - g_watch_lo));
         bool found = false;
         for (int i = 0; i < nseen; i++) found |= !strcmp(seen[i], key);
-        if (!found && nseen < 64) {
+        if (!found && nseen < 160) {
             snprintf(seen[nseen++], 48, "%s", key);
             fprintf(stderr, "[watch] +%#llx by %s\n", fa - g_watch_lo, nm);
         }

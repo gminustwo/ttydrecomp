@@ -130,9 +130,11 @@ bool gamelib_load(const char *game_dir, char *why, size_t why_size) {
             bool given = i == 0 && env && *env;  // LARECOMP_GAME_LIB: loaded as given, the library's own id decides
             if (!given && !id_matches(c[i])) {
                 snprintf(g_error, sizeof g_error, "%s was built for another version", c[i]);
+                LOG("[gamelib] not used: %s\n", g_error);
                 continue;
             }
             g_tables = open_lib(c[i]);
+            if (!g_tables) LOG("[gamelib] not used: %s\n", g_error);
             if (g_tables) {
                 unsigned long long nf = 0;
                 for (uint32_t m = 0; m < g_tables->nmods; m++) nf += *g_tables->counts[m];
