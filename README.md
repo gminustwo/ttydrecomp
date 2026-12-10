@@ -44,6 +44,10 @@ TTYDRecomp is in its early days, and the work goes on. Download it from
   stay in the middle. Original 16:9 is an option
 - Fl4sh's other mods as switches, no files to install: Level of Detail (no pop-in), the game's color filter and
   sharpening filter off, Faster Text, Easy Superguard, and 999 of everything (Cheats tab)
+- Every story scene skippable (F1 menu, Gameplay tab: Skip cutscenes, on by default): the game skips some scenes
+  itself with +; in the rest, its own Skip prompt now comes up a moment in, and + runs the scene to its end out of
+  sight - the screen covered and the sound off for the few seconds it takes - so the story carries on where the scene
+  leaves it. The whole opening, from the storybook to Rogueport's harbor, goes in one skip; + again stops a skip
 - The game's button prompts drawn for your controller - Xbox, PlayStation or keyboard - in the game's own style
 - Shaders built on the start screen before the game starts, so nothing hitches the first time it's drawn
 - Emulator mods (F1 menu, Mods tab): game file (RomFS) mods made for Ryujinx / yuzu or a modded Switch

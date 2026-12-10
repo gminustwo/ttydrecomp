@@ -128,6 +128,8 @@ typedef struct {
     bool color_filter;       // Video: the game's color filter (off: Disabled Color Filter)
     bool sharpening;         // Video: the game's sharpening filter (off: Disabled Sharpening Filter)
     bool fast_text;          // Gameplay: Faster text, skippable (Faster Text Speed; on by itself at 60 FPS)
+    bool skip_cutscenes;     // Gameplay: + skips the scenes the game doesn't skip itself, run to their end out of sight
+                             // (runtime/hle/skip.c)
     bool easy_superguard;    // Gameplay: a guard counts as a Superguard (Easy Superguard)
     bool cheat_999;          // Cheats: 999 coins, BP, Star Pieces and Pianta coins, 99 Star Points and Shine Sprites
     bool vsync;          // no tearing: vsync_mode isn't VSYNC_IMMEDIATE (kept in step with it)
