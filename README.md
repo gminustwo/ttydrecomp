@@ -48,11 +48,14 @@ TTYDRecomp is in its early days, and the work goes on. Download it from
 - Shaders built on the start screen before the game starts, so nothing hitches the first time it's drawn
 - Emulator mods (F1 menu, Mods tab): game file (RomFS) mods made for Ryujinx / yuzu or a modded Switch
 - Save import: the start screen lists the saves of this game that Switch emulators keep on this computer
-- Achievements (F1 menu, Achievements tab; off until you turn them on): the story's milestones - each chapter's boss
-  and Crystal Star, Doopliss the first time, the partners joining and reaching Super and Ultra Rank, the boots, hammers and curses, levels 10,
-  20 and 30, all 100 Star Pieces, 50 nights at inns, 15 Power Bounce jumps in a row - earned as they happen in play,
-  with a popup, and kept in `achievements.txt` next to the `save` folder. They follow RetroAchievements' set for the
-  GameCube game (by LogicalFallacy and Pie345), in our own words; what a file already holds when it's loaded doesn't
+- Achievements (F1 menu, Achievements tab; off until you turn them on), 73 so far: the story's milestones - each
+  chapter's boss and Crystal Star, Doopliss the first time, the partners joining and reaching Super and Ultra Rank, the
+  boots, hammers and curses, levels 10, 20 and 30, all 100 Star Pieces, 50 nights at inns, 15 Power Bounce jumps in a
+  row - side quests (the Trouble Center, the Pit of 100 Trials, shop points, Jabble, 8-bit Mario), the Journal's logs
+  (badges, Tattles, recipes) and battles (bosses beaten a certain way, Gus, the Glitz Pit's champion and surprise
+  guest, the Atomic Boo, an Amazy Dayzee) - earned as they happen in play, with a popup, and kept in
+  `achievements.txt` next to the `save` folder. They follow RetroAchievements' set for the GameCube game (by
+  LogicalFallacy and Pie345), in our own words; what a file already holds when it's loaded doesn't
   count, cheats don't stop them. Popups can be turned off on their own (still earned). More of the set to come
 - RetroAchievements (Achievements tab): log in with your retroachievements.org account (or from your phone, with a QR
   code) and the achievements you earn go to it, to that GameCube set, in Casual mode (RetroAchievements lets ports use

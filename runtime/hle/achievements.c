@@ -51,7 +51,10 @@ enum Kind {
     K_FLAGS,      // n of the flags named s with 1 to n2 ("GSWF_IRI_COMP_%02d") are on
     K_SPECIAL,    // a moment special() sees between two looks (n: which)
     K_LOG,        // n entries of log n2 (L_*) on
+    K_BATTLE,     // a moment in a battle battle_event() sees (n: which)
 };
+enum { B_GUS, B_EARLY_BIRD, B_TWO_FOR_ONE, B_GOLD_FUZZY, B_MAGNUS_HANDS, B_BOWSER_PIT, B_RAWK_HAWK, B_WINGS, B_ATOMIC_BOO,
+       B_BOO_BOO, B_FRIENDS, B_GRODUS, B_AMAZY, B_CRUMP_QUICK };
 enum { L_BADGES, L_RECIPES, L_TATTLES, L_COUNT };
 enum { S_PUNIS_AT_MAGNUS, S_CAKE_WIN, S_SHOP_300 };
 typedef struct {
@@ -67,6 +70,8 @@ enum { P_GOOMBELLA = 1, P_KOOPS, P_BOBBERY, P_YOSHI, P_FLURRIE, P_VIVIAN, P_MOWZ
 static const Ach k_ach[] = {
     // The story: each chapter's boss and Crystal Star, and the turns in between (the steps the scripts set there)
     A("blooper", "Calamari Calamity", "Defeat the Blooper in the Rogueport Sewers.", STORY, BOSS, K_STEP, "STG0_19", 0, 0),
+    A("red_bones", "Bones in the Castle", "Defeat the Red Bones in Hooktail Castle.", STORY, BOSS, K_STEP, "STG1_11", 0,
+      0),
     A("hooktail", "Dragon in the Castle", "Defeat Hooktail and take the Diamond Star.", STORY, STAR, K_STEP, "STG1_17", 0, 0),
     A("magnus", "Big Tree, Bigger Robot", "Defeat Magnus von Grapple in the Great Tree and take the Emerald Star.",
       STORY, STAR, K_STEP, "STG2_25", 0, 0),
@@ -76,6 +81,7 @@ static const Ach k_ach[] = {
       K_STEP, "STG4_10_02", 0, 0),
     A("doopliss", "Name Reclaimed", "Defeat Doopliss in Creepy Steeple, take back your name and the Ruby Star.", STORY,
       STAR, K_STEP, "STG4_15_03", 0, 0),
+    A("cortez", "Pirate's Treasure", "Defeat Cortez and take the Sapphire Star.", STORY, STAR, K_STEP, "STG5_33", 0, 0),
     A("crump_keelhaul", "Repel Boarders", "Drive Lord Crump and his X-Nauts off Keelhaul Key.", STORY, BOSS, K_STEP,
       "STG5_43", 0, 0),
     A("smorg", "Last Stop", "Defeat the Smorg on top of the Excess Express.", STORY, BOSS, K_STEP, "STG6_48", 0, 0),
@@ -156,12 +162,38 @@ static const Ach k_ach[] = {
     A("tattles_half", "Field Notes", "Fill half of the Tattle log.", GROWTH, NOTE, K_LOG, NULL, 67, L_TATTLES),
     A("tattles_all", "Know-It-All", "Fill the whole Tattle log.", GROWTH, NOTE, K_LOG, NULL, 134, L_TATTLES),
     A("recipes_all", "Master Chef", "Cook all 57 of Zess T.'s recipes.", SIDE, NOTE, K_LOG, NULL, 57, L_RECIPES),
+    // Battles: the enemies' units, as the battle holds them (gameflags.c flags_battle_units)
+    A("crump_quick", "Timed Hits", "Defeat Lord Crump at the harbor within two turns.", BATTLE, JUMP, K_BATTLE, NULL,
+      B_CRUMP_QUICK, 0),
+    A("gus", "Past the Guard", "Defeat Gus in Rogueport.", BATTLE, JUMP, K_BATTLE, NULL, B_GUS, 0),
+    A("early_bird", "Early Bird", "Defeat Gus before the Blooper.", BATTLE, JUMP, K_BATTLE, NULL, B_EARLY_BIRD, 0),
+    A("two_for_one", "Both Tentacles", "Defeat the Blooper, taking out its tentacles together each time.", BATTLE,
+      BOSS, K_BATTLE, NULL, B_TWO_FOR_ONE, 0),
+    A("gold_fuzzy", "Golden Guard", "Defeat the Gold Fuzzy while losing less than 3 HP in the fight.", BATTLE, BOSS,
+      K_BATTLE, NULL, B_GOLD_FUZZY, 0),
+    A("magnus_hands", "Hands Off", "Defeat Magnus von Grapple without destroying his hands.", BATTLE, BOSS, K_BATTLE,
+      NULL, B_MAGNUS_HANDS, 0),
+    A("wings_of_night", "Night Flight", "Beat the Wings of Night in the Glitz Pit.", BATTLE, JUMP, K_BATTLE, NULL,
+      B_WINGS, 0),
+    A("bowser_pit", "Surprise Guest", "Defeat Bowser in the Glitz Pit.", BATTLE, BOSS, K_BATTLE, NULL, B_BOWSER_PIT,
+      0),
+    A("rawk_hawk", "New Champion", "Defeat Rawk Hawk and take the title.", BATTLE, BOSS, K_BATTLE, NULL, B_RAWK_HAWK, 0),
+    A("atomic_boo", "Boo Buster", "Defeat the Atomic Boo in Creepy Steeple.", BATTLE, BOSS, K_BATTLE, NULL,
+      B_ATOMIC_BOO, 0),
+    A("boo_boo", "Solo Scare", "Defeat the Atomic Boo with no partner in the fight.", BATTLE, BOSS, K_BATTLE, NULL,
+      B_BOO_BOO, 0),
+    A("fight_friends", "Old Friends", "Defeat Doopliss after beating every partner on his side.", BATTLE, BOSS,
+      K_BATTLE, NULL, B_FRIENDS, 0),
+    A("grodus", "Grounded Grodus", "Defeat Sir Grodus in the Palace of Shadow.", BATTLE, BOSS, K_BATTLE, NULL,
+      B_GRODUS, 0),
+    A("amazy", "Golden Flower", "Defeat an Amazy Dayzee.", BATTLE, STAR, K_BATTLE, NULL, B_AMAZY, 0),
     A("pit_100", "Bottom of the Pit", "Defeat what waits on the 100th floor of the Pit of 100 Trials.", SIDE, BOSS, K_FLAG,
       "GSWF_JON_ZONBABA_DEAD", 0, 0),
 };
 #define N_ACH ((int)(sizeof k_ach / sizeof *k_ach))
 
-static const char *const k_groups[ACH_GROUPS] = {"Story", "Partners", "Boots, hammers and curses", "Mario", "Side quests"};
+static const char *const k_groups[ACH_GROUPS] = {"Story", "Partners", "Boots, hammers and curses", "Mario", "Side quests",
+                                                    "Battles"};
 
 // ------------------------------------------------------------------ earned: achievements.txt
 // One line per achievement earned: its id and when (Unix time). Read once; each new one appended.
@@ -296,7 +328,7 @@ static int count_of(const Look *l, int i, int *need) {
         *need = a->n;
         return c;
     }
-    case K_SPECIAL: return 0;  // (earned by special(), not by a count)
+    case K_SPECIAL: case K_BATTLE: return 0;  // (earned at a moment, not by a count)
     case K_LOG: *need = a->n; return l->logs[a->n2] > 0 ? l->logs[a->n2] : 0;
     case K_LEVEL: *need = a->n; return l->level;
     case K_RANK_ALL: *need = 7; return l->ranks_at[a->n < 3 ? a->n : 2];
@@ -330,8 +362,121 @@ static char g_last_map[32] = "-";
 static bool g_was_on;
 static struct { bool ok; int have[N_ACH], need[N_ACH]; } g_shown;  // (the tab's counts: the latest look)
 
+// ------------------------------------------------------------------ battles, every frame
+// A battle's units come and go in the 64 slots; a unit of the enemy's whose HP goes from above 0 to 0 is defeated
+// (one that leaves with HP left ran or was taken off). Per battle: what was seen, what fell, the HP Mario and the
+// partner lost.
+#include "gameflags_battle.h"
+static struct {
+    bool on;                          // units are there
+    uint64_t ptr[64];
+    int32_t hp[64];
+    char kind[64][48];
+    int party_lost, partners_seen;    // HP Mario and the partner lost; UNITKIND_PARTY_* units seen
+    int seen[2], fell[2];             // [0] the Gullible partners (Doopliss's side), [1] Swoopers
+    int hands_fell;                   // Magnus von Grapple's hands (ROCKET_PUNCH) destroyed
+    bool arm_alone_fail;              // a Blooper tentacle down while the other stood (longer than half a second)
+    int64_t arm_alone_since;          // (ms; 0: not now)
+} g_btl;
+static int64_t ms_now(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+static bool enemy_is(const char *kind, const char *name) {  // UNITKIND_ENEMY_<name>
+    return !strncmp(kind, "UNITKIND_ENEMY_", 15) && !strcmp(kind + 15, name);
+}
+static bool enemy_starts(const char *kind, const char *name) {
+    return !strncmp(kind, "UNITKIND_ENEMY_", 15) && !strncmp(kind + 15, name, strlen(name));
+}
+static bool party_kind(const char *kind) { return !strcmp(kind, "UNITKIND_MARIO") || !strncmp(kind, "UNITKIND_PARTY_", 15); }
+static void battle_award(int which, const char *kind) {
+    if (!g_base_ok || !g_settings.achievements) return;
+    for (int i = 0; i < N_ACH; i++)
+        if (k_ach[i].kind == K_BATTLE && k_ach[i].n == which) {
+            char why[128];
+            snprintf(why, sizeof why, "%s defeated, area %s", kind + (strncmp(kind, "UNITKIND_", 9) ? 0 : 9),
+                     game_level_name());
+            award(i, why);
+        }
+}
+static void battle_defeated(const char *kind) {
+    static unsigned logged;
+    const char *area = game_level_name();  // (the field's: game.c keeps it through a battle)
+    int turn = flags_battle_turn();
+    if (logged < 200) logged++, LOG("[battle] %s defeated (turn %d, party lost %d HP so far)\n", kind, turn, g_btl.party_lost);
+    if (enemy_is(kind, "KANBU1") && !strncmp(area, "gor", 3) && turn >= 0 && turn <= 2) battle_award(B_CRUMP_QUICK, kind);
+    if (enemy_starts(kind, "GULLIBLE_")) g_btl.fell[0]++;
+    if (enemy_is(kind, "BASABASA")) g_btl.fell[1]++;
+    if (enemy_starts(kind, "ROCKET_PUNCH")) g_btl.hands_fell++;
+    if (enemy_is(kind, "MONBAN")) {
+        battle_award(B_GUS, kind);
+        int at = flags_story_index();
+        if (at >= 0 && at <= 20) battle_award(B_EARLY_BIRD, kind);  // (before STG0_19 passes: the Blooper)
+    }
+    if (enemy_is(kind, "GESSO") && !g_btl.arm_alone_fail) battle_award(B_TWO_FOR_ONE, kind);
+    if (enemy_is(kind, "GOLD_CHOROBON") && g_btl.party_lost < 3) battle_award(B_GOLD_FUZZY, kind);
+    if (enemy_is(kind, "MAHORN") && !g_btl.hands_fell) battle_award(B_MAGNUS_HANDS, kind);
+    if (enemy_is(kind, "BASABASA") && !strncmp(area, "tou", 3) && g_btl.fell[1] >= g_btl.seen[1] && g_btl.seen[1] >= 2)
+        battle_award(B_WINGS, kind);
+    if (enemy_is(kind, "KOOPA_TOU")) battle_award(B_BOWSER_PIT, kind);
+    if (enemy_is(kind, "CHAMPION")) battle_award(B_RAWK_HAWK, kind);
+    if (enemy_is(kind, "ATMIC_TERESA")) {
+        battle_award(B_ATOMIC_BOO, kind);
+        if (!g_btl.partners_seen) battle_award(B_BOO_BOO, kind);
+    }
+    if (enemy_is(kind, "RAMPELL") && g_btl.seen[0] > 0 && g_btl.fell[0] >= g_btl.seen[0]) battle_award(B_FRIENDS, kind);
+    if (enemy_is(kind, "BATTEN_LEADER")) battle_award(B_GRODUS, kind);
+    if (enemy_is(kind, "TWINKLING_PANSY")) battle_award(B_AMAZY, kind);
+}
+static void battle_frame(void) {
+    static BattleUnit u[64];
+    int n = flags_battle_units(u);
+    if (n <= 0) { g_btl.on = false; return; }
+    if (!g_btl.on) {  // a new battle
+        memset(&g_btl, 0, sizeof g_btl);
+        g_btl.on = true;
+        char kinds[512] = "";
+        size_t at = 0;
+        for (int i = 0; i < 64; i++)
+            if (u[i].ptr) {
+                int w = snprintf(kinds + at, sizeof kinds - at, "%s%s", at ? " " : "",
+                                 u[i].kind + (strncmp(u[i].kind, "UNITKIND_", 9) ? 0 : 9));
+                if (w > 0 && at + (size_t)w < sizeof kinds) at += (size_t)w;
+            }
+        static unsigned logged;
+        if (logged < 100) logged++, LOG("[battle] begins (area %s): %s\n", game_level_name(), kinds);
+    }
+    bool arm_up[2] = {false, false}, arm_seen[2] = {false, false}, gesso_up = false;
+    for (int i = 0; i < 64; i++) {
+        if (u[i].ptr != g_btl.ptr[i] || strcmp(u[i].kind, g_btl.kind[i])) {  // a unit comes in (or the slot empties)
+            g_btl.ptr[i] = u[i].ptr;
+            snprintf(g_btl.kind[i], sizeof g_btl.kind[i], "%s", u[i].ptr ? u[i].kind : "");
+            g_btl.hp[i] = u[i].ptr ? u[i].hp : 0;
+            if (!u[i].ptr) continue;
+            if (!strncmp(u[i].kind, "UNITKIND_PARTY_", 15)) g_btl.partners_seen++;
+            if (enemy_starts(u[i].kind, "GULLIBLE_")) g_btl.seen[0]++;
+            if (enemy_is(u[i].kind, "BASABASA")) g_btl.seen[1]++;
+        } else if (u[i].ptr) {
+            if (party_kind(u[i].kind) && u[i].hp < g_btl.hp[i]) g_btl.party_lost += g_btl.hp[i] - u[i].hp;
+            if (g_btl.hp[i] > 0 && u[i].hp <= 0 && !strncmp(u[i].kind, "UNITKIND_ENEMY_", 15)) battle_defeated(u[i].kind);
+            g_btl.hp[i] = u[i].hp;
+        }
+        if (!u[i].ptr) continue;
+        if (enemy_is(u[i].kind, "GESSO") && u[i].hp > 0) gesso_up = true;
+        int arm = enemy_is(u[i].kind, "GESSO_LEFT_ARM") ? 0 : enemy_is(u[i].kind, "GESSO_RIGHT_ARM") ? 1 : -1;
+        if (arm >= 0) arm_seen[arm] = true, arm_up[arm] = arm_up[arm] || u[i].hp > 0;
+    }
+    // (the Blooper's tentacles: one down - its unit at 0 HP or gone - while the other still stands)
+    bool alone = gesso_up && (arm_seen[0] || arm_seen[1]) && arm_up[0] != arm_up[1];
+    if (!alone) g_btl.arm_alone_since = 0;
+    else if (!g_btl.arm_alone_since) g_btl.arm_alone_since = ms_now();
+    else if (ms_now() - g_btl.arm_alone_since > 500) g_btl.arm_alone_fail = true;
+}
+
 void achievements_ttyd_frame(void) {
     static unsigned frame;
+    battle_frame();
     if (++frame % 15) return;  // (twice a second at 30 FPS)
     if (!g_prepared) prepare();
     // from the title screen into a file (a load, a new game, back to the title): a new starting point

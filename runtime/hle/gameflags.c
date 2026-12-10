@@ -353,3 +353,33 @@ int flags_tattles(void) {
     for (int i = 0; i < 8; i++) n += __builtin_popcount(*(volatile uint32_t *)(uintptr_t)(o + 0x1cfc + i * 4));
     return n;
 }
+
+// ------------------------------------------------------------------ the battle's units
+// [main + 0xece680] (a static of main's) + 0x38 + i * 8, 64 of them (btl::unit::GetHP 0x700072afa0 and
+// GetUnitKindBase 0x7000728910 read them so): the kind's name (UNITKIND_ENEMY_*, UNITKIND_MARIO, UNITKIND_PARTY_*) a
+// std::string at +0x18, the HP an s32 at +0x46c (KillUnit, 0x700065cb30, sets it to 0). Empty slots: ptr 0.
+#include "gameflags_battle.h"
+int flags_battle_units(BattleUnit *out) {
+    uint64_t b = *(volatile uint64_t *)(uintptr_t)(0x7000000000ull + 0xece680);
+    if (!main_ptr(b, 0x38 + 64 * 8) && !heap_ptr(b, 0x38 + 64 * 8)) return -1;
+    int n = 0;
+    for (int i = 0; i < 64; i++) {
+        uint64_t u = *(volatile uint64_t *)(uintptr_t)(b + 0x38 + (uint64_t)i * 8);
+        out[i].ptr = 0;
+        if (!(heap_ptr(u, 0x470) || main_ptr(u, 0x470)) || !std_string(u + 0x18, out[i].kind, sizeof out[i].kind)) continue;
+        out[i].ptr = u;
+        out[i].hp = *(volatile int32_t *)(uintptr_t)(u + 0x46c);
+        n++;
+    }
+    return n;
+}
+int flags_battle_count(void) {  // (the units there now; 0 outside a battle)
+    static BattleUnit u[64];
+    int n = flags_battle_units(u);
+    return n > 0 ? n : 0;
+}
+int flags_battle_turn(void) {  // the battle's turn (GetTurn, 0x700065d4b0: an s32 at battle + 4); -1 not known
+    uint64_t b = *(volatile uint64_t *)(uintptr_t)(0x7000000000ull + 0xece680);
+    if (!main_ptr(b, 8) && !heap_ptr(b, 8)) return -1;
+    return *(volatile int32_t *)(uintptr_t)(b + 4);
+}
