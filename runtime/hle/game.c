@@ -320,6 +320,12 @@ void game_pace_present(int interval) {
         }
     }
     uint64_t period = fps > 60 ? (uint64_t)(1e9 / fps) : (uint64_t)(1e9 * (interval > 0 ? interval : 1) / 60);
+    {   // (test) LARECOMP_TEST_SPEED=<n>: frames n times as often - the game n times as fast below 60 FPS, for long
+        // scripted runs (its frames step by a fixed time there); its audio and movies don't follow
+        static double speed = -1;
+        if (speed < 0) speed = getenv("LARECOMP_TEST_SPEED") ? atof(getenv("LARECOMP_TEST_SPEED")) : 0;
+        if (speed > 1 && speed <= 16) period = (uint64_t)(period / speed);
+    }
     uint64_t now = plat_now_ns();
     if (!next || now > next + 4 * period) next = now;
     else plat_sleep_until_ns(next);
@@ -331,8 +337,30 @@ void game_pace_present(int interval) {
     g_sim_ns += period;
 }
 
-// Cutscene skipping (LARECOMP_SKIP_CINEMATICS): not hooked yet
+// (Prime's cutscene skipping: none here - TTYD's own skip below)
 int rt_skip_cinematics(void) { return 0; }
+
+// The game's own "+ Skip" prompt, logged: each time a scene offers it, a [skip] line with the area. The scripts run
+// their skippable scenes through helper::evt_skip (romfs script/wld/fld/helper/helper_evt_skip.bin; every map script
+// imports it): a scene with an abort callback (89 of them: boss scenes, ship / blimp / train / gondola trips, the
+// inn, cooking results, Glitz Pit match openings, the Game Over scene...) calls helper::evt_skip::Enable() from its
+// own main function, and the runner (StepRunEx) then shows the prompt, once the cutscene bars are in, through the
+// AngelScript function ui::hud::SkipOn() - 0x7000984510, registered at main + 0x2605d50 by 0x7000990710; the scripts
+// call it through that pointer, so an override sees it (dispatch.c hle_override). The game's own code runs as it is.
+static GuestFn g_skip_on;
+static void rt_skip_on(Cpu *c) {
+    static _Atomic int n;
+    if (atomic_fetch_add(&n, 1) < 200) LOG("[skip] the game's Skip prompt shown (area %s)\n", game_level_name());
+    g_skip_on(c);
+}
+static void evt_skip_hook(void) {
+    static bool hooked;
+    if (hooked) return;
+    g_skip_on = dispatch_lookup(0x7000984510);
+    if (!g_skip_on) return;
+    hle_override(0x7000984510, rt_skip_on, "ui::hud::SkipOn");
+    hooked = true;
+}
 
 // Field of view: the game's own until its camera is found
 int rt_fov(void) { return g_settings.fov; }
@@ -383,6 +411,7 @@ bool ui_stretched(void) {
 void game_hooks_init(void) {  // (each boot, after dispatch_init)
     extern void motion_hooks_init(void);  // runtime/hle/motion.c
     motion_hooks_init();
+    evt_skip_hook();
 }
 
 // The game's allocator reserves `want` bytes of address space for itself at startup (tools/patches.py, 62 GB): it
