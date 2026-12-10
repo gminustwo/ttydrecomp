@@ -71,6 +71,22 @@ static void area_frame(void) {
     LOG("[state] area %s%s%s%s\n", now, region ? " (" : "", region ? region : "", region ? ")" : "");
 }
 
+// Where the player is, for RetroAchievements' presence (runtime/retroach.c): the area's region and the story's chapter
+// ("Glitz Pit, Chapter 3"); false on the title screen and before a map is loaded
+bool game_presence(char *out, size_t cap) {
+    const char *map = game_level_name(), *region = region_name(map);
+    if (!strcmp(map, "-") || !strncmp(map, "dmo", 3)) return false;
+    extern bool flags_story_step(char *out, size_t cap);  // (runtime/hle/gameflags.c: "STG3_31")
+    char step[64], chapter[32] = "";
+    if (flags_story_step(step, sizeof step) && !strncmp(step, "STG", 3) && step[3] >= '0' && step[3] <= '9') {
+        int c = step[3] - '0';
+        snprintf(chapter, sizeof chapter, "%s", c == 0 ? "Prologue" : c == 9 ? "Epilogue" : "");
+        if (!chapter[0]) snprintf(chapter, sizeof chapter, "Chapter %d", c);
+    }
+    snprintf(out, cap, "%s%s%s", region ? region : map, chapter[0] ? ", " : "", chapter);
+    return true;
+}
+
 RT_ON_RESET(area_reset) {  // (a reboot: back to the title screen, no map yet)
     snprintf(g_area[!g_area_cur], sizeof g_area[0], "-");
     g_area_cur = !g_area_cur;
@@ -283,10 +299,13 @@ void game_pace_present(int interval) {
     atmo_cheats_frame();
     cheat_999();
     area_frame();
+    { extern void achievements_ttyd_frame(void); achievements_ttyd_frame(); }  // (runtime/hle/achievements.c)
     {   // (test) LARECOMP_MEMSCAN: runtime/hle/memscan.c
         extern void memscan_frame(uint64_t);
         extern uint64_t renderer_present_count(void);
         memscan_frame(renderer_present_count());
+        extern void flags_debug_frame(uint64_t);  // (test) LARECOMP_DUMP_FLAGS: runtime/hle/gameflags.c
+        flags_debug_frame(renderer_present_count());
     }
     // (the Switch's display: 60 Hz; the game presents every second vsync, or every one with the 60 FPS mod. Before
     // 2026-11-29 the vsync rate was the Frame rate setting, so 90 and 120 sped the whole game up. Above 60 the game

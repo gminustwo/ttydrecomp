@@ -1982,7 +1982,7 @@ static void tabs_body(float scale, bool in_game, void (*prelaunch)(float)) {
     // Gameplay, Video, Audio, Controls, Mods, Cheats, Achievements, Completion, Report a bug, Quit
     static const int order[] = {6, 0, 7, 1, 8, 2, 5, 11, 12, 10, 9};  // (7, Advanced: was LAS Recomp's Cosmetics)
     for (int i : order)  // (Quit: in game only - the start screen has its own QUIT)
-        if ((i != 9 || !prelaunch) && (PRIME_OPTIONS || (i != 11 && i != 12)))  // (TTYD's own Gameplay, Cheats)
+        if ((i != 9 || !prelaunch) && (PRIME_OPTIONS || i != 12))  // (TTYD: no Completion tab - Metroid Prime's)
             tabs[ntabs++] = {names[i], i, true};
     int cur = 0;  // g_tab / g_tab_request hold ids
     for (int i = 0; i < ntabs; i++) if (tabs[i].id == g_tab) cur = i;

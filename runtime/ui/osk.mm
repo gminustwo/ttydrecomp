@@ -87,7 +87,7 @@ bool ui_input_text(const char *label, char *buf, size_t size, ImGuiInputTextFlag
     return r;
 }
 
-int osk_keys(char *text, size_t cap, int max_chars, bool appearing, float scale, ImFont *big, bool upper_first) {
+int osk_keys(char *text, size_t cap, int max_chars, bool appearing, float scale, ImFont *big, bool upper_first, bool secret) {
     static bool upper = true;
     if (appearing) upper = upper_first;
     ImGuiIO &io = ImGui::GetIO();
@@ -110,7 +110,8 @@ int osk_keys(char *text, size_t cap, int max_chars, bool appearing, float scale,
 
     ImGui::PushFont(big);
     ImGui::PushTextWrapPos(0);  // (long text: on several lines, within the keyboard's width)
-    ImGui::Text("%s_", text);
+    if (secret) ImGui::Text("%s_", std::string(strlen(text), '*').c_str());  // (a password: not shown)
+    else ImGui::Text("%s_", text);
     ImGui::PopTextWrapPos();
     ImGui::PopFont();
     static const char *rows_u[] = {"ABCDEFGHIJ", "KLMNOPQRST", "UVWXYZ-.'!", "0123456789"};
@@ -178,7 +179,8 @@ void osk_draw(ImFont *big, float scale) {
     ImGui::TextColored(ImVec4(0.93f, 0.76f, 0.33f, 1), "%s", s.title);
     ImGui::PopFont();
     int max = (int)(s.size < sizeof s.text ? s.size : sizeof s.text) - 1;
-    int r = cancel ? -1 : osk_keys(s.text, sizeof s.text, max, s.appearing, scale, big);
+    int r = cancel ? -1 : osk_keys(s.text, sizeof s.text, max, s.appearing, scale, big, true,
+                                   (s.flags & ImGuiInputTextFlags_Password) != 0);
     s.appearing = false;
     if (r) {
         ImGui::CloseCurrentPopup();
