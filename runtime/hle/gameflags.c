@@ -111,12 +111,13 @@ static bool dump_fn(const char *name, uint64_t node, void *ctx) {
     fprintf(d->f, "%03llx %s %d %u%s%s\n", (unsigned long long)d->off, name,
             *(volatile int32_t *)(uintptr_t)(node + 0x28), *(volatile uint8_t *)(uintptr_t)(node + 0x28),
             str ? " " : "", str ? s : "");
-    if (d->off == 0x98) {  // (a map of maps: the inner unordered_map<string, int> at the node's +0x30)
+    if (d->off == 0x98) {  // (a map of maps: the inner unordered_map<string, int> at the node's +0x28)
         Dump in = {d->f, 0x980};
-        walk(node + 0x30, dump_fn, &in);
+        walk(node + 0x28, dump_fn, &in);
     }
     return false;
 }
+static uint64_t work_obj(void);
 void flags_debug_frame(uint64_t frame) {
     static const char *env = (const char *)1;
     if (env == (const char *)1) env = getenv("LARECOMP_DUMP_FLAGS");
@@ -144,6 +145,14 @@ void flags_debug_frame(uint64_t frame) {
         fprintf(f, "badges %d recipes %d tattles %d\n", flags_count_on("SysItem_ITEM_BADGE_", "_Collected"),
                 flags_count_on("GSWF_COOKED_", ""), flags_tattles());
         uint64_t o = *(volatile uint64_t *)(uintptr_t)(0x7000000000ull + 0xece680);
+        {
+            uint64_t w = work_obj();
+            char b[64];
+            fprintf(f, "worn:");
+            for (int i = 0; w && i < 200; i++)
+                if (std_string(w + 0x23f0 + (uint64_t)i * 0x18, b, sizeof b)) fprintf(f, " %d:%s", i, b);
+            fprintf(f, "\n");
+        }
         fprintf(f, "tattle object %llx:", (unsigned long long)o);
         for (int i = 0; (heap_ptr(o, 0x1d40) || (o >= 0x7000000000ull && o < 0x7003000000ull)) && i < 12; i++) fprintf(f, " %08x", *(volatile uint32_t *)(uintptr_t)(o + 0x1cf0 + i * 4));
         fprintf(f, "\n");
@@ -382,4 +391,15 @@ int flags_battle_turn(void) {  // the battle's turn (GetTurn, 0x700065d4b0: an s
     uint64_t b = *(volatile uint64_t *)(uintptr_t)(0x7000000000ull + 0xece680);
     if (!main_ptr(b, 8) && !heap_ptr(b, 8)) return -1;
     return *(volatile int32_t *)(uintptr_t)(b + 4);
+}
+// Badges worn: pouch's EquipCheckBadge (0x7000656070) counts the item ids equal to id among 200 std::strings at
+// work + 0x23f0, 0x18 apart ("ITEM_BADGE_2BAI_DAMAGE"); -1 when not known
+int flags_badge_worn(const char *id) {
+    uint64_t w = work_obj();
+    if (!w || !heap_ptr(w, 0x23f0 + 200 * 0x18)) return -1;
+    int n = 0;
+    char s[64];
+    for (int i = 0; i < 200; i++)
+        if (std_string(w + 0x23f0 + (uint64_t)i * 0x18, s, sizeof s) && !strcmp(s, id)) n++;
+    return n;
 }

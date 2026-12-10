@@ -34,6 +34,7 @@ int flags_partner_rank(int id);
 int flags_pouch_u16(unsigned off);
 int flags_shop_points(void);
 int flags_count_on(const char *prefix, const char *suffix);
+int flags_badge_worn(const char *id);
 bool flags_read_gswf(const char *const *names, int n, int32_t *out);
 bool flags_read_gsw(const char *const *names, int n, int32_t *out);
 const char *game_level_name(void);
@@ -49,12 +50,14 @@ enum Kind {
     K_POUCH,      // the pouch's number at offset n2 reaches n
     K_FLAG,       // flag s is on
     K_FLAGS,      // n of the flags named s with 1 to n2 ("GSWF_IRI_COMP_%02d") are on
+    K_FLAGS0,     // the same with 0 to n2
     K_SPECIAL,    // a moment special() sees between two looks (n: which)
     K_LOG,        // n entries of log n2 (L_*) on
     K_BATTLE,     // a moment in a battle battle_event() sees (n: which)
+    K_WORN,       // the badges s names ("ITEM_BADGE_A ITEM_BADGE_B") all worn at once (n: how many there are)
 };
 enum { B_GUS, B_EARLY_BIRD, B_TWO_FOR_ONE, B_GOLD_FUZZY, B_MAGNUS_HANDS, B_BOWSER_PIT, B_RAWK_HAWK, B_WINGS, B_ATOMIC_BOO,
-       B_BOO_BOO, B_FRIENDS, B_GRODUS, B_AMAZY, B_CRUMP_QUICK };
+       B_BOO_BOO, B_FRIENDS, B_GRODUS, B_AMAZY, B_CRUMP_QUICK, B_MUTED, B_DOUBLE_PAIN, B_CORTEZ_SWORD };
 enum { L_BADGES, L_RECIPES, L_TATTLES, L_COUNT };
 enum { S_PUNIS_AT_MAGNUS, S_CAKE_WIN, S_SHOP_300 };
 typedef struct {
@@ -165,6 +168,12 @@ static const Ach k_ach[] = {
     // Battles: the enemies' units, as the battle holds them (gameflags.c flags_battle_units)
     A("crump_quick", "Timed Hits", "Defeat Lord Crump at the harbor within two turns.", BATTLE, JUMP, K_BATTLE, NULL,
       B_CRUMP_QUICK, 0),
+    A("muted", "No Crickets", "Defeat Hooktail without Attack FX R's chirp to help.", BATTLE, BOSS, K_BATTLE, NULL,
+      B_MUTED, 0),
+    A("cortez_sword", "Pirate's Way", "Defeat Cortez wearing Hammerman, with Bobbery the only partner in the fight.",
+      BATTLE, BOSS, K_BATTLE, NULL, B_CORTEZ_SWORD, 0),
+    A("double_pain", "Twice the Pain", "Defeat the Shadow Queen wearing Double Pain.", BATTLE, BOSS, K_BATTLE, NULL,
+      B_DOUBLE_PAIN, 0),
     A("gus", "Past the Guard", "Defeat Gus in Rogueport.", BATTLE, JUMP, K_BATTLE, NULL, B_GUS, 0),
     A("early_bird", "Early Bird", "Defeat Gus before the Blooper.", BATTLE, JUMP, K_BATTLE, NULL, B_EARLY_BIRD, 0),
     A("two_for_one", "Both Tentacles", "Defeat the Blooper, taking out its tentacles together each time.", BATTLE,
@@ -187,6 +196,15 @@ static const Ach k_ach[] = {
     A("grodus", "Grounded Grodus", "Defeat Sir Grodus in the Palace of Shadow.", BATTLE, BOSS, K_BATTLE, NULL,
       B_GRODUS, 0),
     A("amazy", "Golden Flower", "Defeat an Amazy Dayzee.", BATTLE, STAR, K_BATTLE, NULL, B_AMAZY, 0),
+    A("wahrio", "L and W", "Wear the L Emblem and the W Emblem together.", GROWTH, BADGE, K_WORN,
+      "ITEM_BADGE_SUPER_EMBLEM_L ITEM_BADGE_SUPER_EMBLEM_W", 2, 0),
+    // (the tales are messages: reading one sets GF_MSG_<its label>; Grifty's 16 in gor_shop, Wonky's 38 in tik_shop -
+    // 0000 and 0002 to 0038)
+    A("grifty", "Every Tale", "Hear all 16 of Grifty's tales.", SIDE, NOTE, K_FLAGS0, "GF_MSG_jperfect_code_%04d", 16,
+      15),
+    A("wonky", "Know-a-Lot", "Hear all 38 of Wonky's stories.", SIDE, NOTE, K_FLAGS0, "GF_MSG_jketi_code_%04d", 38, 38),
+    A("luigi_books", "Super Reader", "Buy all five Super Luigi books.", SIDE, NOTE, K_FLAGS,
+      "SysItem_ITEM_KEY_LUIGI__BOOK%d_Collected", 5, 5),
     A("pit_100", "Bottom of the Pit", "Defeat what waits on the 100th floor of the Pit of 100 Trials.", SIDE, BOSS, K_FLAG,
       "GSWF_JON_ZONBABA_DEAD", 0, 0),
 };
@@ -273,8 +291,8 @@ static void prepare(void) {
         if (a->kind == K_ITEM) want_gswf(g_item_flag[i] = pooled_s("SysItem_%s_Collected", a->s));
         if (a->kind == K_GSW) want_gsw(a->s);
         if (a->kind == K_FLAG) want_gswf(a->s);
-        if (a->kind == K_FLAGS)
-            for (int k = 1; k <= a->n2; k++) want_gswf(pooled(a->s, k));
+        if (a->kind == K_FLAGS || a->kind == K_FLAGS0)
+            for (int k = a->kind == K_FLAGS0 ? 0 : 1; k <= a->n2; k++) want_gswf(pooled(a->s, k));
     }
     want_gsw("GSW_MRI_PUNI_NUM_NOW"), want_gsw("GSW_MRI_PUNI_MAX_NOW");  // (special: all the punis at Magnus)
     want_gswf("GSWF_TOU_08_DOKU_CAKE_EAT");                           // (special: a win after the poisoned cake)
@@ -321,14 +339,22 @@ static int count_of(const Look *l, int i, int *need) {
     case K_PARTNER: return flags_partner_joined(a->n) > 0;
     case K_ITEM: return gswf_of(l, g_item_flag[i]) != 0;
     case K_FLAG: return gswf_of(l, a->s) != 0;
-    case K_FLAGS: {
+    case K_FLAGS: case K_FLAGS0: {
         int c = 0;
         char name[80];
-        for (int k = 1; k <= a->n2; k++) snprintf(name, sizeof name, a->s, k), c += gswf_of(l, name) != 0;
+        for (int k = a->kind == K_FLAGS0 ? 0 : 1; k <= a->n2; k++) snprintf(name, sizeof name, a->s, k), c += gswf_of(l, name) != 0;
         *need = a->n;
         return c;
     }
     case K_SPECIAL: case K_BATTLE: return 0;  // (earned at a moment, not by a count)
+    case K_WORN: {  // (how many of the badges are worn)
+        *need = a->n;
+        int have = 0;
+        char ids[160], *save = NULL;
+        snprintf(ids, sizeof ids, "%s", a->s);
+        for (char *t = strtok_r(ids, " ", &save); t; t = strtok_r(NULL, " ", &save)) have += flags_badge_worn(t) > 0;
+        return have;
+    }
     case K_LOG: *need = a->n; return l->logs[a->n2] > 0 ? l->logs[a->n2] : 0;
     case K_LEVEL: *need = a->n; return l->level;
     case K_RANK_ALL: *need = 7; return l->ranks_at[a->n < 3 ? a->n : 2];
@@ -373,6 +399,8 @@ static struct {
     int32_t hp[64];
     char kind[64][48];
     int party_lost, partners_seen;    // HP Mario and the partner lost; UNITKIND_PARTY_* units seen
+    bool other_partner;               // (a partner other than Bobbery, UNITKIND_PARTY_BARREL, seen)
+    bool bobbery;
     int seen[2], fell[2];             // [0] the Gullible partners (Doopliss's side), [1] Swoopers
     int hands_fell;                   // Magnus von Grapple's hands (ROCKET_PUNCH) destroyed
     bool arm_alone_fail;              // a Blooper tentacle down while the other stood (longer than half a second)
@@ -428,6 +456,10 @@ static void battle_defeated(const char *kind) {
     if (enemy_is(kind, "RAMPELL") && g_btl.seen[0] > 0 && g_btl.fell[0] >= g_btl.seen[0]) battle_award(B_FRIENDS, kind);
     if (enemy_is(kind, "BATTEN_LEADER")) battle_award(B_GRODUS, kind);
     if (enemy_is(kind, "TWINKLING_PANSY")) battle_award(B_AMAZY, kind);
+    if (enemy_is(kind, "GONBABA") && flags_badge_worn("ITEM_BADGE_PIKKYORO_R") == 0) battle_award(B_MUTED, kind);
+    if (enemy_is(kind, "SHADOW_QUEEN") && flags_badge_worn("ITEM_BADGE_2BAI_DAMAGE") > 0) battle_award(B_DOUBLE_PAIN, kind);
+    if (enemy_is(kind, "CORTEZ") && flags_badge_worn("ITEM_BADGE_HAMMER_ONLY") > 0 && g_btl.bobbery && !g_btl.other_partner)
+        battle_award(B_CORTEZ_SWORD, kind);
 }
 static void battle_frame(void) {
     static BattleUnit u[64];
@@ -454,7 +486,11 @@ static void battle_frame(void) {
             snprintf(g_btl.kind[i], sizeof g_btl.kind[i], "%s", u[i].ptr ? u[i].kind : "");
             g_btl.hp[i] = u[i].ptr ? u[i].hp : 0;
             if (!u[i].ptr) continue;
-            if (!strncmp(u[i].kind, "UNITKIND_PARTY_", 15)) g_btl.partners_seen++;
+            if (!strncmp(u[i].kind, "UNITKIND_PARTY_", 15)) {
+                g_btl.partners_seen++;
+                if (!strcmp(u[i].kind + 15, "BARREL")) g_btl.bobbery = true;
+                else g_btl.other_partner = true;
+            }
             if (enemy_starts(u[i].kind, "GULLIBLE_")) g_btl.seen[0]++;
             if (enemy_is(u[i].kind, "BASABASA")) g_btl.seen[1]++;
         } else if (u[i].ptr) {
@@ -565,7 +601,9 @@ bool ach_file_error(void) {
 bool ach_progress(int i, int *have, int *need, bool *percent) {
     if (i < 0 || i >= N_ACH) return false;
     int k = k_ach[i].kind;
-    if (k != K_LEVEL && k != K_RANK_ALL && k != K_GSW && k != K_POUCH && k != K_FLAGS && k != K_LOG) return false;
+    if (k != K_LEVEL && k != K_RANK_ALL && k != K_GSW && k != K_POUCH && k != K_FLAGS && k != K_FLAGS0 && k != K_LOG &&
+        k != K_WORN)
+        return false;
     *percent = false;
     pthread_mutex_lock(&g_lock);
     bool ok = g_shown.ok;
