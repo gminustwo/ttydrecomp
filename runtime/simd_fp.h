@@ -243,6 +243,9 @@ SI VT FN(vfrint)(Cpu *c, VT x, int rm) {
 // ---- FP -> integer (FCVT[NPMZA][SU], fixed point): saturating, NaN -> 0. ib = 32/64.
 SI uint64_t FN(toint)(Cpu *c, T x, int rm, int fbits, int ib, int uns) {
     x = FN(fz)(c, x);
+#ifdef RT_CVT_TRACE  // (debug game library only: which code makes a fraction - a frame step above 60 FPS - a whole number)
+    if (!fbits && x > K(0) && x < K(1)) rt_cvt_note((double)x);
+#endif
     if (fbits) x = x * (T)(1ull << (fbits - 1)) * K(2);
     T r = FN(rnd)(x, rm);
     if (r != r) return 0;

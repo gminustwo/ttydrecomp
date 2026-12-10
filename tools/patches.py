@@ -132,6 +132,8 @@ WHOLE_STEP_SITES = {
     0x70006b107c: (9, 9, 0x68),
     0x700099367c: (9, 9, 0x68),
     0x70009936ec: (9, 9, 0x68),
+    0x70006a2910: (9, 9, 0x68),  # (a 180-frame timer at +0xf0 in Mario's code, 0x70006a2770; found 2026-12-10 by
+                                 #  watching which code reads clock 1's step at 120 FPS - issue #8)
 }
 
 
@@ -146,6 +148,78 @@ def _whole_step(gen, a):
 
 for _a in WHOLE_STEP_SITES:
     PATCHES[_a] = _whole_step
+
+# The same for the copy of clock 1's step the frame-step update keeps in the work object (0x70002e7750 stores it at
+# [main + 0x2525040] + 0x4a78 each frame): the menus and their timers read it there, mostly as a float, and these
+# take it as a whole number - `ldr s0, [xB, xO]` (xO holding 0x4a78) and `fcvtzs wD, s0` right after. At 90 FPS and
+# above the pause screen's eight (0x700049fc2c...) stood still: no cursor, nothing but the right stick answered
+# (issue #8). Found 2026-12-10 with a debug game library reporting each fraction made whole (private/tools/
+# build_trace_lib.sh) at 30 and 120 FPS, then a search for every fcvtzs of a load from that field.
+# The destination w of each (the load is a few instructions before: the value is still in s0, and all read the
+# same field, so one sum - keyed by the field's place - serves them).
+WHOLE_STEP_REG_SITES = {
+    0x7000275634: 8,
+    0x700049fc2c: 9,
+    0x700049fcc4: 8,
+    0x700049fd88: 8,
+    0x700049fe40: 8,
+    0x700049fe84: 8,
+    0x700049ff3c: 8,
+    0x700049ffe4: 8,
+    0x70004a031c: 8,
+    0x7000a62484: 9,
+    0x7000a70034: 9,
+}
+WORK_STEP_KEY = 0x7002525040 + 0x4a78  # (the sum's key: the field, named by the pointer's place and its offset)
+
+
+def _whole_step_reg(gen, a):
+    d = WHOLE_STEP_REG_SITES[a]
+    assert gen.word(a) == 0x1e380000 | d, f'{a:#x}: not fcvtzs w{d}, s0'
+    return (f'{{ extern int32_t rt_whole_steps(uint64_t, float, uint64_t); '
+            f'c->x[{d}] = (uint32_t)rt_whole_steps({WORK_STEP_KEY:#x}ull, VSF32(0), {a:#x}ull); }}')
+
+
+for _a in WHOLE_STEP_REG_SITES:
+    PATCHES[_a] = _whole_step_reg
+
+# The GameCube-style pad (0x70003ffa90, each game frame: the Switch buttons as the old game's key bits in the work
+# object at +0x4a7c) repeats a held key with its own counters, by calls: the first after 12, then every 3 - 400 and
+# 100 ms at the game's 30 FPS, half that at 60, a quarter at 120 (the pause screen's cursor ran down the list).
+# The counter's load before each `subs wN, wN, #1` gets the counter + 1 - the 30-FPS frames that went by (runtime
+# rt_pad_repeat_load: clock 0's step / 2 added up, never past the counter), so the game's subtraction and its test
+# for 0 stay its own. At 30 FPS one a frame, as before.
+PAD_REPEAT_LOADS = {0x70003ffaec: (11, 0x80, 0xb940812b), 0x70003ffba4: (13, 0x30, 0xb940312d)}
+
+
+def _pad_repeat_load(gen, a):
+    d, off, enc = PAD_REPEAT_LOADS[a]
+    assert gen.word(a) == enc, f'{a:#x}: not ldr w{d}, [x9, #{off:#x}]'
+    assert gen.word(a + 4) == 0x71000400 | d << 5 | d, f'{a + 4:#x}: not subs w{d}, w{d}, #1'
+    return (f'{{ extern uint32_t rt_pad_repeat_load(uint32_t); '
+            f'c->x[{d}] = rt_pad_repeat_load(LD32(c->x[9] + {off:#x})); }}')
+
+
+for _a in PAD_REPEAT_LOADS:
+    PATCHES[_a] = _pad_repeat_load
+
+# Characters' vertical motion (0x70005050ec: Mario's jumps and falls, and others'): a loop of one pass per vsync of
+# the step (or half-vsync, by the motion's +0x40) - `n -= 1` while n > 0, so ceil(step) passes - each advancing the
+# motion's counter (+0x14) by 1, its speed (+4, from +8, +0xc, +0x10) every second count, and adding the speed. Above
+# 60 FPS the step is a fraction and its one pass still a whole vsync: the speed curve ran at 2x at 120 FPS, a shorter,
+# lower jump that fell twice as fast (issue #8). Here the loop (from 0x7000505118, once n > 0) is runtime
+# rt_vmotion's: the same, but a last partial pass counts its fraction (the counter by it, the speed added times it)
+# and the speed changes when the counter enters a new odd vsync - at whole steps exactly the game's - then on at
+# 0x70005051ac with the distance in s1, where the game's own caps and phase change follow.
+def _vmotion(gen, a):
+    assert gen.word(a) == 0xbd402003, f'{a:#x}: not ldr s3, [x0, #0x20]'
+    assert gen.word(a - 4) == 0x540004cd, f'{a - 4:#x}: not b.le 0x70005051ac'
+    assert gen.word(0x70005051ac) == 0x1e2c1002, '0x70005051ac: not fmov s2, #0.5'
+    return ('{ extern float rt_vmotion(uint64_t, float, uint32_t); '
+            'FP_SETS(1, rt_vmotion(c->x[0], VSF32(2), (uint32_t)c->x[3])); goto L_70005051ac; }')
+
+
+PATCHES[0x7000505118] = _vmotion
 
 
 # ------------------------------------------------------------ built-in mods (the Video and Gameplay tabs)
