@@ -1069,6 +1069,8 @@ static void fill_state(Cpu *c) {
     if (ry > 16000) b |= 1ull << 21;
     if (rx > 16000) b |= 1ull << 22;
     if (ry < -16000) b |= 1ull << 23;
+    extern bool skip_input(uint64_t *b);  // (cutscene skipping, runtime/hle/skip.c: + taken; A for the text)
+    if (skip_input(&b)) lx = ly = rx = ry = 0;
     *(uint64_t *)(s + 8) = b;
     extern _Atomic uint64_t g_input_buttons;
     g_input_buttons = b;

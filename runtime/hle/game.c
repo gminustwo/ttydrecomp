@@ -185,11 +185,16 @@ int rt_mod(int id) {
     int on;
     extern uint32_t mods_code_mask(void);
     switch (id) {
-    case MOD_FPS60: on = game_frame_rate() >= 60; break;
-    case MOD_FPS_FREE: on = game_frame_rate() > 60; break;
+    // (a cutscene run to its end out of sight - runtime/hle/skip.c - steps 2 vsyncs a frame, whatever the rate)
+    case MOD_FPS60: { extern bool skip_fast(void); on = game_frame_rate() >= 60 && !skip_fast(); break; }
+    case MOD_FPS_FREE: { extern bool skip_fast(void); on = game_frame_rate() > 60 && !skip_fast(); break; }
     case MOD_LOD: on = g_settings.mod_lod; break;
     case MOD_LIGHT: on = g_settings.mod_light_fix; break;  // (settings file only: see known_patches)
-    case MOD_TEXT: on = g_settings.fast_text || game_frame_rate() >= 60; break;  // (60 FPS alone halves the text speed)
+    case MOD_TEXT: {  // (60 FPS alone halves the text speed; a scene run out of sight: each line done at A)
+        extern bool skip_fast(void);
+        on = g_settings.fast_text || game_frame_rate() >= 60 || skip_fast();
+        break;
+    }
     case MOD_NO_COLOR_FILTER: on = !g_settings.color_filter; break;
     case MOD_NO_SHARPEN: on = !g_settings.sharpening; break;
     case MOD_SUPERGUARD: on = g_settings.easy_superguard; break;
@@ -302,7 +307,7 @@ uint64_t game_update_busy_ns(void) { return 0; }
 // waits for the frame's deadline the same way (runtime/nvn/objects.c nvnQueuePresentTexture). A frame later than a
 // few periods starts the schedule over instead of rushing to catch up. The present is also the game's one known
 // per-frame point on its own thread: the mods' Atmosphere cheats run there (runtime/hle/atmocheats.c).
-void game_pace_present(int interval) {
+void game_pace_present(Cpu *c, int interval) {
     static int once;
     if (!once++) {
         extern KThread *kernel_current_thread(void);
@@ -313,6 +318,9 @@ void game_pace_present(int interval) {
     cheat_999();
     area_frame();
     { extern void achievements_ttyd_frame(void); achievements_ttyd_frame(); }  // (runtime/hle/achievements.c)
+    extern void skip_frame(Cpu *c);  // (cutscene skipping: runtime/hle/skip.c)
+    extern bool skip_fast(void);
+    skip_frame(c);
     {   // (test) LARECOMP_MEMSCAN: runtime/hle/memscan.c
         extern void memscan_frame(uint64_t);
         extern uint64_t renderer_present_count(void);
@@ -358,6 +366,7 @@ void game_pace_present(int interval) {
         if (speed < 0) speed = getenv("LARECOMP_TEST_SPEED") ? atof(getenv("LARECOMP_TEST_SPEED")) : 0;
         if (speed > 1 && speed <= 16) period = (uint64_t)(period / speed);
     }
+    if (skip_fast()) period = 0;  // (a cutscene run to its end out of sight: as fast as the frames come)
     uint64_t now = plat_now_ns();
     if (!next || now > next + 4 * period) next = now;
     else plat_sleep_until_ns(next);
@@ -383,6 +392,8 @@ static GuestFn g_skip_on;
 static void rt_skip_on(Cpu *c) {
     static _Atomic int n;
     if (atomic_fetch_add(&n, 1) < 200) LOG("[skip] the game's Skip prompt shown (area %s)\n", game_level_name());
+    extern void skip_game_offered(void);  // (runtime/hle/skip.c: this scene is the game's to skip)
+    skip_game_offered();
     g_skip_on(c);
 }
 static void evt_skip_hook(void) {

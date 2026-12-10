@@ -614,6 +614,13 @@ static void storage(Service *s, IpcReq *req, IpcResp *resp) {
         static uint64_t reads, bytes;
         reads++;
         bytes += size;
+        extern _Atomic uint64_t g_romfs_read_ms;  // (the last read's time: cutscene skipping waits for loads - hle/skip.c;
+        const char *rpath = romfs_file_at(off);   //  not the sounds streamed as they play)
+        if (!rpath || strncmp(rpath, "sound/", 6)) {
+            struct timespec t;
+            clock_gettime(CLOCK_MONOTONIC, &t);
+            g_romfs_read_ms = (uint64_t)t.tv_sec * 1000 + (uint64_t)t.tv_nsec / 1000000;
+        }
         if ((reads & (reads - 1)) == 0) LOG("[fs] romfs reads: %llu (%llu KB)\n", reads, bytes >> 10);
         break;
     }

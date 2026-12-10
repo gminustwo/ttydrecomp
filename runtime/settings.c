@@ -18,7 +18,8 @@ static const char *settings_file(void) {
 }
 
 Settings g_settings = {
-    .preload_shaders = true,  // (with the shipped shader list: a first visit anywhere it covers draws at once)
+    .preload_shaders = true,
+    .skip_cutscenes = true,  // (with the shipped shader list: a first visit anywhere it covers draws at once)
     .aspect = ASPECT_UNLOCKED,
     .hud = HUD_EDGES,
     .pause = PAUSE_FILL,
@@ -261,6 +262,7 @@ void settings_load(void) {
         else if (!strcmp(key, "color_filter")) g_settings.color_filter = atoi(val) != 0;
         else if (!strcmp(key, "sharpening")) g_settings.sharpening = atoi(val) != 0;
         else if (!strcmp(key, "fast_text")) g_settings.fast_text = atoi(val) != 0;
+        else if (!strcmp(key, "skip_cutscenes")) g_settings.skip_cutscenes = atoi(val) != 0;
         else if (!strcmp(key, "easy_superguard")) g_settings.easy_superguard = atoi(val) != 0;
         else if (!strcmp(key, "cheat_999")) g_settings.cheat_999 = atoi(val) != 0;
         else if (!strcmp(key, "vsync")) {  // (before vsync_mode, which says more, when it's there)
@@ -455,8 +457,8 @@ static void write_settings(void *o) {
     put(o, "mod_res = %d\n", g_settings.mod_res);
     put(o, "mod_lod = %d\nmod_light_fix = %d\ncolor_filter = %d\nsharpening = %d\n", g_settings.mod_lod,
         g_settings.mod_light_fix, g_settings.color_filter, g_settings.sharpening);
-    put(o, "fast_text = %d\neasy_superguard = %d\ncheat_999 = %d\n", g_settings.fast_text, g_settings.easy_superguard,
-        g_settings.cheat_999);
+    put(o, "fast_text = %d\nskip_cutscenes = %d\neasy_superguard = %d\ncheat_999 = %d\n", g_settings.fast_text,
+        g_settings.skip_cutscenes, g_settings.easy_superguard, g_settings.cheat_999);
     {
         static const char *const vm[] = {"mailbox", "fifo", "fifo_relaxed", "immediate"};
         put(o, "vsync = %d\nvsync_mode = %s\n", g_settings.vsync, vm[g_settings.vsync_mode & 3]);

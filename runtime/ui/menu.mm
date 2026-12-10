@@ -41,6 +41,8 @@ void achievements_tab(float scale);
 void completion_tab(float scale);
 bool achievements_popup_active(bool shown);
 void achievements_popup_draw(ImVec2 disp, ImFont *font, ImFont *big, float scale);
+extern "C" float skip_cover(void);  // runtime/hle/skip.c
+static void skip_cover_draw(ImVec2 disp, float a, float scale);
 
 // ------------------------------------------------------------------ state shared with the main thread
 static std::atomic<bool> g_open{false};
@@ -894,6 +896,13 @@ static void tab_gameplay_ttyd(void) {
     if (opt_toggle("Faster text", &g_settings.fast_text, false,
                    "Fl4sh's Faster Text Speed: text prints faster and can be skipped. At 60 FPS (Video tab) its "
                    "speed fix is on by itself."))
+        settings_save();
+    opt_section("Cutscenes");
+    if (opt_toggle("Skip cutscenes", &g_settings.skip_cutscenes, true,
+                   "Every story scene can be skipped with +, not only the ones the game skips itself: the game's own "
+                   "Skip prompt comes up a moment into the scene, and + runs the rest of it out of sight - the screen "
+                   "covered and the sound off for the few seconds it takes - so the story is where the scene leaves "
+                   "it. Off: only the game's own skips."))
         settings_save();
     opt_section("Battles");
     if (opt_toggle("Easy Superguard", &g_settings.easy_superguard, false,
@@ -2191,7 +2200,8 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
     bool open = g_open.load();
     bool kbd = g_kbd.load() == 1;
     bool popup = achievements_popup_active(!open && !kbd);  // (one just earned: over the game, not over the menu)
-    if (!open && !kbd && !g_settings.show_fps && !popup) {
+    float cover = skip_cover();  // (a cutscene being skipped: runtime/hle/skip.c)
+    if (!open && !kbd && !g_settings.show_fps && !popup && cover <= 0) {
         if (g_inited) { pthread_mutex_lock(&q_lock); q_events.clear(); pthread_mutex_unlock(&q_lock); }
         return;
     }
@@ -2270,10 +2280,34 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
         osk_draw(g_font_big, scale);  // (a text field activated with the controller)
     }
 
+    if (cover > 0) skip_cover_draw(io.DisplaySize, cover, scale);
     if (popup && !open && !kbd) achievements_popup_draw(io.DisplaySize, g_menu_font, g_menu_font_big, scale);
     if (kbd) keyboard_draw(io, scale);
     ImGui::Render();
     g_text_busy = open && ui_text_busy();
     g_text_field = open && GImGui->PlatformImeData.WantVisible;  // (an InputText being edited this frame)
     ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), (VkCommandBuffer)cmd);  // inside the window image's rendering
+}
+
+// A cutscene run to its end out of sight (runtime/hle/skip.c): the game covered, "SKIPPING" and a turning star in
+// the lower right while it runs
+static void skip_cover_draw(ImVec2 disp, float a, float scale) {
+    ImDrawList *dl = ImGui::GetForegroundDrawList();
+    dl->AddRectFilled(ImVec2(0, 0), disp, IM_COL32(0, 0, 0, (int)(a * 255)));
+    if (a < 0.6f) return;
+    float k = scale, alpha = (a - 0.6f) / 0.4f;
+    ImFont *f = g_menu_font_big ? g_menu_font_big : ImGui::GetFont();
+    float size = f->FontSize * k * 0.7f;
+    const char *label = "SKIPPING";
+    ImVec2 ts = f->CalcTextSizeA(size, FLT_MAX, 0, label);
+    float r = size * 0.42f, x = disp.x - 48 * k - ts.x, y = disp.y - 48 * k - ts.y;
+    dl->AddText(f, size, ImVec2(x, y), theme::u32(theme::mp_text, alpha), label);
+    // (a five-pointed star turning beside it)
+    float cx = x - r - 18 * k, cy = y + ts.y * 0.5f, t = (float)(SDL_GetTicks() % 100000) / 1000.0f * 3.0f;
+    ImVec2 p[10];
+    for (int i = 0; i < 10; i++) {
+        float ang = t + (float)i * 3.14159265f / 5 - 3.14159265f / 2, rr = i & 1 ? r * 0.45f : r;
+        p[i] = ImVec2(cx + cosf(ang) * rr, cy + sinf(ang) * rr);
+    }
+    dl->AddConcavePolyFilled(p, 10, theme::u32(theme::mp_bright, alpha));
 }
