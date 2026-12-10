@@ -81,6 +81,8 @@ static const struct {
     {"two_for_one", 446747}, {"gold_fuzzy", 430285}, {"magnus_hands", 446755}, {"wings_of_night", 430299},
     {"bowser_pit", 430293}, {"rawk_hawk", 430295}, {"atomic_boo", 446754}, {"boo_boo", 446760},
     {"fight_friends", 446758}, {"grodus", 446731}, {"amazy", 432182},
+    {"muted", 430282}, {"cortez_sword", 430303}, {"double_pain", 446768}, {"wahrio", 430307}, {"grifty", 430304},
+    {"wonky", 432181}, {"luigi_books", 430305},
 };
 #define N_IDS ((int)(sizeof k_ids / sizeof *k_ids))
 
