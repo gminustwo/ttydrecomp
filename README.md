@@ -49,14 +49,16 @@ TTYDRecomp is in its early days, and the work goes on. Download it from
 - Emulator mods (F1 menu, Mods tab): game file (RomFS) mods made for Ryujinx / yuzu or a modded Switch
 - Save import: the start screen lists the saves of this game that Switch emulators keep on this computer
 - Achievements (F1 menu, Achievements tab; off until you turn them on): the story's milestones - each chapter's boss
-  and Crystal Star, the partners joining and reaching Super and Ultra Rank, the boots, hammers and curses, levels 10,
+  and Crystal Star, Doopliss the first time, the partners joining and reaching Super and Ultra Rank, the boots, hammers and curses, levels 10,
   20 and 30, all 100 Star Pieces, 50 nights at inns, 15 Power Bounce jumps in a row - earned as they happen in play,
   with a popup, and kept in `achievements.txt` next to the `save` folder. They follow RetroAchievements' set for the
   GameCube game (by LogicalFallacy and Pie345), in our own words; what a file already holds when it's loaded doesn't
   count, cheats don't stop them. Popups can be turned off on their own (still earned). More of the set to come
 - RetroAchievements (Achievements tab): log in with your retroachievements.org account (or from your phone, with a QR
-  code); the achievements you earn are to go to that GameCube set in Casual mode, as RetroAchievements lets ports use
-  their sets. Only a login token is kept, in `retroachievements.txt` next to the `save` folder, not your password
+  code) and the achievements you earn go to it, to that GameCube set, in Casual mode (RetroAchievements lets ports use
+  their sets that way). Ones earned before logging in, or offline, go when the server can be reached. While you're
+  logged in, the tab and the popups show the set's own names and descriptions. Only a login token is kept, in
+  `retroachievements.txt` next to the `save` folder, not your password
 - A start screen that sets the game up from your own files and checks for updates, installing them in place
 - Report a bug from inside TTYDRecomp (F1 menu: Report a bug): your answers and the log go to
   [Issues](https://github.com/gminustwo/ttydrecomp/issues) under your own GitHub account
