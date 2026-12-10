@@ -61,6 +61,19 @@ static void area_frame(void) {
         if (!(s[0] & 1) && s[0] >> 1 <= 16)  // (libc++'s short string: its length times 2, then the letters)
             n = map_name((const volatile char *)(s + 1), now);
     }
+    // (the field map's name is cleared for a battle: keep the area it's fought in - the fallback below is the map the
+    // area was entered by, dmo_00 for a new game - and wait a moment for the battle's units before trusting it)
+    static int64_t empty_since;
+    if (n) empty_since = 0;
+    else if (strcmp(g_area[g_area_cur], "-") && strncmp(g_area[g_area_cur], "dmo", 3)) {
+        extern int flags_battle_count(void);  // (runtime/hle/gameflags.c)
+        struct timespec t;
+        clock_gettime(CLOCK_MONOTONIC, &t);
+        int64_t ms = (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+        if (flags_battle_count() > 0) { empty_since = ms; return; }
+        if (!empty_since) empty_since = ms;
+        if (ms - empty_since < 1500) return;
+    }
     if (!n) n = map_name((const volatile char *)(uintptr_t)(MAIN_BASE + 0x25a0920), now);
     if (!n) snprintf(now, sizeof now, "-");
     int cur = g_area_cur;

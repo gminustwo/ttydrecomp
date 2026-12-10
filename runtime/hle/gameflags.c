@@ -138,6 +138,16 @@ void flags_debug_frame(uint64_t frame) {
     if (!f) return;
     char step[64];
     fprintf(f, "step %s\n", flags_story_step(step, sizeof step) ? step : "-");
+    {
+        extern int flags_count_on(const char *, const char *);
+        extern int flags_tattles(void);
+        fprintf(f, "badges %d recipes %d tattles %d\n", flags_count_on("SysItem_ITEM_BADGE_", "_Collected"),
+                flags_count_on("GSWF_COOKED_", ""), flags_tattles());
+        uint64_t o = *(volatile uint64_t *)(uintptr_t)(0x7000000000ull + 0xece680);
+        fprintf(f, "tattle object %llx:", (unsigned long long)o);
+        for (int i = 0; (heap_ptr(o, 0x1d40) || (o >= 0x7000000000ull && o < 0x7003000000ull)) && i < 12; i++) fprintf(f, " %08x", *(volatile uint32_t *)(uintptr_t)(o + 0x1cf0 + i * 4));
+        fprintf(f, "\n");
+    }
     {   // (the pouch, [main + 0x2525040]: its first 0x80 bytes - the Cheats tab's 999 writes coins at +0x20)
         uint64_t pp = *(volatile uint64_t *)(uintptr_t)(0x7000000000ull + 0x2525040);
         for (uint64_t o = 0; heap_ptr(pp, 0x80) && o < 0x80; o += 16) {
@@ -311,4 +321,65 @@ int flags_step_index(const char *name) {
 int flags_story_index(void) {
     char s[64];
     return flags_story_step(s, sizeof s) ? flags_step_index(s) : -1;
+}
+
+// ------------------------------------------------------------------ logs: counted, not named one by one
+// Flags on whose names start with prefix and end with suffix (the badge log: "SysItem_ITEM_BADGE_" ... "_Collected";
+// the recipe log: "GSWF_COOKED_" - gor_01_Cooking's cooking_flag sets GSWF_COOKED_<dish>); -1 when not known
+typedef struct { const char *pre, *suf; int n; } Prefix;
+static bool prefix_fn(const char *name, uint64_t node, void *ctx) {
+    Prefix *p = ctx;
+    size_t lp = strlen(p->pre), ls = strlen(p->suf), ln = strlen(name);
+    if (ln >= lp + ls && !strncmp(name, p->pre, lp) && !strcmp(name + ln - ls, p->suf) &&
+        *(volatile uint8_t *)(uintptr_t)(node + 0x28))
+        p->n++;
+    return false;
+}
+int flags_count_on(const char *prefix, const char *suffix) {
+    uint64_t m = flags_mgr();
+    if (!m) return -1;
+    Prefix p = {prefix, suffix ? suffix : "", 0};
+    walk(m + 0x38, prefix_fn, &p);
+    return p.n;
+}
+// The Tattle log: a bit per entry of the game's list (romfs data/battle/data_Monosiri.elf) in the object the pointer
+// at main + 0xece680 points to (a static of main's, 0x7002555578 in v1.0.1), from +0x1cfc (the check at 0x7000790e70:
+// that bit, or a GSWF_BTL_MONOSIRI_<kind> flag); how many are on among the first 256 (-1: not known)
+static bool main_ptr(uint64_t p, uint64_t n) { return p >= 0x7000000000ull && p + n <= 0x7003000000ull; }
+int flags_tattles(void) {
+    uint64_t o = *(volatile uint64_t *)(uintptr_t)(0x7000000000ull + 0xece680);
+    if (!main_ptr(o, 0x1cfc + 32) && !heap_ptr(o, 0x1cfc + 32)) return -1;
+    int n = 0;
+    for (int i = 0; i < 8; i++) n += __builtin_popcount(*(volatile uint32_t *)(uintptr_t)(o + 0x1cfc + i * 4));
+    return n;
+}
+
+// ------------------------------------------------------------------ the battle's units
+// [main + 0xece680] (a static of main's) + 0x38 + i * 8, 64 of them (btl::unit::GetHP 0x700072afa0 and
+// GetUnitKindBase 0x7000728910 read them so): the kind's name (UNITKIND_ENEMY_*, UNITKIND_MARIO, UNITKIND_PARTY_*) a
+// std::string at +0x18, the HP an s32 at +0x46c (KillUnit, 0x700065cb30, sets it to 0). Empty slots: ptr 0.
+#include "gameflags_battle.h"
+int flags_battle_units(BattleUnit *out) {
+    uint64_t b = *(volatile uint64_t *)(uintptr_t)(0x7000000000ull + 0xece680);
+    if (!main_ptr(b, 0x38 + 64 * 8) && !heap_ptr(b, 0x38 + 64 * 8)) return -1;
+    int n = 0;
+    for (int i = 0; i < 64; i++) {
+        uint64_t u = *(volatile uint64_t *)(uintptr_t)(b + 0x38 + (uint64_t)i * 8);
+        out[i].ptr = 0;
+        if (!(heap_ptr(u, 0x470) || main_ptr(u, 0x470)) || !std_string(u + 0x18, out[i].kind, sizeof out[i].kind)) continue;
+        out[i].ptr = u;
+        out[i].hp = *(volatile int32_t *)(uintptr_t)(u + 0x46c);
+        n++;
+    }
+    return n;
+}
+int flags_battle_count(void) {  // (the units there now; 0 outside a battle)
+    static BattleUnit u[64];
+    int n = flags_battle_units(u);
+    return n > 0 ? n : 0;
+}
+int flags_battle_turn(void) {  // the battle's turn (GetTurn, 0x700065d4b0: an s32 at battle + 4); -1 not known
+    uint64_t b = *(volatile uint64_t *)(uintptr_t)(0x7000000000ull + 0xece680);
+    if (!main_ptr(b, 8) && !heap_ptr(b, 8)) return -1;
+    return *(volatile int32_t *)(uintptr_t)(b + 4);
 }
