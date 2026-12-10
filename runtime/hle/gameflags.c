@@ -437,3 +437,17 @@ bool flags_minigame_best(unsigned table, float *record, int *coins) {
     }
     return any;
 }
+// The Paper Game's best placement (its race's rank - yuu_03 alone has getNowRanking): the lowest rank above 0 among its
+// table's filled entries (0: none)
+int flags_paper_best_rank(void) {
+    uint64_t w = work_obj();
+    if (!w || !heap_ptr(w, 0x5760 + 5 * 0x28)) return 0;
+    int best = 0;
+    for (int i = 0; i < 5; i++) {
+        uint64_t e = w + 0x5760 + (uint64_t)i * 0x28;
+        int r = *(volatile int32_t *)(uintptr_t)e;
+        float rec = *(volatile float *)(uintptr_t)(e + 4);
+        if (rec > 0 && r > 0 && (!best || r < best)) best = r;
+    }
+    return best;
+}

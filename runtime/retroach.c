@@ -86,9 +86,9 @@ static const struct {
     {"showstopper", 446767}, {"gulp_pokey", 430327}, {"grubba_fast", 430298}, {"allergic", 430309},
     {"poison_shroom", 430326}, {"sweet_treat", 446769}, {"sweet_feast", 446770}, {"power_lift", 446771},
     {"crowd", 430331}, {"fan", 430339}, {"train_quiz", 446764}, {"shooting_star", 446759}, {"diary", 446763},
-    {"quiz1", 430290}, {"quiz2", 430313}, {"pit_50", 430319},
+    {"quiz1", 430290}, {"quiz2", 430313}, {"pit_50", 430319}, {"candy_cane", 430283},
     // (not yet: the Pianta Parlor's records - plane_far 430335, plane_coins 430317, tube_time 430316, boat_time
-    // 430318 - until a played game shows the scoreboard's units)
+    // 430318, paper_first 430334 - until a played game shows the scoreboard's units and ranks)
 };
 #define N_IDS ((int)(sizeof k_ids / sizeof *k_ids))
 

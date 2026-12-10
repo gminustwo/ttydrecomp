@@ -64,7 +64,7 @@ enum { B_GUS, B_EARLY_BIRD, B_TWO_FOR_ONE, B_GOLD_FUZZY, B_MAGNUS_HANDS, B_BOWSE
        B_GULP_POKEY, B_GRUBBA_FAST, B_ALLERGIC, B_POISON_SHROOM, B_SWEET_TREAT, B_SWEET_FEAST, B_POWER_LIFT,
        B_CROWD, B_FAN, B_QUIZ1, B_QUIZ2 };
 enum { L_BADGES, L_RECIPES, L_TATTLES, L_COUNT };
-enum { R_PLANE_FAR, R_PLANE_COINS, R_TUBE_TIME, R_BOAT_TIME };
+enum { R_PLANE_FAR, R_PLANE_COINS, R_TUBE_TIME, R_BOAT_TIME, R_PAPER_FIRST };
 enum { S_PUNIS_AT_MAGNUS, S_CAKE_WIN, S_SHOP_300 };
 typedef struct {
     AchInfo info;
@@ -249,8 +249,14 @@ static const Ach k_ach[] = {
       NOTE, K_FLAG, "GF_MSG_stg4_usu_68", 0, 0),
     A("diary", "You Looked", "Read the ghost's diary on the Excess Express.", SIDE, CURSE, K_FLAG,
       "GF_MSG_stg6_rsh_diary_05", 0, 0),
+    // (a map object with an item records GSWF_<MAP>_$$<its name> when it gives it - romfs data/map/<map>/data_Mobj.elf:
+    // hei_13's Mobj_CandyBarD_1 holds the Horsetail)
+    A("candy_cane", "Sweet Strike", "Knock the Horsetail out of the candy cane in Petal Meadows.", SIDE, COIN, K_FLAG,
+      "GSWF_HEI_13_$$Mobj_CandyBarD_1", 0, 0),
     A("pit_50", "Strange Sack", "Take the Strange Sack from the Pit of 100 Trials' 50th floor.", SIDE, COIN, K_ITEM,
       "ITEM_KEY_POUCH", 0, 0),
+    A("paper_first", "Paper Champion", "Take first place in the Paper Game.", SIDE, COIN, K_RECORD, NULL, R_PAPER_FIRST,
+      0),
     A("pit_100", "Bottom of the Pit", "Defeat what waits on the 100th floor of the Pit of 100 Trials.", SIDE, BOSS, K_FLAG,
       "GSWF_JON_ZONBABA_DEAD", 0, 0),
 };
@@ -428,6 +434,7 @@ static int count_of(const Look *l, int i, int *need) {
         case R_PLANE_COINS: return flags_minigame_best(0x54f0, &r, &coins) && coins >= 40 && coins < 500;
         case R_TUBE_TIME: return flags_minigame_best(0x5690, &r, &coins) && r > 133.33f && r < 400;  // (seconds)
         case R_BOAT_TIME: return flags_minigame_best(0x55c0, &r, &coins) && r > 93.25f && r < 400;
+        case R_PAPER_FIRST: { extern int flags_paper_best_rank(void); return flags_paper_best_rank() == 1; }
         }
         return 0;
     }
@@ -734,6 +741,25 @@ void achievements_ttyd_frame(void) {
     static unsigned frame;
     battle_frame();
     if (++frame % 15) return;  // (twice a second at 30 FPS)
+    {   // (the Pianta Parlor's scoreboards, logged as they change: their units, for the records' achievements)
+        static const struct { unsigned table; const char *game; } t[] = {
+            {0x54f0, "Plane"}, {0x55c0, "Boat"}, {0x5690, "Tube"}, {0x5760, "Paper"}};
+        static float last[4];
+        static int last_coins[4];
+        for (int i = 0; i < 4; i++) {
+            float r;
+            int coins;
+            if (!flags_minigame_best(t[i].table, &r, &coins)) continue;
+            if (r != last[i] || coins != last_coins[i]) {
+                extern int flags_paper_best_rank(void);
+                char place[32] = "";
+                if (i == 3) snprintf(place, sizeof place, ", best place %d", flags_paper_best_rank());
+                LOG("[achievements] Pianta Parlor %s Game scoreboard: best record %.3f, most tokens %d%s\n", t[i].game,
+                    (double)r, coins, place);
+                last[i] = r, last_coins[i] = coins;
+            }
+        }
+    }
     if (!g_prepared) prepare();
     // from the title screen into a file (a load, a new game, back to the title): a new starting point
     const char *map = game_level_name();
