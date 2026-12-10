@@ -53,6 +53,7 @@ enum Kind {
     K_FLAGS,      // n of the flags named s with 1 to n2 ("GSWF_IRI_COMP_%02d") are on
     K_FLAGS0,     // the same with 0 to n2
     K_RECORD,     // a Pianta Parlor record (n: R_*)
+    K_ANY,        // any of the flags s names ("A B C")
     K_SPECIAL,    // a moment special() sees between two looks (n: which)
     K_LOG,        // n entries of log n2 (L_*) on
     K_BATTLE,     // a moment in a battle battle_event() sees (n: which)
@@ -61,7 +62,7 @@ enum Kind {
 enum { B_GUS, B_EARLY_BIRD, B_TWO_FOR_ONE, B_GOLD_FUZZY, B_MAGNUS_HANDS, B_BOWSER_PIT, B_RAWK_HAWK, B_WINGS, B_ATOMIC_BOO,
        B_BOO_BOO, B_FRIENDS, B_GRODUS, B_AMAZY, B_CRUMP_QUICK, B_MUTED, B_DOUBLE_PAIN, B_CORTEZ_SWORD, B_SHOWSTOPPER,
        B_GULP_POKEY, B_GRUBBA_FAST, B_ALLERGIC, B_POISON_SHROOM, B_SWEET_TREAT, B_SWEET_FEAST, B_POWER_LIFT,
-       B_CROWD, B_FAN };
+       B_CROWD, B_FAN, B_QUIZ1, B_QUIZ2 };
 enum { L_BADGES, L_RECIPES, L_TATTLES, L_COUNT };
 enum { R_PLANE_FAR, R_PLANE_COINS, R_TUBE_TIME, R_BOAT_TIME };
 enum { S_PUNIS_AT_MAGNUS, S_CAKE_WIN, S_SHOP_300 };
@@ -197,6 +198,10 @@ static const Ach k_ach[] = {
     A("crowd", "Crowd Pleaser", "Earn more than 3 bars of Star Power with one action.", BATTLE, STAR, K_BATTLE, NULL,
       B_CROWD, 0),
     A("fan", "Fan Mail", "Catch an item the audience throws to you.", BATTLE, JUMP, K_BATTLE, NULL, B_FAN, 0),
+    A("quiz1", "Wrong Answer", "Miss a question of Petal Meadows' quiz and win the fight it brings.", BATTLE, JUMP,
+      K_BATTLE, NULL, B_QUIZ1, 0),
+    A("quiz2", "Wrong Again", "Miss a question of the X-Naut Fortress's quiz and win the fight it brings.", BATTLE,
+      JUMP, K_BATTLE, NULL, B_QUIZ2, 0),
     A("gus", "Past the Guard", "Defeat Gus in Rogueport.", BATTLE, JUMP, K_BATTLE, NULL, B_GUS, 0),
     A("early_bird", "Early Bird", "Defeat Gus before the Blooper.", BATTLE, JUMP, K_BATTLE, NULL, B_EARLY_BIRD, 0),
     A("two_for_one", "Both Tentacles", "Defeat the Blooper, taking out its tentacles together each time.", BATTLE,
@@ -237,6 +242,15 @@ static const Ach k_ach[] = {
       R_TUBE_TIME, 0),
     A("boat_time", "Fast Sailing", "Finish the Boat Game with more than 1:33:15 left.", SIDE, COIN, K_RECORD, NULL,
       R_BOAT_TIME, 0),
+    // Scenes known by a message only they show (reading one sets GF_MSG_<its label>; romfs msg/US_English_Final)
+    A("train_quiz", "Pop Quiz", "Answer the Toad kid's quiz on the Excess Express.", SIDE, NOTE, K_ANY,
+      "GF_MSG_stg6_rsh_c_47_01 GF_MSG_stg6_rsh_c_47_02 GF_MSG_stg6_rsh_c_47_03", 0, 0),
+    A("shooting_star", "Dinner Is Served", "Get the mother in Twilight Town's thanks for feeding her children.", SIDE,
+      NOTE, K_FLAG, "GF_MSG_stg4_usu_68", 0, 0),
+    A("diary", "You Looked", "Read the ghost's diary on the Excess Express.", SIDE, CURSE, K_FLAG,
+      "GF_MSG_stg6_rsh_diary_05", 0, 0),
+    A("pit_50", "Strange Sack", "Take the Strange Sack from the Pit of 100 Trials' 50th floor.", SIDE, COIN, K_ITEM,
+      "ITEM_KEY_POUCH", 0, 0),
     A("pit_100", "Bottom of the Pit", "Defeat what waits on the 100th floor of the Pit of 100 Trials.", SIDE, BOSS, K_FLAG,
       "GSWF_JON_ZONBABA_DEAD", 0, 0),
 };
@@ -323,6 +337,17 @@ static void prepare(void) {
         if (a->kind == K_ITEM) want_gswf(g_item_flag[i] = pooled_s("SysItem_%s_Collected", a->s));
         if (a->kind == K_GSW) want_gsw(a->s);
         if (a->kind == K_FLAG) want_gswf(a->s);
+        if (a->kind == K_ANY) {  // (each name pooled: s holds them apart by spaces)
+            const char *p = a->s;
+            while (*p) {
+                const char *e = strchr(p, ' ');
+                size_t n = e ? (size_t)(e - p) : strlen(p);
+                char one[80];
+                if (n < sizeof one) memcpy(one, p, n), one[n] = 0, want_gswf(pooled_s("%s", one));
+                p += n;
+                while (*p == ' ') p++;
+            }
+        }
         if (a->kind == K_FLAGS || a->kind == K_FLAGS0)
             for (int k = a->kind == K_FLAGS0 ? 0 : 1; k <= a->n2; k++) want_gswf(pooled(a->s, k));
     }
@@ -371,6 +396,21 @@ static int count_of(const Look *l, int i, int *need) {
     case K_PARTNER: return flags_partner_joined(a->n) > 0;
     case K_ITEM: return gswf_of(l, g_item_flag[i]) != 0;
     case K_FLAG: return gswf_of(l, a->s) != 0;
+    case K_ANY: {
+        const char *p = a->s;
+        while (*p) {
+            const char *e = strchr(p, ' ');
+            size_t n = e ? (size_t)(e - p) : strlen(p);
+            char one[80];
+            if (n < sizeof one) {
+                memcpy(one, p, n), one[n] = 0;
+                if (gswf_of(l, one)) return 1;
+            }
+            p += n;
+            while (*p == ' ') p++;
+        }
+        return 0;
+    }
     case K_FLAGS: case K_FLAGS0: {
         int c = 0;
         char name[80];
@@ -445,6 +485,7 @@ static struct {
     int party_lost, partners_seen;    // HP Mario and the partner lost; UNITKIND_PARTY_* units seen
     bool other_partner;               // (a partner other than Bobbery, UNITKIND_PARTY_BARREL, seen)
     int grubba_fast;                  // (Macho Grubba going Fast: his Fast turns from 0 to more)
+    int enemies_seen, enemies_fell;   // (every enemy unit of the fight, and those defeated)
     int32_t fast_was[64];
     uint32_t action_seq;              // (the action - a weapon asked for - the sums below are for)
     int action_hp, action_fp, action_ap;  // (HP Mario and the partner, FP and Star Power gained in it)
@@ -561,6 +602,15 @@ static void battle_defeated(const char *kind) {
     if (logged < 200) logged++, LOG("[battle] %s defeated (turn %d, party lost %d HP so far)\n", kind, turn, g_btl.party_lost);
     if (enemy_is(kind, "KANBU1") && !strncmp(area, "gor", 3) && turn >= 0 && turn <= 2) battle_award(B_CRUMP_QUICK, kind);
     if (enemy_starts(kind, "GULLIBLE_")) g_btl.fell[0]++;
+    g_btl.enemies_fell++;
+    {   // (the quizzes: a wrong answer brings a fight - Petal Meadows' hei_07 at STG1_05, the X-Naut Fortress's aji_04
+        //  at STG7_12, the steps before each quiz_end; all its enemies defeated)
+        int at = flags_story_index();
+        if (g_btl.enemies_fell >= g_btl.enemies_seen) {
+            if (!strcmp(area, "hei_07") && at == flags_step_index("STG1_05")) battle_award(B_QUIZ1, kind);
+            if (!strcmp(area, "aji_04") && at == flags_step_index("STG7_12")) battle_award(B_QUIZ2, kind);
+        }
+    }
     if (enemy_is(kind, "BASABASA")) g_btl.fell[1]++;
     if (enemy_starts(kind, "ROCKET_PUNCH")) g_btl.hands_fell++;
     if (enemy_is(kind, "MONBAN")) {
@@ -626,6 +676,7 @@ static void battle_frame(void) {
                 else g_btl.other_partner = true;
             }
             if (enemy_starts(u[i].kind, "GULLIBLE_")) g_btl.seen[0]++;
+            if (!strncmp(u[i].kind, "UNITKIND_ENEMY_", 15)) g_btl.enemies_seen++;
             if (enemy_is(u[i].kind, "BASABASA")) g_btl.seen[1]++;
         } else if (u[i].ptr) {
             if (party_kind(u[i].kind) && u[i].hp < g_btl.hp[i]) g_btl.party_lost += g_btl.hp[i] - u[i].hp;
