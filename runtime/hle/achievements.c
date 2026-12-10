@@ -35,6 +35,7 @@ int flags_pouch_u16(unsigned off);
 int flags_shop_points(void);
 int flags_count_on(const char *prefix, const char *suffix);
 int flags_badge_worn(const char *id);
+bool flags_minigame_best(unsigned table, float *record, int *coins);
 bool flags_read_gswf(const char *const *names, int n, int32_t *out);
 bool flags_read_gsw(const char *const *names, int n, int32_t *out);
 const char *game_level_name(void);
@@ -51,6 +52,7 @@ enum Kind {
     K_FLAG,       // flag s is on
     K_FLAGS,      // n of the flags named s with 1 to n2 ("GSWF_IRI_COMP_%02d") are on
     K_FLAGS0,     // the same with 0 to n2
+    K_RECORD,     // a Pianta Parlor record (n: R_*)
     K_SPECIAL,    // a moment special() sees between two looks (n: which)
     K_LOG,        // n entries of log n2 (L_*) on
     K_BATTLE,     // a moment in a battle battle_event() sees (n: which)
@@ -59,8 +61,9 @@ enum Kind {
 enum { B_GUS, B_EARLY_BIRD, B_TWO_FOR_ONE, B_GOLD_FUZZY, B_MAGNUS_HANDS, B_BOWSER_PIT, B_RAWK_HAWK, B_WINGS, B_ATOMIC_BOO,
        B_BOO_BOO, B_FRIENDS, B_GRODUS, B_AMAZY, B_CRUMP_QUICK, B_MUTED, B_DOUBLE_PAIN, B_CORTEZ_SWORD, B_SHOWSTOPPER,
        B_GULP_POKEY, B_GRUBBA_FAST, B_ALLERGIC, B_POISON_SHROOM, B_SWEET_TREAT, B_SWEET_FEAST, B_POWER_LIFT,
-       B_CROWD };
+       B_CROWD, B_FAN };
 enum { L_BADGES, L_RECIPES, L_TATTLES, L_COUNT };
+enum { R_PLANE_FAR, R_PLANE_COINS, R_TUBE_TIME, R_BOAT_TIME };
 enum { S_PUNIS_AT_MAGNUS, S_CAKE_WIN, S_SHOP_300 };
 typedef struct {
     AchInfo info;
@@ -193,6 +196,7 @@ static const Ach k_ach[] = {
       B_POWER_LIFT, 0),
     A("crowd", "Crowd Pleaser", "Earn more than 3 bars of Star Power with one action.", BATTLE, STAR, K_BATTLE, NULL,
       B_CROWD, 0),
+    A("fan", "Fan Mail", "Catch an item the audience throws to you.", BATTLE, JUMP, K_BATTLE, NULL, B_FAN, 0),
     A("gus", "Past the Guard", "Defeat Gus in Rogueport.", BATTLE, JUMP, K_BATTLE, NULL, B_GUS, 0),
     A("early_bird", "Early Bird", "Defeat Gus before the Blooper.", BATTLE, JUMP, K_BATTLE, NULL, B_EARLY_BIRD, 0),
     A("two_for_one", "Both Tentacles", "Defeat the Blooper, taking out its tentacles together each time.", BATTLE,
@@ -224,6 +228,15 @@ static const Ach k_ach[] = {
     A("wonky", "Know-a-Lot", "Hear all 38 of Wonky's stories.", SIDE, NOTE, K_FLAGS0, "GF_MSG_jketi_code_%04d", 38, 38),
     A("luigi_books", "Super Reader", "Buy all five Super Luigi books.", SIDE, NOTE, K_FLAGS,
       "SysItem_ITEM_KEY_LUIGI__BOOK%d_Collected", 5, 5),
+    // The Pianta Parlor's games: their scoreboards' best results (records only within what the games can give: the
+    // units aren't checked against a played game yet)
+    A("plane_far", "Long Haul", "Fly farther than 375.14 in the Plane Game.", SIDE, COIN, K_RECORD, NULL, R_PLANE_FAR, 0),
+    A("plane_coins", "Token Collector", "Finish the Plane Game with 40 or more Pianta tokens.", SIDE, COIN, K_RECORD,
+      NULL, R_PLANE_COINS, 0),
+    A("tube_time", "Smooth Roll", "Finish the Tube Game with more than 2:13:20 left.", SIDE, COIN, K_RECORD, NULL,
+      R_TUBE_TIME, 0),
+    A("boat_time", "Fast Sailing", "Finish the Boat Game with more than 1:33:15 left.", SIDE, COIN, K_RECORD, NULL,
+      R_BOAT_TIME, 0),
     A("pit_100", "Bottom of the Pit", "Defeat what waits on the 100th floor of the Pit of 100 Trials.", SIDE, BOSS, K_FLAG,
       "GSWF_JON_ZONBABA_DEAD", 0, 0),
 };
@@ -366,6 +379,18 @@ static int count_of(const Look *l, int i, int *need) {
         return c;
     }
     case K_SPECIAL: case K_BATTLE: return 0;  // (earned at a moment, not by a count)
+    case K_RECORD: {
+        float r;
+        int coins;
+        *need = 1;
+        switch (a->n) {
+        case R_PLANE_FAR: return flags_minigame_best(0x54f0, &r, &coins) && r > 375.14f && r < 2000;
+        case R_PLANE_COINS: return flags_minigame_best(0x54f0, &r, &coins) && coins >= 40 && coins < 500;
+        case R_TUBE_TIME: return flags_minigame_best(0x5690, &r, &coins) && r > 133.33f && r < 400;  // (seconds)
+        case R_BOAT_TIME: return flags_minigame_best(0x55c0, &r, &coins) && r > 93.25f && r < 400;
+        }
+        return 0;
+    }
     case K_WORN: {  // (how many of the badges are worn)
         *need = a->n;
         int have = 0;
@@ -471,12 +496,50 @@ static void rt_get_weapon(Cpu *c) {
     static unsigned logged;
     if (logged < 300) logged++, LOG("[battle] weapon %s\n", w);
 }
+// The audience's gifts: btl_audience's btlataudevtPresentItem_Get - the event for one caught - is the only script that
+// asks _get_present_item (0x7000769c50, the item's name returned through x8). Hearts, flowers and coins aren't items.
+static GuestFn g_get_present;
+static void battle_award(int which, const char *kind);
+static void rt_get_present(Cpu *c) {
+    uint64_t res = c->x[8];
+    g_get_present(c);
+    char w[64];
+    if (!std_str(res, w, sizeof w)) return;
+    static unsigned logged;
+    if (logged < 100) logged++, LOG("[battle] the audience's gift caught: %s\n", w);
+    if (strncmp(w, "ITEM_", 5) || !strcmp(w, "ITEM_NULL") || !strcmp(w, "ITEM_USE_HEART") || !strcmp(w, "ITEM_USE_FLOWER") ||
+        !strcmp(w, "ITEM_USE_COIN"))
+        return;
+    extern void battle_award_fan(void);
+    battle_award_fan();
+}
+// Action commands' results: SetResultAC (0x700077c2a0, the result in w0) - (debug) logged to learn its values
+static GuestFn g_set_result_ac;
+static void rt_set_result_ac(Cpu *c) {
+    int32_t r = (int32_t)c->x[0];
+    static unsigned logged;
+    if (logged < 300) logged++, LOG("[battle] action command result %d (weapon %s)\n", r, g_weapon);
+    g_set_result_ac(c);
+}
+// ... and GetResultPrizeLv (0x700077c070: (id, offset), the result's level returned in w0) - (debug) logged
+static GuestFn g_prize_lv;
+static void rt_prize_lv(Cpu *c) {
+    int32_t id = (int32_t)c->x[0], off = (int32_t)c->x[1];
+    g_prize_lv(c);
+    static unsigned logged;
+    if (logged < 300) logged++, LOG("[battle] action command prize level %d (id %d offset %d, weapon %s)\n", (int32_t)c->x[0], id, off, g_weapon);
+}
 void achievements_hooks_init(void) {
     static bool hooked;
     if (hooked) return;
     g_get_weapon = dispatch_lookup(0x700075e320);
-    if (!g_get_weapon) return;
-    hle_override(0x700075e320, rt_get_weapon, "btl::command::GetWeaponAddress");
+    g_get_present = dispatch_lookup(0x7000769c50);
+    if (g_get_weapon) hle_override(0x700075e320, rt_get_weapon, "btl::command::GetWeaponAddress");
+    if (g_get_present) hle_override(0x7000769c50, rt_get_present, "btl audience _get_present_item");
+    g_prize_lv = dispatch_lookup(0x700077c070);
+    if (g_prize_lv) hle_override(0x700077c070, rt_prize_lv, "btl GetResultPrizeLv");
+    g_set_result_ac = dispatch_lookup(0x700077c2a0);
+    if (g_set_result_ac) hle_override(0x700077c2a0, rt_set_result_ac, "btl SetResultAC");
     hooked = true;
 }
 
@@ -490,6 +553,7 @@ static void battle_award(int which, const char *kind) {
             award(i, why);
         }
 }
+void battle_award_fan(void) { battle_award(B_FAN, "UNITKIND_MARIO"); }
 static void battle_defeated(const char *kind) {
     static unsigned logged;
     const char *area = game_level_name();  // (the field's: game.c keeps it through a battle)
