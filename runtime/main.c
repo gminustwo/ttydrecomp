@@ -145,6 +145,7 @@ static void boot(const char *root) {
     if (!g_romfs_dir) g_romfs_dir = strdup(romfs);
 
     char why[512];
+    LOG("[boot] the game code\n");  // (where a start that hangs after PLAY got to: issue #7)
     if (!gamelib_load(root, why, sizeof why)) FATAL("%s\n", why);
     loader_load(exefs);
     { extern void settings_load(void); settings_load(); }
@@ -282,6 +283,7 @@ int main(int argc, char **argv) {
             extern void launcher_run(const char *root);
             launcher_run(root);
         }
+        if (title) LOG("[boot] the start screen is closed: save sync, then the game\n");
         recomp_saves_before_boot();  // (save sync: the server's answer first - a newer save goes in before the game reads it)
         boot(root);
         int kind = ui_run();  // window and input on the main thread; returns when a reboot is requested

@@ -64,7 +64,7 @@ static const uint8_t BUILD_ID[8] = {0x0e, 0xff, 0xe4, 0xaf, 0x1d, 0xec, 0x3a, 0x
 // The release tag this build is (also names the release files; Makefile / tools/bundle_macos.sh / make_dmg.sh read
 // it): v<major>.<minor>.<patch>. (LAS Recomp's start screen asked its GitHub releases for updates; TTYDRecomp has none yet,
 // so nothing is asked.)
-#define LARECOMP_VERSION "v0.0.4j"
+#define LARECOMP_VERSION "v0.0.4k"
 extern "C" const char *rt_version(void) { return LARECOMP_VERSION; }  // (the log's first line: runtime/main.c)
 extern "C" void input_gamecube_update(void);  // runtime/hle/input.c
 // The project's Discord server (the README's invite): the start screen's DISCORD. Chat and news only - bug reports go
@@ -1623,6 +1623,28 @@ static void progress_panel(ImVec2 ds, float sc, const char *title, const char *l
     }
 }
 
+// The start screen's watchdog (issue #7: "stuck on the red curtain" with a translation mod, its log ending at the
+// start screen): a line when the start screen hasn't finished a frame for 5 s - frozen, as opposed to waiting for
+// PLAY - and another when it draws again. The thread ends with the start screen.
+static std::atomic<uint64_t> g_lframe_ns{0};
+static std::atomic<bool> g_lwatch_on{false};
+static void *launcher_watch(void *) {
+    bool said = false;
+    while (g_lwatch_on.load()) {
+        SDL_Delay(500);
+        uint64_t last = g_lframe_ns.load(), now = SDL_GetTicksNS();
+        if (!last) continue;
+        if (!said && now - last > 5000000000ull) {
+            fprintf(stderr, "[hang] the start screen hasn't drawn a frame for 5 s\n");
+            said = true;
+        } else if (said && now - last < 1000000000ull) {
+            fprintf(stderr, "[hang] the start screen draws again\n");
+            said = false;
+        }
+    }
+    return NULL;
+}
+
 extern "C" void launcher_run(const char *root) {
     g_root = root;
     g_start_screen = 1;
@@ -1695,6 +1717,12 @@ extern "C" void launcher_run(const char *root) {
         set_failure(FAIL_CUT_SHORT);
     }
     bool play = false;
+    g_lframe_ns = 0;
+    if (!g_lwatch_on.exchange(true)) {
+        pthread_t wt;
+        if (pthread_create(&wt, NULL, launcher_watch, NULL) == 0) pthread_detach(wt);
+        else g_lwatch_on = false;
+    }
     // LARECOMP_LAUNCHER_SHOT=<frame>[:<page>] (test): save build/launcher.png at that frame and exit; page: settings[:<tab>] / askdelete / setup
     long shot_at = getenv("LARECOMP_LAUNCHER_SHOT") ? atol(getenv("LARECOMP_LAUNCHER_SHOT")) : 0, frame = 0;
     if (shot_at) {
@@ -2314,11 +2342,13 @@ extern "C" void launcher_run(const char *root) {
             ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), (VkCommandBuffer)vk_frame_cmd());
             bool shot = shot_at && ++frame == shot_at;
             vk_frame_end(shot ? getenv("LARECOMP_SHOT_PATH") ? getenv("LARECOMP_SHOT_PATH") : "build/launcher.png" : NULL);
+            g_lframe_ns = SDL_GetTicksNS();
             if (shot) exit(0);
             // PLAY: the curtains close first, then the game (the frames until then keep drawing them)
             static const char *close_test = getenv("LARECOMP_LAUNCHER_CLOSE");  // (test: PLAY at that frame, with
             if (close_test && frame == atol(close_test)) play = true;              //  LARECOMP_LAUNCHER_SHOT's count)
             double now_s = SDL_GetTicksNS() / 1e9;
+            if (play && g_close_t0 < 0) fprintf(stderr, "[launcher] PLAY\n");
             if (play && !g_curtain_instant && g_close_t0 < 0) g_close_t0 = now_s, play = false;
             else if (g_close_t0 >= 0 && now_s - g_close_t0 >= CURTAIN_CLOSE_S + 0.05) play = true;
             static int restart_in = 3;  // (installed: "Restarting..." on screen, then the new version)
@@ -2329,6 +2359,8 @@ extern "C" void launcher_run(const char *root) {
         }
     }
     // play: hand the window to the game
+    g_lwatch_on = false;
+    fprintf(stderr, "[launcher] the curtains closed: the start screen hands over to the game\n");
     settings_save();
     bg_close();
     art_free();
