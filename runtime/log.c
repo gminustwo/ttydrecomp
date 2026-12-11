@@ -902,6 +902,30 @@ void log_start_lines(const char *how) {
     const char *rl = getenv("RECOMPLAUNCHER"), *rlv = getenv("RECOMPLAUNCHER_VERSION");
     fprintf(stderr, "[start] started %s%s%s%s%s\n", how ? how : "?", steam ? ", through Steam" : ", not through Steam",
             rl ? ", through RecompLauncher" : "", rl && rlv ? " " : "", rl && rlv ? rlv : "");
+    {   // the test switches and driver variables this start was given (LARECOMP_*, Mesa's RADV_* / ACO_* / MESA_*,
+        // AMD's, the Vulkan loader's VK_*, NVIDIA's __GL_*): which test a log is from, and what the driver was told
+        // (issue #2: three logs of three tests, none saying which)
+#ifdef _WIN32
+        char **env = _environ;
+#else
+        extern char **environ;
+        char **env = environ;
+#endif
+        static const char *const pre[] = {"LARECOMP_", "RADV_", "ACO_", "MESA_", "AMD_", "VK_", "__GL_", "DRI_PRIME",
+                                          "SDL_VIDEO_DRIVER"};
+        char line[2048];
+        size_t n = 0;
+        int count = 0;
+        for (char **e = env; e && *e && n < sizeof line - 1; e++) {
+            bool want = false;
+            for (size_t i = 0; i < sizeof pre / sizeof *pre && !want; i++) want = !strncmp(*e, pre[i], strlen(pre[i]));
+            if (!want) continue;
+            int w = snprintf(line + n, sizeof line - n, "%s%.200s", count++ ? ", " : "", *e);
+            if (w < 0) break;
+            n += (size_t)w;
+        }
+        fprintf(stderr, "[start] switches and driver variables set: %s\n", count ? line : "none");
+    }
     char drive[200];
 #if !defined(__ANDROID__) && !defined(__APPLE__) && !defined(_WIN32)
     if (appimage && *appimage == '/') {

@@ -25,6 +25,7 @@
 
 void guest_call(Cpu *c, uint64_t addr);
 void crash_handler_install(void);
+void rt_crash_test(void);  // (dispatch.c)
 void kernel_adopt_thread(KThread *t);
 
 enum { F_READY = 1, F_RUNNING = 2, F_DONE = 4 };
@@ -166,6 +167,7 @@ static void *thread_fiber_main(void *p) {
     Fiber *f = p;
     t_thread_fiber = f;
     crash_handler_install();
+    rt_crash_test();
     pthread_mutex_lock(&g_lock);
     while (!f->go && !f->die) pthread_cond_wait(&g_cv, &g_lock);
     f->go = false;

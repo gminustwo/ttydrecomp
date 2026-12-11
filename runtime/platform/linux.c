@@ -8,7 +8,9 @@
 #else
 #include <execinfo.h>
 #endif
+#include <elf.h>
 #include <fcntl.h>
+#include <link.h>
 #include <pthread.h>
 #include <sched.h>
 #include <signal.h>
@@ -337,11 +339,40 @@ static int backtrace(void **bt, int max) {
 }
 #endif
 
+// A loaded module's GNU build ID (its PT_NOTE), as hex: what debuginfod servers look symbols up by, so a crash in a
+// driver (issue #2: Mesa's RADV, a build no longer on the distribution's mirrors) can be named from the log alone.
+typedef struct { uintptr_t base; char id[48]; } BuildIdQuery;
+static int build_id_cb(struct dl_phdr_info *info, size_t size, void *arg) {
+    (void)size;
+    BuildIdQuery *q = arg;
+    if ((uintptr_t)info->dlpi_addr != q->base) return 0;
+    for (int i = 0; i < info->dlpi_phnum; i++) {
+        const ElfW(Phdr) *ph = &info->dlpi_phdr[i];
+        if (ph->p_type != PT_NOTE) continue;
+        const uint8_t *p = (const uint8_t *)(uintptr_t)(info->dlpi_addr + ph->p_vaddr), *end = p + ph->p_memsz;
+        while (p + sizeof(ElfW(Nhdr)) <= end) {
+            const ElfW(Nhdr) *nh = (const void *)p;
+            const uint8_t *name = p + sizeof *nh, *desc = name + ((nh->n_namesz + 3) & ~3u);
+            if (desc + nh->n_descsz > end) break;
+            if (nh->n_type == NT_GNU_BUILD_ID && nh->n_namesz == 4 && !memcmp(name, "GNU", 4)) {
+                for (uint32_t k = 0; k < nh->n_descsz && k < 23; k++) snprintf(q->id + 2 * k, 3, "%02x", desc[k]);
+                return 1;
+            }
+            p = desc + ((nh->n_descsz + 3) & ~3u);
+        }
+    }
+    return 1;
+}
+
+static uint64_t g_crash_pc;  // (the faulting instruction, set by crash_handler: its bytes go in the report)
+
 void plat_print_backtrace(void) {
     void *bt[64];
     int n = backtrace(bt, 64);
     Dl_info self = {0};
     dladdr((void *)plat_print_backtrace, &self);
+    uintptr_t mods[16];
+    int nmods = 0;
     for (int i = 0; i < n; i++) {
         uint64_t pc = (uint64_t)(uintptr_t)bt[i], off = 0;
         Dl_info di = {0};
@@ -355,6 +386,31 @@ void plat_print_backtrace(void) {
                                (unsigned long long)off, (unsigned long long)moff);
         else if (s) fprintf(stderr, "  #%-2d %016llx %s+%llx (%s)\n", i, (unsigned long long)pc, s, (unsigned long long)off, mod);
         else fprintf(stderr, "  #%-2d %016llx %s+%llx\n", i, (unsigned long long)pc, mod, (unsigned long long)moff);
+        uintptr_t base = (uintptr_t)di.dli_fbase;
+        bool known = !base || ours;
+        for (int k = 0; k < nmods && !known; k++) known = mods[k] == base;
+        if (!known && nmods < 16) mods[nmods++] = base;
+    }
+    for (int k = 0; k < nmods; k++) {  // (each other library in the trace: its build ID, for debuginfod)
+        Dl_info di = {0};
+        BuildIdQuery q = {mods[k], ""};
+        dl_iterate_phdr(build_id_cb, &q);
+        if (dladdr((void *)mods[k], &di) && di.dli_fname)
+            fprintf(stderr, "  module %s: build id %s\n", di.dli_fname, q.id[0] ? q.id : "?");
+    }
+    Dl_info ci = {0};
+    if (g_crash_pc && dladdr((void *)(uintptr_t)g_crash_pc, &ci) && ci.dli_fbase) {
+        // the faulting instruction's bytes (16 before, 16 from it, within its page - mapped, as it ran): the
+        // instruction and the field it read, even without that build of the module
+        uint64_t lo = g_crash_pc - 16, hi = g_crash_pc + 16, pg = g_crash_pc & ~(uint64_t)0xfff;
+        if (lo < pg) lo = pg;
+        if (hi > pg + 0x1000) hi = pg + 0x1000;
+        const char *m = strrchr(ci.dli_fname ? ci.dli_fname : "?", '/');
+        fprintf(stderr, "  code at the crash (%s+%llx):", m ? m + 1 : ci.dli_fname ? ci.dli_fname : "?",
+                (unsigned long long)(g_crash_pc - (uint64_t)(uintptr_t)ci.dli_fbase));
+        for (uint64_t a = lo; a < hi; a++)
+            fprintf(stderr, a == g_crash_pc ? " [%02x" : a == g_crash_pc + 1 ? "] %02x" : " %02x", *(const uint8_t *)(uintptr_t)a);
+        fprintf(stderr, "\n");
     }
 }
 
@@ -371,6 +427,7 @@ static void crash_handler(int sig, siginfo_t *si, void *ctx) {
     if (sig != SIGSEGV || (fa & ~0xFFFull) != (sp & ~0xFFFull)) lr = *(uint64_t *)(uintptr_t)sp;
 #endif
     if (rt_fault_watch(fa, pc)) return;
+    g_crash_pc = pc;
     char what[32];
     snprintf(what, sizeof what, "signal %d", sig);
     rt_fault_report(what, fa, pc, lr);
