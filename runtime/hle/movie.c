@@ -759,6 +759,46 @@ static bool video_due(Decoder *d, int64_t t) {
     return t <= now + eps;
 }
 
+// TTYD's movie draw (0x7000953054, each game frame from the draw list at 0x7000349730) shows the oldest frame its
+// decoder thread queued (0x700095535c takes every frame the decoder has ready: the list at +0xb18, the oldest at
+// +0xb20, the count at +0xb28; a frame +0x10 its output buffer, +0x18 its time in microseconds, +0x20 its flags) - one
+// a game frame: the Switch's 30 a second, the movies' own rate. Above 30 FPS that played a movie at twice its speed,
+// then held it while the decoder caught up (issue #6: the intro stuttered at 60 FPS). There the count the draw reads
+// (tools/patches.py _movie_pop) is 0 until the oldest frame is due by the movie's own clock: host time from the first
+// frame shown, moved on at most 0.1 s from one draw to the next (a pause or a load holds it), half a game frame early
+// at most (8.3 ms at 60 FPS, 4.2 at 120): between two game frames - a fixed margin lands on a frame's edge at some
+// rate (half a movie frame at 60, a quarter at 120), and frames came a game frame early or late by turns. A frame back in time (a loop) or a second ahead (a seek) starts the clock again; the last frame (its end
+// flag) goes at once. At 30 FPS and in a fast cutscene skip, every draw, as before. LARECOMP_MOVIE_PACING=0: always.
+uint64_t rt_movie_pop_count(uint64_t obj) {
+    uint64_t n = LD64(obj + 0xb28);
+    static int on = -1;
+    if (on < 0) on = !(getenv("LARECOMP_MOVIE_PACING") && !atoi(getenv("LARECOMP_MOVIE_PACING")));
+    extern int game_frame_rate(void);
+    extern bool skip_fast(void);
+    static struct { uint64_t obj, ns; int64_t t0, us, last; } k[4];  // (each movie being drawn: its clock)
+    int i = 0;
+    while (i < 4 && k[i].obj && k[i].obj != obj) i++;
+    if (i == 4) i = (int)(obj >> 4 & 3), k[i].obj = 0;
+    if (!n || !on || game_frame_rate() <= 30 || skip_fast()) { k[i].obj = 0; return n; }
+    uint64_t node = LD64(obj + 0xb20);
+    if (node < GUEST_LO || node >= GUEST_HI - 0x28) return n;
+    int64_t t = (int64_t)LD64(node + 0x18);
+    uint64_t now = plat_now_ns();
+    if (k[i].obj == obj) {
+        uint64_t gap = now - k[i].ns;
+        k[i].us += (int64_t)((gap < 100000000ull ? gap : 100000000ull) / 1000);
+        k[i].ns = now;
+        if (t >= k[i].last && t - k[i].t0 <= k[i].us + 1000000) {
+            int64_t early = 500000 / game_frame_rate();  // (half a game frame: between two frames' times)
+            if (!(LD32(node + 0x20) & MOVIE_EOS) && t - k[i].t0 > k[i].us + early) return 0;
+            k[i].last = t;
+            return n;
+        }
+    }
+    k[i].obj = obj, k[i].ns = now, k[i].t0 = t, k[i].us = 0, k[i].last = t;
+    return n;
+}
+
 static void dec_acquire_output(Cpu *c) {
     Decoder *d = self_state(c);
     n_acq_out++;
@@ -779,7 +819,7 @@ static void dec_acquire_output(Cpu *c) {
         static int on = -1;
         if (on < 0) on = getenv("LARECOMP_MOVIE_TIMING") != NULL;
         extern uint64_t renderer_present_count(void);
-        if (on && d->video) LOG("[movie] take at frame %llu: video time %.1f ms (buffer %d)\n", (unsigned long long)renderer_present_count(), r.time / 1000.0, r.idx);
+        if (on && d->video) LOG("[movie] take at frame %llu: video time %.1f ms (buffer %d, from %llx)\n", (unsigned long long)renderer_present_count(), r.time / 1000.0, r.idx, (unsigned long long)c->x[30]);
     }
     if (c->x[3]) *(uint32_t *)(uintptr_t)c->x[3] = r.flags;
     if (c->x[4]) *(int32_t *)(uintptr_t)c->x[4] = remaining;
@@ -857,7 +897,7 @@ static void dec_release_output(Cpu *c) {
         static int on = -1;
         if (on < 0) on = getenv("LARECOMP_MOVIE_TIMING") != NULL;
         extern uint64_t renderer_present_count(void);
-        if (on && d->video) LOG("[movie] release at frame %llu (buffer %d)\n", (unsigned long long)renderer_present_count(), (int)c->x[1]);
+        if (on && d->video) LOG("[movie] release at frame %llu (buffer %d, from %llx, its caller %llx)\n", (unsigned long long)renderer_present_count(), (int)c->x[1], (unsigned long long)c->x[30], (unsigned long long)LD64(c->x[29] + 8));
     }
     dec_signal(c, d, 0);  // input may be accepted again
     int i = (int)c->x[1];

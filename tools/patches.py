@@ -221,6 +221,17 @@ def _vmotion(gen, a):
 
 PATCHES[0x7000505118] = _vmotion
 
+# TTYD's movie draw (0x7000953054) shows its oldest queued frame every game frame - the movies' 30 a second at the
+# Switch's 30 FPS, twice their speed (then a stall) at 60 (issue #6). The queue's count it reads, after its lock, is
+# runtime rt_movie_pop_count's: 0 while the oldest frame isn't due by the movie's own clock above 30 FPS (movie.c).
+def _movie_pop(gen, a):
+    assert gen.word(a) == 0xf9459668, f'{a:#x}: not ldr x8, [x19, #0xb28]'
+    assert gen.word(a + 4) == 0xb4002608, f'{a + 4:#x}: not cbz x8, 0x7000953588'
+    return '{ extern uint64_t rt_movie_pop_count(uint64_t); c->x[8] = rt_movie_pop_count(c->x[19]); }'
+
+
+PATCHES[0x70009530c4] = _movie_pop
+
 
 # ------------------------------------------------------------ built-in mods (the Video and Gameplay tabs)
 # Fl4sh's mods for this game (Fl4sh9174 on GitHub, GameBanana mod 515215), made for emulators as code patches to v1.0.1,
