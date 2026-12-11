@@ -285,11 +285,13 @@ void rt_unwind_point(void) {
 // (hle/fiber.c) A host thread running a game fiber in the game thread's place: as that thread to the kernel
 void kernel_adopt_thread(KThread *t) { t_cur = t; }
 
+void rt_crash_test(void);  // (dispatch.c)
 static void *thread_main(void *arg) {
     KThread *t = arg;
     t_cur = t;
     crash_handler_install();
     rt_set_fpcr(0);
+    rt_crash_test();
     if (!setjmp(t->unwind)) guest_call(&t->cpu, t->entry);
     pthread_mutex_lock(&g_klock);
     t->finished = true;

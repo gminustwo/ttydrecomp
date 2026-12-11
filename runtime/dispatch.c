@@ -354,3 +354,12 @@ void rt_fault_report(const char *what, uint64_t fa, uint64_t pc, uint64_t lr) {
 }
 
 void crash_handler_install(void) { plat_crash_handler_install(); }
+
+// (test) LARECOMP_CRASH_TEST=1: crash inside the C library on the game's first thread, once its crash handler is in -
+// the crash report (its library lines; on Linux each library's build ID and the faulting code's bytes) without a bug
+void rt_crash_test(void) {
+    static int once;
+    if (!getenv("LARECOMP_CRASH_TEST") || __atomic_exchange_n(&once, 1, __ATOMIC_SEQ_CST)) return;
+    const char *volatile p = NULL;
+    fprintf(stderr, "[test] crashing on purpose (LARECOMP_CRASH_TEST): %zu\n", strlen(p));
+}
