@@ -10,7 +10,8 @@
 Vulkan.
 
 Chat and news: the project's Discord server, https://discord.gg/RKHtppyDE9 (also **DISCORD** on the start
-screen; bug reports and feature requests go on [Issues](https://github.com/gminustwo/ttydrecomp/issues), below).
+screen; bug reports go on [Issues](https://github.com/gminustwo/ttydrecomp/issues), below, and feature requests on
+[Discussions](https://github.com/gminustwo/ttydrecomp/discussions/categories/feature-requests)).
 To support the project: [Buy Me a Coffee](https://buymeacoffee.com/rengar) (also **BUY ME A COFFEE** on the start
 screen).
 
@@ -164,8 +165,8 @@ you of replies, and you can add screenshots there. In the log it sends, your hom
 (`%USERPROFILE%` on Windows).
 
 Or open an issue on the [Issues](https://github.com/gminustwo/ttydrecomp/issues/new/choose) page and pick **Bug
-report** (or **Feature request** for an idea): the form asks for what helps. Please check the open issues first, and
-report one problem per issue. What to have at hand:
+report**: the form asks for what helps. Please check the open issues first, and report one problem per issue. What to
+have at hand:
 
 - **The version**: in the lower right corner of the start screen, e.g. "Version 0.0.1", and on the log's first line.
   A newer version may already fix it: the start screen offers it.
@@ -190,6 +191,10 @@ report one problem per issue. What to have at hand:
 - **A screenshot or a short video** for anything you can see. For a graphics problem, press **F9** at the spot: it
   saves a capture of that frame in `build/f9_<frame>/` in TTYDRecomp's folder (zip it up).
 - **Your save** can help too: zip up the `user/save` folder in TTYDRecomp's folder.
+
+Ideas and feature requests go on
+[Discussions > Feature Requests](https://github.com/gminustwo/ttydrecomp/discussions/categories/feature-requests)
+instead, where others can upvote them; if someone asked already, upvote theirs.
 
 ## Credits
 
