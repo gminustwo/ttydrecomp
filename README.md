@@ -35,7 +35,8 @@ TTYDRecomp is in its early days, and the work goes on. Download it from
 ## Features
 
 - 30 fps (the game's own), 60 fps (Fl4sh's 60 FPS mod, built in: the game itself runs at 60 frames a second at its
-  normal speed), or 90, 120 and 144 fps for fast displays (F1 menu, Video tab: Frame rate)
+  normal speed), 90, 120 and 144 fps for fast displays, or Unlocked: your display's refresh rate (165, 240 Hz...),
+  or up to 360 fps with V-Sync off (F1 menu, Video tab: Frame rate)
 - The game's own resolution raised (Fl4sh's resolution mods, built in: 720p, 1080p, 1440p, 3440x1440 or 4K), plus an
   internal resolution that scales the whole picture, its 3D drawn at full size instead of the Switch's stretched
   1600x900, with finer lighting (an option), scaling filters, anti-aliasing (on Windows also AMD FSR 3 / 4, which scales
@@ -50,9 +51,10 @@ TTYDRecomp is in its early days, and the work goes on. Download it from
   sharpening filter off, Faster Text, Easy Superguard, and 999 of everything (Cheats tab)
 - Hold Y to run faster, 1.5 or 2 times Mario's speed (Gameplay tab, off by default)
 - Every story scene skippable (F1 menu, Gameplay tab: Skip cutscenes, on by default): the game skips some scenes
-  itself with +; in the rest, its own Skip prompt now comes up a moment in, and + runs the scene to its end out of
-  sight - the screen covered and the sound off for the few seconds it takes - so the story carries on where the scene
-  leaves it. The whole opening, from the storybook to Rogueport's harbor, goes in one skip; + again stops a skip
+  itself with +; in the rest, its own Skip prompt comes up for a few seconds a moment in, and + runs the scene to its
+  end out of sight - the screen covered and the sound off for the few seconds it takes - so the story carries on where
+  the scene leaves it. The whole opening, from the storybook to Rogueport's harbor, goes in one skip; + again stops a
+  skip
 - The game's button prompts drawn for your controller - Xbox, PlayStation or keyboard - in the game's own style
 - Shaders built on the start screen before the game starts, so nothing hitches the first time it's drawn
 - Emulator mods (F1 menu, Mods tab): game file (RomFS) mods made for Ryujinx / yuzu or a modded Switch
