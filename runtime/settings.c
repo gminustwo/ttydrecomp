@@ -255,7 +255,9 @@ void settings_load(void) {
         else if (!strcmp(key, "show_fps")) g_settings.show_fps = atoi(val) != 0;
         else if (!strcmp(key, "game_fps")) {
             int f = atoi(val);
-            g_settings.frame_rate = f == 60 || f == 90 || f == 120 || f == 144 ? f : 30;
+            g_settings.frame_rate = !strcmp(val, "unlocked")                        ? FPS_UNLOCKED
+                                    : f == 60 || f == 90 || f == 120 || f == 144 ? f
+                                                                                 : 30;
         }
         else if (!strcmp(key, "frame_rate")) {
             // (before 2026-11-29 the presenting rate, the game running at half of it: 30 and 60 kept the game's speed
@@ -464,7 +466,8 @@ static void write_settings(void *o) {
     put(o, "left_stick_straight = %d\n", g_settings.straight_deg);
     put(o, "movie_audio = %d\n", g_settings.movie_audio);
     put(o, "show_fps = %d\n", g_settings.show_fps);
-    put(o, "game_fps = %d\n", g_settings.frame_rate);
+    if (g_settings.frame_rate == FPS_UNLOCKED) put(o, "game_fps = unlocked\n");
+    else put(o, "game_fps = %d\n", g_settings.frame_rate);
     put(o, "mod_res = %d\n", g_settings.mod_res);
     put(o, "mod_lod = %d\nmod_light_fix = %d\ncolor_filter = %d\ngame_sharpening = %d\nfine_lighting = %d\n", g_settings.mod_lod,
         g_settings.mod_light_fix, g_settings.color_filter, g_settings.sharpening, g_settings.fine_lighting);
