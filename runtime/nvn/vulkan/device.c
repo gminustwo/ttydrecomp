@@ -585,6 +585,9 @@ static void create_device(void) {
     g_vk.depth_bounds = h->depthBounds;
     g_vk.clip_distance = h->shaderClipDistance;
     b->shaderStorageImageWriteWithoutFormat = h->shaderStorageImageWriteWithoutFormat;  // (SUST: images of any format)
+    // (TLD4 with per-texel or register offsets: textureGatherOffset(s) with offsets that aren't constants, which need it
+    // - the validation layers' only error besides unused outputs; NVIDIA ran them anyway, other drivers needn't)
+    b->shaderImageGatherExtended = h->shaderImageGatherExtended;
     if (fsr_feat) {  // (AMD FSR 3 / 4)
         b->shaderInt16 = h->shaderInt16;
         b->shaderStorageImageReadWithoutFormat = h->shaderStorageImageReadWithoutFormat;
