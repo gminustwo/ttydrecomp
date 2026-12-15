@@ -818,6 +818,10 @@ static void file(Service *s, IpcReq *req, IpcResp *resp) {
             // (a save loaded: what it holds isn't earned again - runtime/hle/achievements.c)
             const char *name = strrchr(f->path, '/');
             if (off == 0 && n > 0 && name && !strcmp(name + 1, "save.bin")) achievements_save_read();
+            // (TTYD's files, data00_<n>.bin: the title screen reads them as it comes up - a skip of the opening movie
+            // before it ends there, runtime/hle/skip.c)
+            extern void skip_save_read(void);
+            if (off == 0 && n > 0 && name && !strncmp(name + 1, "data", 4)) skip_save_read();
         }
         OUT(int64_t, 0) = n < 0 ? 0 : n;
         resp_size(resp, 8);

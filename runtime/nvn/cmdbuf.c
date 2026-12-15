@@ -175,6 +175,17 @@ static CmdRec *record_copy(Cpu *c, uint32_t op, int arg, uint32_t len) {
 // ---- state binding
 NVN(nvnCommandBufferBindProgram) {
     Snap s = snap(c);
+    if (!s.x[1]) {  // (no program: NVN unbinds those stages. Issue #15: some battles unbind the two tessellation stages
+                    // (0x18) this way, and reading through it crashed. Only vertex / fragment leave nothing to draw with.)
+        static _Atomic int n_logged;
+        if (n_logged++ < 8)
+            LOG("[nvn] no program bound for stages 0x%llx (from %llx)%s\n", (unsigned long long)s.x[2],
+                (unsigned long long)c->x[30], s.x[2] & 3 ? "" : ": ignored, the draws keep their program");
+        if (!(s.x[2] & 3)) return;
+        CmdRec *r = record(c, CMD_BIND_PROGRAM, 0, &s);
+        r->x[0] = 0;
+        return;
+    }
     CmdRec *r = record(c, CMD_BIND_PROGRAM, 0, &s);
     r->x[0] = (uint64_t)(uintptr_t)HOST(NvnProgram, s.x[1]);  // host program
 }

@@ -26,6 +26,8 @@
 #include "gameflags_battle.h"
 
 #define BTN_A_BIT (1ull << 0)
+#define BTN_X_BIT (1ull << 2)
+#define BTN_Y_BIT (1ull << 3)
 #define BTN_PLUS_BIT (1ull << 10)
 
 enum { SK_IDLE, SK_OFFERED, SK_COVERING, SK_FAST, SK_HANDOFF, SK_UNCOVERING };
@@ -34,6 +36,8 @@ static _Atomic bool g_plus;              // (+ pressed since the last frame: inp
 static _Atomic int64_t g_cover_t0;       // (ms: the cover started fading in / out)
 static bool g_game_offered;              // the game showed its own prompt in this scene (its own skip then)
 static bool g_we_offered;                // ours is up
+static int64_t g_offered_t0;             // ms: ours came up (it goes away after a few seconds; + still skips)
+static bool g_prompt_hidden;
 static int64_t g_bars_on_since;          // ms (0: no bars)
 static uint32_t g_frame, g_fast_frames, g_bars_off_frames, g_held_frames;
 static int64_t g_held_since;             // ms (0: Mario not held still)
@@ -49,6 +53,11 @@ static int64_t ms_now(void) {
 static bool ptr_ok(uint64_t p, uint64_t n) {
     return (p >= HEAP_BASE && p + n <= HEAP_BASE + HEAP_MAX) || (p >= 0x7000000000ull && p + n <= 0x7003000000ull);
 }
+// The game read one of its save files (services/fs.c): the title screen does as it comes up. The opening movie plays
+// before the title too, and the game's own A there goes on to the title (issue #18: a skip of it then stayed on, the
+// title screen covered, as the opening has no end of its own to see)
+static _Atomic int64_t g_save_read_ms;
+void skip_save_read(void) { g_save_read_ms = ms_now(); }
 const char *game_level_name(void);  // (game.c: the area)
 int flags_battle_count(void);       // (gameflags.c: the battle's units now)
 
@@ -155,6 +164,7 @@ void skip_game_offered(void) { g_game_offered = true, g_we_offered = false; }
 // of text: a 1-frame press was sometimes missed, 3 is slower); + pressed for the game's own Skip when handing over.
 // True when the sticks are to be zeroed too.
 static _Atomic bool g_scene_now;           // (this frame: the bars on or Mario held still - skip_frame)
+static _Atomic bool g_opening_now;         // (this frame: in the opening - skip_frame)
 static _Atomic uint32_t g_handoff_frames;  // (frames since the game's own Skip came up)
 bool skip_input(uint64_t *b) {
     int s = g_state;
@@ -179,7 +189,14 @@ bool skip_input(uint64_t *b) {
             if (on_f < 1) on_f = 1;
             if (off_f < 1) off_f = 1;
         }
-        *b = s == SK_FAST && g_frame % (uint32_t)(on_f + off_f) < (uint32_t)on_f && g_scene_now ? BTN_A_BIT : 0;
+        // (outside the opening, X and Y now and then too: the game's tutorials wait for a button in a loop - issue #18,
+        // Goombella's in Rogueport Square for X (evt_lecture_christine button_push_wait, IsTrigX), others for Y. B
+        // left out: at their "I've mastered them! / Explain all that again!" B could be the second answer.)
+        uint32_t cycle = (uint32_t)(on_f + off_f), k = (g_frame / cycle) % 8;
+        uint64_t btn = BTN_A_BIT;
+        if (!g_opening_now && k == 3) btn = BTN_X_BIT;
+        if (!g_opening_now && k == 7) btn = BTN_Y_BIT;
+        *b = s == SK_FAST && g_frame % cycle < (uint32_t)on_f && g_scene_now ? btn : 0;
         return true;
     }
     return false;
@@ -266,7 +283,7 @@ void skip_frame(Cpu *c) {
         if (scene && g_settings.skip_cutscenes && !g_game_offered && flags_battle_count() == 0 && prompt_widget()) {
             g_plus = false;
             prompt_on(c);
-            g_we_offered = true;
+            g_we_offered = true, g_prompt_hidden = false, g_offered_t0 = now;
             g_state = SK_OFFERED;
             static unsigned n;
             if (n++ < 100) LOG("[skip] Skip offered (area %s)\n", game_level_name());
@@ -286,6 +303,9 @@ void skip_frame(Cpu *c) {
             g_we_offered = false;
             g_cover_t0 = now;
             g_state = SK_COVERING;
+        } else if (!g_prompt_hidden && now - g_offered_t0 >= 4000) {  // (issue #18: up for the whole scene, it got in
+            prompt_off();                                              //  the way: 4 s, then + skips without it)
+            g_prompt_hidden = true;
         }
         break;
     }
@@ -313,6 +333,10 @@ void skip_frame(Cpu *c) {
         bool opening = in_opening();
         g_fast_frames++;
         g_bars_off_frames = bars == 1 || held == 1 ? 0 : g_bars_off_frames + 1;
+        // (the opening movie before the title screen: the game's own A there goes on to the title, which reads the
+        // save files and has no Mario - issue #18. In the opening after New Game Mario is held through every part.)
+        static uint32_t no_mario;
+        no_mario = opening && bars != 1 && held < 0 ? no_mario + 1 : 0;
         g_held_frames = bars != 1 && held == 1 && !opening ? g_held_frames + 1 : 0;
         // (the opening's parts have no play between them: one skip carries on to Rogueport's harbor. A new area - a
         // scene going on in the next map - gets 3 s of the game's time to bring its bars in.)
@@ -329,10 +353,13 @@ void skip_frame(Cpu *c) {
             g_state = SK_HANDOFF;
             LOG("[skip] the game's own Skip came up (area %s): pressing + for it\n", game_level_name());
         } else if (!opening && !grace && g_bars_off_frames >= 45) finish("the scene over");
+        else if (opening && g_save_read_ms >= g_fast_t0) finish("the title screen: the game read its save files");
+        else if (opening && !grace && no_mario >= 150) finish("the title screen: no Mario for 5 s");
         else if (g_held_frames >= 300) finish("Mario held still without the cinema bars for 10 s");
         else if (flags_battle_count() > 0) finish("a battle");
         else if (g_plus) g_plus = false, finish("+ pressed again");
-        else if (g_fast_frames > 30 * 60 * 5) finish("5 minutes of the game's time");
+        else if (g_fast_frames > 30 * 60 * (opening ? 5 : 2))  // (something the game waits for that no press gives)
+            finish(opening ? "5 minutes of the game's time" : "2 minutes of the game's time: the player's turn");
         break;
     }
     case SK_HANDOFF:
@@ -346,6 +373,7 @@ void skip_frame(Cpu *c) {
         break;
     }
     g_scene_now = bars == 1 || held == 1;
+    g_opening_now = in_opening();
 }
 
 RT_ON_RESET(skip_reset) {  // (back to the title screen)

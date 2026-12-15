@@ -83,6 +83,9 @@ enum { LANG_AUTO = 0, N_LANGUAGES = 14 };  // (an ini's language not among them 
 extern const char *const g_language_codes[N_LANGUAGES];  // what the game is told: "ja", "en-US", "es", ...
 extern const char *const g_language_names[N_LANGUAGES];  // for the menu ("Auto", "Japanese", ...)
 
+#define FPS_UNLOCKED 0  // Frame rate: Unlocked (runtime/hle/game.c game_frame_rate)
+#define FPS_MAX 360
+
 typedef struct {
     int aspect;          // ASPECT_*: unlocked = fill the window (wider/taller views), original = 16:9 with bars
     int hud;             // HUD_*: unlocked aspect, wider than 16:9: where the HUD's side pieces go
@@ -118,7 +121,7 @@ typedef struct {
                          // presents every vsync and steps its world for it: tools/patches.py VARIANTS, runtime/hle/game.c
                          // rt_mod); 90, 120 or 144 - that too, the game stepping by the time each frame took. Saved
                          // as game_fps (frame_rate was the presenting rate: 60 meant the game's 30); LARECOMP_FPS
-                         // overrides it
+                         // overrides it. FPS_UNLOCKED: the display's refresh rate (V-Sync off: FPS_MAX)
     // Fl4sh's other mods for TTYD, built in (GameBanana 515215; tools/patches.py VARIANTS, runtime/hle/game.c rt_mod)
     bool mod_lod;            // Video: Level of detail - objects drawn at their most detailed at any distance
     int mod_res;             // Video: Game resolution (GAME_RES_*) - the size the game itself draws at: the Switch's

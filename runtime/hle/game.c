@@ -146,15 +146,27 @@ RT_ON_RESET(area_reset) {  // (a reboot: back to the title screen, no map yet)
 // Frame rate (Video tab "Frame rate", LARECOMP_FPS): the game's frames per second - 30, its own; 60 with Fl4sh's
 // 60 FPS mod built in (rt_mod MOD_FPS60: the game presents every vsync and steps its world one 60 Hz vsync a frame);
 // 90, 120 or 144 (MOD_FPS_FREE too: its step the time since the last frame, a fraction of a vsync, and
-// game_pace_present paces the frames at that rate - as Origami King's port, the same engine).
-static bool fps_valid(int f) { return f == 30 || f == 60 || f == 90 || f == 120 || f == 144; }
+// game_pace_present paces the frames at that rate - as Origami King's port, the same engine). Unlocked (FPS_UNLOCKED,
+// discussion #16): the display's refresh rate with V-Sync on (165, 240 Hz...; 60 at least), with it off FPS_MAX - the
+// same free step. LARECOMP_FPS=<61 to 360> tests any rate.
+static bool fps_valid(int f) { return f == 30 || f == 60 || f == 90 || f == 120 || f == 144 || f == FPS_UNLOCKED; }
+_Atomic int g_display_hz;  // (the window's display, 0 not known yet: runtime/nvn/vulkan/device.c ui_run)
 int game_frame_rate(void) {
     static int env = -2;
     if (env == -2) {
         int e = getenv("LARECOMP_FPS") ? atoi(getenv("LARECOMP_FPS")) : -1;
-        env = fps_valid(e) ? e : -1;
+        env = (fps_valid(e) && e != FPS_UNLOCKED) || (e > 60 && e <= FPS_MAX) ? e : -1;
     }
-    return env > 0 ? env : fps_valid(g_settings.frame_rate) ? g_settings.frame_rate : 30;
+    if (env > 0) return env;
+    int f = fps_valid(g_settings.frame_rate) ? g_settings.frame_rate : 30;
+    if (f != FPS_UNLOCKED) return f;
+    int hz = g_settings.vsync ? atomic_load(&g_display_hz) : FPS_MAX;
+    hz = hz < 60 ? 60 : hz > FPS_MAX ? FPS_MAX : hz;
+    static _Atomic int said;
+    if (atomic_exchange(&said, hz) != hz)
+        LOG("[settings] frame rate unlocked: %d fps (%s)\n", hz,
+            g_settings.vsync ? "the display's refresh rate, V-Sync on" : "V-Sync off");
+    return hz;
 }
 
 // Fl4sh's mods for this game (Fl4sh9174, GameBanana 515215), built in: tools/patches.py VARIANTS puts each mod's

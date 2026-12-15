@@ -585,6 +585,9 @@ static void create_device(void) {
     g_vk.depth_bounds = h->depthBounds;
     g_vk.clip_distance = h->shaderClipDistance;
     b->shaderStorageImageWriteWithoutFormat = h->shaderStorageImageWriteWithoutFormat;  // (SUST: images of any format)
+    // (TLD4 with per-texel or register offsets: textureGatherOffset(s) with offsets that aren't constants, which need it
+    // - the validation layers' only error besides unused outputs; NVIDIA ran them anyway, other drivers needn't)
+    b->shaderImageGatherExtended = h->shaderImageGatherExtended;
     if (fsr_feat) {  // (AMD FSR 3 / 4)
         b->shaderInt16 = h->shaderInt16;
         b->shaderStorageImageReadWithoutFormat = h->shaderStorageImageReadWithoutFormat;
@@ -1448,6 +1451,20 @@ int ui_run(void) {
         input_rumble_pump();
         uint64_t t3 = SDL_GetTicksNS();
         menu_apply_window_requests(window);
+        {   // (the window's display refresh rate, for Frame rate: Unlocked - runtime/hle/game.c game_frame_rate; read
+            // here, SDL's video calls belonging to this thread)
+            static uint64_t next_hz;
+            if (t1 >= next_hz) {
+                next_hz = t1 + 1000000000ull;
+                const SDL_DisplayMode *dm = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window));
+                extern _Atomic int g_display_hz;
+                int hz = dm && dm->refresh_rate > 1 ? (int)(dm->refresh_rate + 0.5f) : 0;
+                if (hz != g_display_hz) {
+                    if (g_display_hz) LOG("[display] refresh rate %d Hz -> %d Hz\n", g_display_hz, hz);
+                    g_display_hz = hz;
+                }
+            }
+        }
         extern void input_mouse_frame(SDL_Window *w);
         input_mouse_frame(window);  // (runtime/hle/input.c: mouse aim captures the mouse while playing)
         uint64_t t4 = SDL_GetTicksNS();

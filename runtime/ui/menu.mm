@@ -569,17 +569,19 @@ static void tab_display(void) {
                "fps has 16.7 ms.");
     {   // (runtime/hle/game.c game_frame_rate, rt_mod MOD_FPS60 / MOD_FPS_FREE: the 60 FPS mod's code and the
         // frame step as measured; services/fs.c the battle file)
-        static const char *const rates[] = {"30 (original)", "60", "90", "120", "144"};
-        static const int fps[] = {30, 60, 90, 120, 144};
+        static const char *const rates[] = {"30 (original)", "60", "90", "120", "144", "Unlocked"};
+        static const int fps[] = {30, 60, 90, 120, 144, FPS_UNLOCKED};
         int i = 0;
-        for (int k = 0; k < 5; k++) if (g_settings.frame_rate == fps[k]) i = k;
-        if (opt_choice("Frame rate", &i, rates, 5, 0,
+        for (int k = 0; k < 6; k++) if (g_settings.frame_rate == fps[k]) i = k;
+        if (opt_choice("Frame rate", &i, rates, 6, 0,
                        "30: the game's own frame rate.\n\n60: Fl4sh's 60 FPS mod, built in - the game itself runs at "
                        "60 frames a second, at its normal speed: smoother movement, camera and animations. Text "
                        "prints at its usual pace (the mod's text fix comes with it). The battle moves' timings for 60 "
                        "change from the next start of the game.\n\n90, 120, 144: as many frames a second, each "
                        "stepping the game by the time it took - for a display that fast (V-Sync off, or a display of "
-                       "that refresh rate). Work in progress: report anything running too fast or too slow on GitHub "
+                       "that refresh rate).\n\nUnlocked: as many frames a second as your display shows - its refresh "
+                       "rate, such as 165 or 240 Hz - with V-Sync on; with V-Sync off as many as your PC makes, up to "
+                       "360.\n\nAbove 60 is work in progress: report anything running too fast or too slow on GitHub "
                        "Issues.", false))
             g_settings.frame_rate = fps[i];
     }
