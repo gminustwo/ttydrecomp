@@ -4165,8 +4165,21 @@ static void gmem_mirror_writeback(VkCommandBuffer cb, VkBuffer src, uint64_t src
 static bool pt_init(void);
 
 // The window [base, base + size) (heap offsets, GMEM_PIECE-aligned base) imported - or mirrored where it can't be
-// (gmem_mirror_make) - replacing the current one.
-static bool gmem_import(uint64_t base, uint64_t size) {
+// (gmem_mirror_make, when may_mirror) - replacing the current one. A window that grows from an imported one isn't
+// mirrored: a mirror made then starts from zero and gets only the pages the CPU writes from then on (the write tracking
+// was reset long before), so what was already in the pools - the GPU's own results, data uploaded earlier - read as
+// zero (issue #11: the GPU hung entering the Glitz Pit's arena on a 16 GB laptop, where the larger import failed).
+static bool gmem_test_grow_fail(void) {  // (test) LARECOMP_VK_GMEM_GROW_FAIL=1: a window growing can't be imported
+    static int on = -1;
+    if (on < 0) on = getenv("LARECOMP_VK_GMEM_GROW_FAIL") && atoi(getenv("LARECOMP_VK_GMEM_GROW_FAIL"));
+    return on;
+}
+static bool gmem_test_grow_mirror(void) {  // (test) LARECOMP_VK_GMEM_GROW_MIRROR=1: mirrored then, as before (issue #11)
+    static int on = -1;
+    if (on < 0) on = getenv("LARECOMP_VK_GMEM_GROW_MIRROR") && atoi(getenv("LARECOMP_VK_GMEM_GROW_MIRROR"));
+    return on;
+}
+static bool gmem_import(uint64_t base, uint64_t size, bool may_mirror) {
     if (gmem_buf && gmem_ndead == GMEM_DEAD) gmem_free_dead(false);
     if (gmem_buf && gmem_ndead == GMEM_DEAD) return false;  // (old windows still in use: the current one meanwhile)
     VkBuffer buf = VK_NULL_HANDLE;
@@ -4181,9 +4194,10 @@ static bool gmem_import(uint64_t base, uint64_t size) {
     // windows.c lazy_commit), and the host-pointer import refuses a range with reserved pages in it - TTYD's window
     // was mirrored instead (4 GB of video memory, ~600 MB/s of CPU writes copied in, 6 ms more per frame).
     plat_commit(HEAP_BASE + base, size);
-    if (mm == 1 || (!gmem_import_dmabuf(base, size, &buf, pieces, &npieces, &partial, &piece_bits) &&
-                    !gmem_import_host(host, size, &buf, &mem))) {
-        if (mm < 0 || !gmem_mirror_make(base, size, &buf, &alloc)) return false;
+    bool test_fail = gmem_buf && gmem_test_grow_fail();
+    if (mm == 1 || test_fail || (!gmem_import_dmabuf(base, size, &buf, pieces, &npieces, &partial, &piece_bits) &&
+                                 !gmem_import_host(host, size, &buf, &mem))) {
+        if (mm < 0 || (!may_mirror && mm != 1 && !gmem_test_grow_mirror()) || !gmem_mirror_make(base, size, &buf, &alloc)) return false;
         mirror = true;
     }
     if (gmem_buf) gmem_retire();  // (the window grew: draws recorded since the last submission may use the old one)
@@ -4248,6 +4262,15 @@ static bool gmem_want(uint64_t *lo, uint64_t *hi) {
                                     "buffer range): heap +%llu MB "
                                     "to +%llu MB\n", (unsigned long long)((h - l) >> 20), (unsigned long long)(l >> 20),
                                     (unsigned long long)(h >> 20));
+    } else if (cap && gmem_windowed() && !GMEM_WINDOW && h - l < cap) {
+        // (not macOS) all that shaders reach, from the pools' bottom up: TTYD's pools grow upward past their first
+        // top (+9062 MB at the title; the window grew to +9216 MB in the Glitz Pit's arena), and a window grown then
+        // is a second import of the same memory while the first is still in use - on a 16 GB laptop it failed (issue
+        // #11). Imported at the start, when the most memory is free, and no stop to grow it later.
+        // (test) LARECOMP_VK_GMEM_FULL=0: off.
+        static int full = -1;
+        if (full < 0) full = !getenv("LARECOMP_VK_GMEM_FULL") || atoi(getenv("LARECOMP_VK_GMEM_FULL"));
+        if (full) h = l + cap > HEAP_MAX ? HEAP_MAX : l + cap;
     }
     *lo = l, *hi = h;
     return h > l;
@@ -4333,7 +4356,7 @@ static VkDescriptorBufferInfo gmem_info(void) {
             uint64_t reach = g_vk.max_sbuf_range ? (g_vk.max_sbuf_range + 1) & ~0xFFFFull : 0;
             if (reach && hi - lo > reach) lo = hi - reach;
         }
-        if ((lo != gmem_tried_lo || hi != gmem_tried_hi) && (gmem_tried_lo = lo, gmem_tried_hi = hi, !gmem_import(lo, hi - lo))) {
+        if ((lo != gmem_tried_lo || hi != gmem_tried_hi) && (gmem_tried_lo = lo, gmem_tried_hi = hi, !gmem_import(lo, hi - lo, !gmem_buf || gmem_mirror))) {
             if (!gmem_buf) {
                 LOG("[vk] guest heap import failed (%llu MB): shader global memory reads return zero\n", (unsigned long long)((hi - lo) >> 20));
                 off = 1;
@@ -4384,9 +4407,9 @@ static void gmem_grow(void) {
     gmem_idle_ns = SDL_GetTicksNS() - t0;
     gmem_release();
     gmem_free_dead(true);
-    if (gmem_import(lo, hi - lo)) return;
+    if (gmem_import(lo, hi - lo, gmem_mirror)) return;
     gmem_idle_ns = 0;
-    if (gmem_import(base, size))
+    if (gmem_import(base, size, true))
         LOG("[vk] guest heap window not grown to %llu MB (heap +%llu MB): the current one made again\n",
             (unsigned long long)((hi - lo) >> 20), (unsigned long long)(lo >> 20));
     else
