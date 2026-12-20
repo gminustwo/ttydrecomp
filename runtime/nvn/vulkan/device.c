@@ -156,6 +156,8 @@ static bool dev_has_ext(VkPhysicalDevice pd, const char *name) {
 
 // Discrete GPU first (LARECOMP_GPU=<index> picks one), then the newest Vulkan (1.1 at least: older ones through
 // compat.c); needs a queue that can present. LARECOMP_VK_API=1.1|1.2: use it at that version (a test of compat.c).
+static bool g_radv;  // Mesa's driver for AMD cards
+
 static void pick_device(void) {
     uint32_t n = 0;
     vkEnumeratePhysicalDevices(g_vk.inst, &n, NULL);
@@ -243,14 +245,19 @@ static void pick_device(void) {
         // (RADV names the chip: "(RADV NAVI33)", "(RADV GFX1103_R1)"; RDNA 2 is NAVI2x / VANGOGH, RDNA 4 GFX12xx)
         const char *n = g_vk.props.deviceName;
         g_vk.radv_rdna3 = dp.driverID == VK_DRIVER_ID_MESA_RADV && (strstr(n, "NAVI3") || strstr(n, "GFX11"));
-        maxwell_flow_struct = dp.driverID == VK_DRIVER_ID_MESA_RADV;
+        g_radv = maxwell_flow_struct = dp.driverID == VK_DRIVER_ID_MESA_RADV;
     }
     // Branchy shaders as blocks and loops (translate.c): faster on the Steam Deck, but NVIDIA's shader compiler crashed
     // on one of them as the start screen built it, every start; only RADV, where they were checked, gets them.
     // (test) LARECOMP_FLOW_STRUCT=1 / 0: on / off on any driver.
     if (getenv("LARECOMP_FLOW_STRUCT")) maxwell_flow_struct = atoi(getenv("LARECOMP_FLOW_STRUCT")) != 0;
-    LOG("[shader] branchy shaders as %s%s\n", maxwell_flow_struct ? "blocks and loops" : "a switch in a loop",
-        getenv("LARECOMP_FLOW_STRUCT") ? " (LARECOMP_FLOW_STRUCT)" : maxwell_flow_struct ? " (RADV)" : " (blocks and loops: RADV only)");
+    // The compute shaders with barriers too on every driver but NVIDIA's (shader.h: issue #22, an Intel Arc's hang as
+    // TTYD's tiled lighting first ran). (test) LARECOMP_FLOW_STRUCT_BARRIERS=1 / 0: on / off on any driver.
+    maxwell_flow_struct_barriers = g_vk.props.vendorID != 0x10de && !(getenv("LARECOMP_FLOW_STRUCT") && !maxwell_flow_struct);
+    if (getenv("LARECOMP_FLOW_STRUCT_BARRIERS")) maxwell_flow_struct_barriers = atoi(getenv("LARECOMP_FLOW_STRUCT_BARRIERS")) != 0;
+    LOG("[shader] branchy shaders as %s%s%s\n", maxwell_flow_struct ? "blocks and loops" : "a switch in a loop",
+        getenv("LARECOMP_FLOW_STRUCT") ? " (LARECOMP_FLOW_STRUCT)" : maxwell_flow_struct ? " (RADV)" : " (blocks and loops: RADV only)",
+        !maxwell_flow_struct && maxwell_flow_struct_barriers ? "; compute shaders with barriers as blocks and loops" : "");
 }
 
 // The GPU in use, by its driver's name for it ("" before the device is chosen): the bug report's setup (runtime/report.c)
@@ -504,6 +511,16 @@ static void create_device(void) {
         f12.vulkanMemoryModel = have12.vulkanMemoryModel;
         f12.vulkanMemoryModelDeviceScope = have12.vulkanMemoryModelDeviceScope;
         f12.shaderSubgroupExtendedTypes = have12.shaderSubgroupExtendedTypes;
+    }
+    // Mesa 26.3.0 and 26.3.1 crash in the first draw whose fragment shader writes depth (issues #2, #17): they keep
+    // those draws' shader endings in a table made only for a program that asks for VK_EXT_extended_dynamic_state, or
+    // something like it, by name - part of Vulkan 1.3, so a 1.3 device has its states without. Asked for by name on
+    // RADV (mesa/mesa issue 16948, fixed in 26.3.2). (test) LARECOMP_NO_RADV_EDS=1: not asked for, as before
+    VkPhysicalDeviceExtendedDynamicStateFeaturesEXT radv_eds = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_FEATURES_EXT, .extendedDynamicState = VK_TRUE};
+    if (v13 && g_radv && dev_has_ext(g_vk.phys, VK_EXT_EXTENDED_DYNAMIC_STATE_EXTENSION_NAME) && !getenv("LARECOMP_NO_RADV_EDS")) {
+        ext[n_ext++] = VK_EXT_EXTENDED_DYNAMIC_STATE_EXTENSION_NAME;
+        radv_eds.pNext = f13.pNext, f13.pNext = &radv_eds;
     }
     void *base = &f11;  // (what the fault features, or the features themselves, lead to)
     // Vulkan 1.1 / 1.2 devices: what they offer of the above (no shader needs the 8-bit types or the scalar layout:

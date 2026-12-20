@@ -5028,11 +5028,14 @@ static void texture_info_elem(int stage, const ShaderTexture *st_, uint32_t elem
     VkImageView view = VK_NULL_HANDLE;
     VkSampler smp = VK_NULL_HANDLE;
     uint32_t tic = h & 0xFFFFF, tsc = (uint32_t)(h >> 20) & 0xFFF;
+    bool mips = false;  // (a flat picture with smaller mips to sample)
     sc[0] = sc[1] = 1;
     wh[0] = wh[1] = 0;
     if (h && st.tpool && tic < (uint32_t)st.tpool->count) {
         NvnTexEntry *e = &((NvnTexEntry *)st.tpool->entries)[tic];
         if (e->tex) {
+            bool flat = st_->type == TEXTYPE_2D || st_->type == TEXTYPE_2D_ARRAY || st_->type == TEXTYPE_CUBE || st_->type == TEXTYPE_CUBE_ARRAY;
+            mips = flat && (e->has_view && (e->view.setmask & 1) && e->view.num_levels ? e->view.num_levels : e->tex->levels) > 1;
             // Per-frame memo: ~2400 lookups per overworld frame recomputed the view (format / range math, cache
             // probe). The first lookup of a frame still runs vk_view (upload check); a view that may have been
             // destroyed (eviction, image re-created) bumps vk_view_gen. LARECOMP_VK_NO_TEX_MEMO=1 disables.
@@ -5075,11 +5078,17 @@ static void texture_info_elem(int stage, const ShaderTexture *st_, uint32_t elem
         static int keep = -1;
         if (keep < 0) keep = getenv("LARECOMP_KEEP_LOD_BIAS") != NULL;
         extern float vk_lod_bias(void);  // (a temporal upscaler's: textures.c)
-        if (!keep && st_->lod_uses == 2 && (sd->lod_bias != 0.0f || vk_lod_bias() != 0.0f)) {
-            smp = vk_sampler_no_bias(sd);  // (kept beside the one with the bias: textures.c)
-        } else {
-            smp = vk_sampler(sd);
-        }
+        uint32_t var = 0;  // (variants kept beside the sampler: textures.c)
+        if (!keep && st_->lod_uses == 2 && (sd->lod_bias != 0.0f || vk_lod_bias() != 0.0f)) var |= SMP_NO_BIAS;
+        // Texture filtering (Advanced tab) only where there are smaller mips to keep the detail of: without them it
+        // changes what the game looks up - its tables and buffers read with a linear sampler. On AMD and Intel cards a
+        // color table read at a pixel next to another color's came out as a blend along the way between the two
+        // entries: ragged, speckled outlines on everything (issue #5), shimmering as they moved (issue #4). NVIDIA
+        // cards show none of it. (test) LARECOMP_ANISO_ALL=1: on every texture, as before
+        static int all = -1;
+        if (all < 0) all = getenv("LARECOMP_ANISO_ALL") != NULL;
+        if (!all && !mips && vk_sampler_forces_aniso(sd)) var |= SMP_OWN_ANISO;
+        smp = vk_sampler_variant(sd, var);
     }
     if (!view) view = vk_dummy_view(st_->type);
     if (!smp) smp = vk_default_sampler(true);

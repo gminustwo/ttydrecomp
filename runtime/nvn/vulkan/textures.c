@@ -231,7 +231,7 @@ static float g_scene_ratio = 1;
 // The 3D's textures then at the levels the picture's size asks for, not the smaller 3D's: a bias on the game's samplers
 // (in quarters of a level: each change makes them anew)
 static float g_lod_bias;
-static bool g_lod_bias_off;  // (vk_sampler_no_bias)
+static bool g_lod_bias_off, g_aniso_off;  // (vk_sampler_variant)
 float vk_lod_bias(void) { return g_lod_bias; }
 void renderer_set_scene_ratio(float r) { g_scene_ratio = r; g_lod_bias = r < 1 ? roundf(log2f(r) * 4) / 4 : 0; }
 static float scene_ratio(const NvnTexture *t, const TexBackend *b) {
@@ -1796,6 +1796,14 @@ static VkSampler sampler_shared(const VkSamplerCreateInfo *si, const float *bord
     return tab[n++].s;
 }
 
+// forced: a linear minifying filter between mips (3: linear, mip nearest; 5: trilinear), linear magnification
+static bool aniso_forced(const NvnSamplerDesc *d, int a) {
+    uint32_t mf = d->min_filter;
+    return a > 1 && (mf == 3 || mf == 5) && d->mag_filter == 1 && !d->compare_mode && a > d->max_aniso;
+}
+
+bool vk_sampler_forces_aniso(const NvnSamplerDesc *d) { return aniso_forced(d, aniso_setting()); }
+
 VkSampler vk_sampler(NvnSamplerDesc *d) {
     static int aniso = -1;
     static uint32_t gen = 1;
@@ -1834,8 +1842,7 @@ VkSampler vk_sampler(NvnSamplerDesc *d) {
     if (si.maxLod < si.minLod) si.maxLod = si.minLod;
     si.mipLodBias = d->lod_bias + (mf > 1 && !d->compare_mode && !g_lod_bias_off ? bias : 0);
     if (d->max_aniso > 1) { si.anisotropyEnable = VK_TRUE; si.maxAnisotropy = fminf(d->max_aniso, 16); }
-    // forced: a linear minifying filter between mips (3: linear, mip nearest; 5: trilinear), linear magnification
-    if (a > 1 && (mf == 3 || mf == 5) && si.magFilter == VK_FILTER_LINEAR && !d->compare_mode && a > si.maxAnisotropy) {
+    if (!g_aniso_off && aniso_forced(d, a)) {
         si.anisotropyEnable = VK_TRUE;
         si.maxAnisotropy = (float)a;
     }
@@ -1878,18 +1885,20 @@ VkSampler vk_sampler(NvnSamplerDesc *d) {
     return s;
 }
 
-// The same sampler without its LOD bias (runtime/nvn/vulkan/exec.c texture_info_elem: a slot a shader samples only at
-// levels it gives), kept beside it. Until 2026-12-05 a copy of the description was made for it at each bind, without
+// The same sampler changed for one use of it (runtime/nvn/vulkan/exec.c texture_info_elem), kept beside it:
+// SMP_NO_BIAS without its LOD bias (a slot a shader samples only at levels it gives), SMP_OWN_ANISO without the texture
+// filtering setting (a texture without smaller mips, or not a flat picture). Until 2026-12-05 a copy of the description was made for it at each bind, without
 // a sampler of its own: every bind went through the whole of vk_sampler - with Fl4sh's Level of Detail mod on (its
 // -15 bias on the game's samplers) about 5% of the graphics thread's time, most of it in getenv.
-VkSampler vk_sampler_no_bias(NvnSamplerDesc *d) {
+VkSampler vk_sampler_variant(NvnSamplerDesc *d, uint32_t variant) {
+    if (!variant) return vk_sampler(d);
     NvnSamplerDesc t = *d;
-    t.lod_bias = 0.0f;
-    t.backend = d->backend_lod, t.backend_gen = d->backend_lod_gen;
-    g_lod_bias_off = true;
+    if (variant & SMP_NO_BIAS) t.lod_bias = 0.0f;
+    t.backend = d->backend_var[variant - 1], t.backend_gen = d->backend_var_gen[variant - 1];
+    g_lod_bias_off = variant & SMP_NO_BIAS, g_aniso_off = variant & SMP_OWN_ANISO;
     VkSampler s = vk_sampler(&t);
-    g_lod_bias_off = false;
-    d->backend_lod = t.backend, d->backend_lod_gen = t.backend_gen;
+    g_lod_bias_off = g_aniso_off = false;
+    d->backend_var[variant - 1] = t.backend, d->backend_var_gen[variant - 1] = t.backend_gen;
     return s;
 }
 

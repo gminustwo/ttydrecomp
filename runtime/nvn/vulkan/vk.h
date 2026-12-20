@@ -258,7 +258,10 @@ VkImageView vk_image_view(TexBackend *b, VkImageViewType type, VkFormat fmt, uin
                           uint32_t nly, VkComponentMapping sw, VkImageAspectFlags aspect);
 VkImageView vk_dummy_view(int textype);
 VkSampler vk_sampler(NvnSamplerDesc *d);
-VkSampler vk_sampler_no_bias(NvnSamplerDesc *d);
+// The same sampler changed for one use of it: without its LOD bias, with the game's own anisotropy (textures.c)
+enum { SMP_NO_BIAS = 1, SMP_OWN_ANISO = 2 };
+VkSampler vk_sampler_variant(NvnSamplerDesc *d, uint32_t variant);
+bool vk_sampler_forces_aniso(const NvnSamplerDesc *d);  // (the texture filtering setting changes this one)
 VkSampler vk_default_sampler(bool linear);
 void vk_image_init_layout(VkCommandBuffer cb, VkImage img, VkImageAspectFlags aspect);
 // Destruction once every submission that may use the object has completed.
