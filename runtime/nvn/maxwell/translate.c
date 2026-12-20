@@ -33,7 +33,7 @@ static uint32_t smem_words(void) {
 }
 bool maxwell_gmem_window;
 bool maxwell_cs_gmem_map = true;
-bool maxwell_flow_struct;
+bool maxwell_flow_struct, maxwell_flow_struct_barriers;
 bool maxwell_clip_distances;
 const uint8_t *maxwell_dbg_code;
 uint32_t maxwell_dbg_pc;
@@ -3733,7 +3733,11 @@ ShaderInfo *maxwell_translate(const uint8_t *blob, size_t max_size, int stage, c
     size_t *lp_a = NULL, *lp_b = NULL, nlp = 0, next_lp = 0, open_lp[33];
     int nopen = 0, nloops = 0;
     bool block_open = false;
-    if (c->flow_static && c->glsl && !no_struct && maxwell_flow_struct && (stage == STAGE_VERTEX || stage == STAGE_FRAGMENT || stage == STAGE_COMPUTE))
+    bool structured = maxwell_flow_struct && (stage == STAGE_VERTEX || stage == STAGE_FRAGMENT || stage == STAGE_COMPUTE);
+    if (!structured && maxwell_flow_struct_barriers && stage == STAGE_COMPUTE)
+        for (size_t i = 0; i < end && !structured; i++)
+            structured = i % 4 && (((const uint64_t *)code)[i] & 0xfff8000000000000ull) == 0xf0a8000000000000ull;  // BAR
+    if (c->flow_static && c->glsl && !no_struct && structured)
         c->flow_struct = flow_loops((const uint64_t *)code, end, label, c->flow_to, bt, nbt, &lp_a, &lp_b, &nlp);
     for (size_t i = 0; i < end && !c->fail; i++) {
         if (i % 4 == 0) continue;
