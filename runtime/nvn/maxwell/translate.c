@@ -1059,14 +1059,62 @@ static bool trace_index(const Ctx *c, int r, long at, HandleSrc *o, int depth) {
         o->cb = (uint32_t)bits(w, 34, 5), o->off = (uint32_t)bits(w, 20, 14) * 4, o->shift = 0, o->add = 0;
         return true;
     }
+    if ((w & 0xfff8000000000000ull) == 0xef90000000000000ull && a == RZ && bits(w, 48, 3) >= 4) {  // LDC c[cb][off]
+        int d = (int)(w & 0xff);
+        o->cb = (uint32_t)bits(w, 36, 5), o->off = (uint32_t)bits(w, 20, 16) + 4u * (uint32_t)(r - d);
+        o->shift = 0, o->add = 0;
+        return true;
+    }
+    if ((w & 0xfff8000000000000ull) == 0x5c98000000000000ull) {  // MOV reg
+        return trace_index(c, (int)bits(w, 20, 8), i, o, depth + 1);
+    }
+    if ((w & 0xfff0000000000000ull) == 0x0100000000000000ull) {  // MOV32I imm32 (constant table index)
+        o->cb = 0, o->off = 0, o->shift = 0xff, o->add = (int32_t)bits(w, 20, 32);
+        return true;
+    }
+    if ((w & 0xfef8000000000000ull) == 0x38a0000000000000ull) {  // SEL a, imm, P (pick a's chain, or imm if untraced)
+        if (trace_index(c, a, i, o, depth + 1)) return true;
+        o->cb = 0, o->off = 0, o->shift = 0xff, o->add = imm20(w);
+        return true;
+    }
     if ((w & 0xfef8000000000000ull) == 0x3818000000000000ull && !bits(w, 48, 2)) {  // ISCADD (a << s) + imm
-        if (!trace_index(c, a, i, o, depth + 1) || o->shift || o->add) return false;
-        o->shift = (uint8_t)bits(w, 39, 5), o->add = imm20(w);
+        uint8_t s = (uint8_t)bits(w, 39, 5);
+        if (!trace_index(c, a, i, o, depth + 1)) return false;
+        if (o->shift != 0xff) {
+            if (o->shift + s >= 32) return false;
+            o->shift = (uint8_t)(o->shift + s);
+        }
+        o->add = (o->add << s) + imm20(w);
+        return true;
+    }
+    if ((w & 0xfc00000000000000ull) == 0x1400000000000000ull) {  // ISCADD32I (a << s) + imm32
+        uint8_t s = (uint8_t)bits(w, 53, 5);
+        if (!trace_index(c, a, i, o, depth + 1)) return false;
+        if (o->shift != 0xff) {
+            if (o->shift + s >= 32) return false;
+            o->shift = (uint8_t)(o->shift + s);
+        }
+        o->add = (o->add << s) + (int32_t)bits(w, 20, 32);
+        return true;
+    }
+    if ((w & 0xfef8000000000000ull) == 0x3848000000000000ull) {  // SHL a << imm
+        int32_t s = imm20(w);
+        if (s < 0 || s >= 32 || !trace_index(c, a, i, o, depth + 1)) return false;
+        if (o->shift != 0xff) {
+            if (o->shift + s >= 32) return false;
+            o->shift = (uint8_t)(o->shift + s);
+        }
+        o->add <<= s;
         return true;
     }
     if ((w & 0xfef8000000000000ull) == 0x3810000000000000ull && !bits(w, 48, 2) && !bits(w, 43, 1)) {  // IADD a + imm
         if (!trace_index(c, a, i, o, depth + 1)) return false;
         o->add += imm20(w);
+        return true;
+    }
+    if ((w & 0xfc00000000000000ull) == 0x1c00000000000000ull && !bits(w, 56, 1) && !bits(w, 53, 1)) {  // IADD32I a + imm32
+        if (!trace_index(c, a, i, o, depth + 1)) return false;
+        o->add += (int32_t)bits(w, 20, 32);
         return true;
     }
     return false;
@@ -1113,17 +1161,36 @@ static bool trace_insn(const Ctx *c, uint64_t w, long i, int r, HandleSrc *o, in
 
 // The handle register b of the lookup at instruction index `at`: 1 source, or 2 when the register was written under
 // a predicate over the complementary predicate's write (src: the last write, alt: the one before); 0: untraced
-static int handle_trace(const Ctx *c, int b, long at, HandleSrc *src, HandleSrc *alt) {
+static int handle_trace_d(const Ctx *c, int b, long at, HandleSrc *src, HandleSrc *alt, int depth) {
+    if (depth >= 4) return 0;
     long i = c->insn && b != RZ ? last_def(c, b, at) : -1;
     if (i < 0) return 0;
     uint64_t w = c->insn[i];
-    if (unguarded(w)) return trace_insn(c, w, i, b, src, 0) ? 1 : 0;
+    if (unguarded(w)) {
+        if ((w & 0xfff8000000000000ull) == 0x5c98000000000000ull && (int)(w & 0xff) == b) {  // MOV b, s
+            int s = (int)bits(w, 20, 8);
+            int n = handle_trace_d(c, s, i, src, alt, depth + 1);
+            if (n == 1) {
+                // If an earlier predicated write to b exists (e.g. @!P0 MOV b, c[cb][off] before a branched MOV b, s),
+                // keep it as the alternate handle so runtime `r == c[cb][off]` selects the right texture.
+                long j = last_def(c, b, i);
+                if (j >= 0 && !unguarded(c->insn[j]) && trace_insn(c, c->insn[j], j, b, alt, 0))
+                    return 2;
+            }
+            if (n > 0) return n;
+        }
+        return trace_insn(c, w, i, b, src, 0) ? 1 : 0;
+    }
     long j = last_def(c, b, i);
     if (j < 0) return 0;
     uint64_t v = c->insn[j];
     uint32_t g = (uint32_t)(w >> 16) & 0xF, h = (uint32_t)(v >> 16) & 0xF;
     if (!unguarded(v) && ((g & 7) != (h & 7) || !((g ^ h) & 8))) return 0;
     return trace_insn(c, w, i, b, src, 0) && trace_insn(c, v, j, b, alt, 0) ? 2 : 0;
+}
+
+static int handle_trace(const Ctx *c, int b, long at, HandleSrc *src, HandleSrc *alt) {
+    return handle_trace_d(c, b, at, src, alt, 0);
 }
 
 // a texture whose handle comes from a table (HandleSrc ind): its slot
@@ -1151,7 +1218,7 @@ static int tex_slot_indirect(Ctx *c, const HandleSrc *h, int type, bool shadow, 
                                       .bindless_cbuf = h->cb, .bindless_offset = h->off, .count = 1, .ind = true,
                                       .ind_sbuf = h->sbuf, .ind_shift = h->shift, .ind_add = h->add};
     c->tex_hix[s] = 0;
-    c->info->cbuf_mask |= 1u << h->cb;
+    if (h->shift != 0xff) c->info->cbuf_mask |= 1u << h->cb;
     return s;
 }
 
@@ -1187,13 +1254,18 @@ static bool tex_slot_from_handle(Ctx *c, int b, int type, bool dc, bool array, i
                 *alt = tex_slot_bindless(c, 1 + (hs[1].cb << 16 | hs[1].off), type, dc, array, 1, 0, 0);
                 sprintf(cond, "r%d == %s", b, cbuf_ref(c, (int)hs[1].cb, hs[1].off, NULL, cb));
             }
-        } else if (n == 1) {
+        } else if (n >= 1) {
             *slot = tex_slot_bindless(c, 1 + (hs[0].cb << 16 | hs[0].off), type, dc, array, 1, 0, 0);
+            if (n == 2) {
+                char cb[128];
+                *alt = tex_slot_bindless(c, 1 + (hs[1].cb << 16 | hs[1].off), type, dc, array, 1, 0, 0);
+                sprintf(cond, "r%d == %s", b, cbuf_ref(c, (int)hs[1].cb, hs[1].off, NULL, cb));
+            }
         } else {  // (with the register's last two writes in the code before it: what wasn't followed)
             long i = c->insn && b != RZ ? last_def(c, b, (long)(c->pc / 8)) : -1, j = i > 0 ? last_def(c, b, i) : -1;
-            fail(c, "bindless tex: handle r%d not from a cbuf (pc %#x; written at %#lx by %016llx, before that at %#lx by "
-                 "%016llx)", b, c->pc, i * 8, i >= 0 ? (unsigned long long)c->insn[i] : 0ull, j * 8,
-                 j >= 0 ? (unsigned long long)c->insn[j] : 0ull);
+            fail(c, "bindless tex: handle r%d not from a cbuf (pc %#x; def %#lx=%016llx, prev %#lx=%016llx)",
+                 b, c->pc, i >= 0 ? i * 8 : 0l, i >= 0 ? (unsigned long long)c->insn[i] : 0ull,
+                 j >= 0 ? j * 8 : 0l, j >= 0 ? (unsigned long long)c->insn[j] : 0ull);
             return false;
         }
     }

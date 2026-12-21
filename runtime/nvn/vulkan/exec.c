@@ -3480,9 +3480,10 @@ static uint64_t bindless_handle(int stage, uint32_t cb, uint32_t off) {
 // the texture pool, the next 12 the sampler pool.
 static uint64_t shader_tex_handle(int stage, const ShaderTexture *st_) {
     if (st_->bindless && st_->ind) {  // a table's entry (translate.c handle_trace): storage buffer + (cbuf word << shift) + add
-        uint64_t idx = bindless_handle(stage, st_->bindless_cbuf, st_->bindless_offset);
         Range sb = st_->ind_sbuf < 16 ? st.sbuf[stage][st_->ind_sbuf] : (Range){0, 0};
-        int64_t at = (int64_t)(idx << st_->ind_shift) + st_->ind_add;
+        int64_t at = st_->ind_shift == 0xff
+            ? (int64_t)st_->ind_add
+            : (int64_t)(bindless_handle(stage, st_->bindless_cbuf, st_->bindless_offset) << st_->ind_shift) + st_->ind_add;
         if (!sb.addr || at < 0 || (uint64_t)at + 4 > sb.size || sb.addr + (uint64_t)at < HEAP_BASE) return 0;
         return *(const uint32_t *)(uintptr_t)(sb.addr + (uint64_t)at);
     }
