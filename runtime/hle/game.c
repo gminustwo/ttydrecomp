@@ -151,7 +151,170 @@ RT_ON_RESET(area_reset) {  // (a reboot: back to the title screen, no map yet)
 // same free step. LARECOMP_FPS=<61 to 360> tests any rate.
 static bool fps_valid(int f) { return f == 30 || f == 60 || f == 90 || f == 120 || f == 144 || f == FPS_UNLOCKED; }
 _Atomic int g_display_hz;  // (the window's display, 0 not known yet: runtime/nvn/vulkan/device.c ui_run)
+static _Atomic int g_fps_override;  // (0: use g_settings.frame_rate, 30: temporarily forced via ZL + D-pad Down)
+static _Atomic uint64_t g_fps_toast_until_ns;  // (monotone ns deadline for the on-screen FPS mode badge)
+static _Atomic int g_fps_toast_value;          // (the active FPS shown in the badge)
+
+int game_frame_rate(void);
+
+// Button-mash action command gauge fill (0x70004718e0, Yoshi Ground Pound / etc.):
+// At 30 FPS step=2.0 runs 2 loop passes of s3=1.0 (total 2.0 * s4 per button press).
+// Above 30 FPS (60..165 FPS), step <= 1.0 runs 1 pass of s3=step (0.36 at 165 FPS),
+// making each press 5.5x weaker while decay (0x70004718fc) stays real-time.
+float rt_ac_mash_fill(float s3, float s4) {
+    return (game_frame_rate() > 30 ? 2.0f : s3) * s4;
+}
+
+// Puni per-frame displacement thresholds (designed for 30 FPS where work[0x4a78] step = 2.0f):
+// At >30 FPS, per-frame displacement (vel * step) shrinks by step / 2.0f, causing:
+// - f_7000a2f274 (0x7000a2f438) to zero velocity when |vel * step| < 0.1f (freezing Punis)
+// - f_700084fcd0 (0x700084fd98, 0x700084fee8) to skip walk animation when move < 0.15f
+// - f_700084fcd0 (0x700084fe4c) to trigger stuck state when progress < 0.01f
+uint32_t rt_puni_scale_bits(uint32_t bits) {
+    float step = 2.0f;
+    uint64_t p = *(volatile uint64_t *)(uintptr_t)(MAIN_BASE + 0xf0c0f0ull);
+    if (p) {
+        uint64_t q = *(volatile uint64_t *)(uintptr_t)p;
+        if (q) {
+            float s;
+            memcpy(&s, (const void *)(uintptr_t)(q + 0x4a78ull), 4);
+            if (s > 0.0f && s < 2.0f) step = s;
+        }
+    }
+    if (step >= 2.0f) return bits;
+    float v;
+    memcpy(&v, &bits, 4);
+    v *= step * 0.5f;
+    uint32_t out;
+    memcpy(&out, &v, 4);
+    return out;
+}
+
+// Scale a 30-FPS frame count to the current frame rate (exact `frames` at 30 FPS where step == 2.0).
+// Used by partner follow/stuck detection (deque window 30/21 frames, warp counter 15 frames, far counter 50 frames)
+// so partners don't falsely enter semi-transparent warp mode while walking normally at 60..165+ FPS.
+uint32_t rt_scale_frames_30(uint32_t frames) {
+    float step = 2.0f;
+    uint64_t p = *(volatile uint64_t *)(uintptr_t)(MAIN_BASE + 0xf0c0f0ull);
+    if (p) {
+        uint64_t q = *(volatile uint64_t *)(uintptr_t)p;
+        if (q) {
+            float s;
+            memcpy(&s, (const void *)(uintptr_t)(q + 0x4a78ull), 4);
+            if (s > 0.0f && s < 2.0f) step = s;
+        }
+    }
+    if (step >= 2.0f) return frames;
+    float scaled = (float)frames * (2.0f / step);
+    uint32_t out = (uint32_t)(scaled + 0.5f);
+    if (out < frames) out = frames;
+    if (out > frames * 12u) out = frames * 12u;
+    return out;
+}
+
+// BattlePadManager::Update (f_7000450410, main_123.c) shifts its 60-Hz button trigger/release history
+// arrays (+0x48 and +0x5e8) only when its step accumulator (+0x7d0) reaches 1.0f, but unconditionally
+// overwrites slot [0] every frame. Above 60 FPS (step < 1.0), ~64% of button presses at 165 FPS get
+// overwritten with 0 on the next sub-frame before ever being shifted into slot [1], causing Jump,
+// Guard, Superguard, and Stylish timing checks to drop inputs. Preserve sub-frame triggers/releases
+// in slot [1] until the next 60-Hz shift without duplicating slot [0] for per-frame mash readers.
+typedef struct {
+    uint64_t self;
+    uint32_t pending_trg, pending_rel;
+    uint32_t orig_trg1, orig_rel1;
+    uint8_t injected_trg, injected_rel;
+} BtlPadSlot;
+static BtlPadSlot g_btl_pad_slots[4];
+
+static BtlPadSlot *btl_pad_slot(uint64_t self) {
+    for (int i = 0; i < 4; i++) if (g_btl_pad_slots[i].self == self) return &g_btl_pad_slots[i];
+    for (int i = 0; i < 4; i++) if (g_btl_pad_slots[i].self == 0) { g_btl_pad_slots[i].self = self; return &g_btl_pad_slots[i]; }
+    return NULL;
+}
+
+void rt_btl_pad_pre_shift(uint64_t self) {
+    BtlPadSlot *s = btl_pad_slot(self);
+    if (!s) return;
+    if (s->injected_trg) {
+        *(uint32_t *)(uintptr_t)(self + 0x4cull) = s->orig_trg1;
+        s->injected_trg = 0;
+    }
+    if (s->injected_rel) {
+        *(uint32_t *)(uintptr_t)(self + 0x5ecull) = s->orig_rel1;
+        s->injected_rel = 0;
+    }
+    if (s->pending_trg) {
+        *(uint32_t *)(uintptr_t)(self + 0x48ull) |= s->pending_trg;
+        s->pending_trg = 0;
+    }
+    if (s->pending_rel) {
+        *(uint32_t *)(uintptr_t)(self + 0x5e8ull) |= s->pending_rel;
+        s->pending_rel = 0;
+    }
+}
+
+void rt_btl_pad_post_write(uint64_t self, float acc) {
+    BtlPadSlot *s = btl_pad_slot(self);
+    if (!s) return;
+    bool free_fps = game_frame_rate() > 60;
+    if (!free_fps || acc >= 1.0f) {
+        if (s->injected_trg) { *(uint32_t *)(uintptr_t)(self + 0x4cull) = s->orig_trg1; s->injected_trg = 0; }
+        if (s->injected_rel) { *(uint32_t *)(uintptr_t)(self + 0x5ecull) = s->orig_rel1; s->injected_rel = 0; }
+        s->pending_trg = 0;
+        s->pending_rel = 0;
+        if (free_fps) {
+            s->pending_trg = *(uint32_t *)(uintptr_t)(self + 0x48ull);
+            s->pending_rel = *(uint32_t *)(uintptr_t)(self + 0x5e8ull);
+        }
+        return;
+    }
+    uint32_t trg = *(uint32_t *)(uintptr_t)(self + 0x48ull);
+    uint32_t rel = *(uint32_t *)(uintptr_t)(self + 0x5e8ull);
+    if (s->pending_trg) {
+        if (!s->injected_trg) { s->orig_trg1 = *(uint32_t *)(uintptr_t)(self + 0x4cull); s->injected_trg = 1; }
+        *(uint32_t *)(uintptr_t)(self + 0x4cull) = s->orig_trg1 | s->pending_trg;
+    }
+    if (s->pending_rel) {
+        if (!s->injected_rel) { s->orig_rel1 = *(uint32_t *)(uintptr_t)(self + 0x5ecull); s->injected_rel = 1; }
+        *(uint32_t *)(uintptr_t)(self + 0x5ecull) = s->orig_rel1 | s->pending_rel;
+    }
+    s->pending_trg |= trg;
+    s->pending_rel |= rel;
+}
+
+int game_fps_toast(uint64_t now_ns) {
+    if (now_ns >= atomic_load(&g_fps_toast_until_ns)) return 0;
+    return atomic_load(&g_fps_toast_value);
+}
+
+static void fps_hotkey_frame(void) {
+    extern _Atomic uint64_t g_input_buttons;  // (input.c: the Switch buttons the game was last given)
+    static bool was_down, was_up;
+    uint64_t b = atomic_load(&g_input_buttons);
+    bool zl = (b & (1ull << 8)) != 0;
+    bool down = zl && ((b & (1ull << 15)) != 0);
+    bool up = zl && ((b & (1ull << 13)) != 0);
+    if (down && !was_down) {
+        int cur = atomic_load(&g_fps_override);
+        int next = (cur == 30) ? 0 : 30;
+        atomic_store(&g_fps_override, next);
+        int active = game_frame_rate();
+        atomic_store(&g_fps_toast_value, active);
+        atomic_store(&g_fps_toast_until_ns, plat_now_ns() + 1800000000ull);
+        LOG("[fps] hotkey ZL+Down: %s (%d FPS)\n", next == 30 ? "forced 30 FPS" : "restored configured FPS", active);
+    } else if (up && !was_up) {
+        atomic_store(&g_fps_override, 0);
+        int active = game_frame_rate();
+        atomic_store(&g_fps_toast_value, active);
+        atomic_store(&g_fps_toast_until_ns, plat_now_ns() + 1800000000ull);
+        LOG("[fps] hotkey ZL+Up: restored configured FPS (%d FPS)\n", active);
+    }
+    was_down = down;
+    was_up = up;
+}
+
 int game_frame_rate(void) {
+    if (atomic_load(&g_fps_override) == 30) return 30;
     static int env = -2;
     if (env == -2) {
         int e = getenv("LARECOMP_FPS") ? atoi(getenv("LARECOMP_FPS")) : -1;
@@ -437,6 +600,7 @@ void game_pace_present(Cpu *c, int interval) {
     }
     atmo_cheats_frame();
     cheat_999();
+    fps_hotkey_frame();
     { extern void run_fast_frame(void); run_fast_frame(); }  // (holding Y runs faster: runtime/hle/runfast.c)
     area_frame();
     place_frame();

@@ -373,3 +373,41 @@ PATCHES[0x700037afdc] = _light_lists('0xff0000', 'c->x[8] = (uint32_t)rt_light_l
 PATCHES[0x700037afec] = _light_lists('0xff0000', 'c->x[8] = rt_light_list_size();')                  # the buffer's
 PATCHES[0x700037b02c] = _light_lists('0xff0000', 'c->x[8] = c->x[4] + rt_light_list_size();')       # the pool's next free byte
 PATCHES[0x700037f3e4] = _light_lists('0xff0000', 'c->x[2] = (uint32_t)rt_light_list_size();')       # emptied (0xff) each time
+
+# Button-mash battle action command gauges (Yoshi Ground Pound / Stampede / Bobbery / etc.):
+# At 30 FPS step=2.0 runs 2 loop passes of s3=1.0 (total 2.0 * fill per button press).
+# Above 30 FPS (60..165 FPS), step <= 1.0 runs 1 pass of s3=step (0.36 at 165 FPS), making
+# each button press 5.5x weaker while gauge decay stays real-time. Scale the single-press
+# fill back to 2.0 above 30 FPS (runtime/hle/game.c rt_ac_mash_fill).
+PATCHES[0x700046def4] = lambda gen, a: '{ extern float rt_ac_mash_fill(float, float); FP_SETS(4, rt_ac_mash_fill(VSF32(3), VSF32(7))); }'
+PATCHES[0x70004718e0] = lambda gen, a: '{ extern float rt_ac_mash_fill(float, float); FP_SETS(7, rt_ac_mash_fill(VSF32(3), VSF32(4))); }'
+
+# Puni movement, walk animation, and stuck-detector thresholds (designed for 30 FPS step=2.0):
+# Scale 30-FPS per-frame displacement thresholds (0.1f in f_7000a2f274, 0.15f and 0.01f in f_700084fcd0)
+# by work[0x4a78] / 2.0f so Punis follow Mario smoothly at 60..165+ FPS (runtime/hle/game.c rt_puni_scale_bits).
+PATCHES[0x7000a2f438] = lambda gen, a: '{ extern uint32_t rt_puni_scale_bits(uint32_t); c->v[1] = rt_puni_scale_bits((uint32_t)c->x[9]); }'
+PATCHES[0x700084fd98] = lambda gen, a: '{ extern uint32_t rt_puni_scale_bits(uint32_t); c->v[1] = rt_puni_scale_bits((uint32_t)c->x[8]); }'
+PATCHES[0x700084fe4c] = lambda gen, a: '{ extern uint32_t rt_puni_scale_bits(uint32_t); c->v[1] = rt_puni_scale_bits((uint32_t)c->x[9]); }'
+PATCHES[0x700084fee8] = lambda gen, a: '{ extern uint32_t rt_puni_scale_bits(uint32_t); c->v[1] = rt_puni_scale_bits((uint32_t)c->x[9]); }'
+
+# Partner follow/stuck detector (main_118.c / main_119.c, designed for 30 FPS):
+# The stuck detector keeps a 30-frame position history deque (checked once >= 21 frames), compares
+# dist_sq(pos, avg_pos) < 2.0f, and after 15 stuck frames triggers f_700042d04c(partner, 2, 1, 0)
+# (semi-transparent warp to Mario). At 165 FPS, 30 frames is only 0.18s so normal walking trips the
+# stuck detector every ~0.2s. Scale all 30-FPS frame counts (30, 21, 15, 50) by 2.0/step and the
+# per-frame target displacement check (0.5f) by step/2.0 (runtime/hle/game.c rt_scale_frames_30).
+PATCHES[0x700042c520] = lambda gen, a: '{ extern uint32_t rt_scale_frames_30(uint32_t); (void)(subs64(c, c->x[8], (uint64_t)rt_scale_frames_30(0x1eu))); }'
+PATCHES[0x7000429648] = lambda gen, a: '{ extern uint32_t rt_scale_frames_30(uint32_t); (void)(subs64(c, c->x[8], (uint64_t)rt_scale_frames_30(0x15u))); }'
+PATCHES[0x7000429948] = lambda gen, a: '{ extern uint32_t rt_puni_scale_bits(uint32_t); c->v[1] = rt_puni_scale_bits(0x3f000000u); }'
+PATCHES[0x7000429984] = lambda gen, a: '{ extern uint32_t rt_scale_frames_30(uint32_t); (void)(subs32(c, (uint32_t)c->x[8], rt_scale_frames_30(0x32u))); }'
+PATCHES[0x7000429c84] = lambda gen, a: '{ extern uint32_t rt_scale_frames_30(uint32_t); (void)(subs32(c, (uint32_t)c->x[8], rt_scale_frames_30(0xfu))); }'
+
+# Tube Mode / Roll Mode stick-spin charge timeout (f_700053e4a4, main_155.c):
+# Increments idle_frames (+0xc) by 1.0f per frame and resets charge when idle_frames > 5.0f (167ms at 30 FPS,
+# only 30ms at 165 FPS). Scale the 1.0f increment by step/2.0 so spin speed matches 30 FPS at any framerate.
+PATCHES[0x700053e5f8] = lambda gen, a: '{ extern uint32_t rt_puni_scale_bits(uint32_t); c->v[1] = rt_puni_scale_bits(0x3f800000u); }'
+
+# BattlePadManager::Update (f_7000450410, main_123.c): preserve sub-frame button triggers/releases above 60 FPS
+# so Jump, Guard, Superguard, and Stylish timing checks never drop inputs between 60-Hz history shifts.
+PATCHES[0x700045047c] = lambda gen, a: '{ extern void rt_btl_pad_pre_shift(uint64_t); rt_btl_pad_pre_shift(c->x[19]); } ' + _own(gen, a)
+PATCHES[0x7000450700] = lambda gen, a: _own(gen, a) + ' { extern void rt_btl_pad_post_write(uint64_t, float); rt_btl_pad_post_write(c->x[19], VSF32(0)); }'

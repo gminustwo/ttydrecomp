@@ -42,6 +42,8 @@ void completion_tab(float scale);
 bool achievements_popup_active(bool shown);
 void achievements_popup_draw(ImVec2 disp, ImFont *font, ImFont *big, float scale);
 extern "C" float skip_cover(void);  // runtime/hle/skip.c
+extern "C" int game_fps_toast(uint64_t now_ns);  // runtime/hle/game.c
+extern "C" uint64_t plat_now_ns(void);           // runtime/platform.h
 static void skip_cover_draw(ImVec2 disp, float a, float scale);
 
 // ------------------------------------------------------------------ state shared with the main thread
@@ -2216,8 +2218,9 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
     bool open = g_open.load();
     bool kbd = g_kbd.load() == 1;
     bool popup = achievements_popup_active(!open && !kbd);  // (one just earned: over the game, not over the menu)
+    int fps_toast = game_fps_toast(plat_now_ns());          // (ZL+Down/Up FPS toggle badge)
     float cover = skip_cover();  // (a cutscene being skipped: runtime/hle/skip.c)
-    if (!open && !kbd && !g_settings.show_fps && !popup && cover <= 0) {
+    if (!open && !kbd && !g_settings.show_fps && !popup && !fps_toast && cover <= 0) {
         if (g_inited) { pthread_mutex_lock(&q_lock); q_events.clear(); pthread_mutex_unlock(&q_lock); }
         return;
     }
@@ -2298,6 +2301,23 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
 
     if (cover > 0) skip_cover_draw(io.DisplaySize, cover, scale);
     if (popup && !open && !kbd) achievements_popup_draw(io.DisplaySize, g_menu_font, g_menu_font_big, scale);
+    if (fps_toast > 0 && !open && !kbd) {
+        char buf[32];
+        snprintf(buf, sizeof buf, "%d FPS", fps_toast);
+        ImDrawList *dl = ImGui::GetForegroundDrawList();
+        ImFont *f = g_menu_font_big ? g_menu_font_big : ImGui::GetFont();
+        float fsz = f->FontSize * 0.9f;
+        ImVec2 ts = f->CalcTextSizeA(fsz, FLT_MAX, 0.0f, buf);
+        float px = 18.0f * scale, py = 18.0f * scale;
+        float pad_x = 14.0f * scale, pad_y = 7.0f * scale;
+        ImVec2 p0(px, py), p1(px + ts.x + pad_x * 2.0f, py + ts.y + pad_y * 2.0f);
+        ImU32 bg = IM_COL32(30, 12, 12, 215);
+        ImU32 border = fps_toast == 30 ? IM_COL32(255, 200, 70, 240) : IM_COL32(120, 230, 150, 240);
+        ImU32 text = fps_toast == 30 ? IM_COL32(255, 224, 120, 255) : IM_COL32(220, 255, 230, 255);
+        dl->AddRectFilled(p0, p1, bg, 10.0f * scale);
+        dl->AddRect(p0, p1, border, 10.0f * scale, 0, 2.0f * scale);
+        dl->AddText(f, fsz, ImVec2(px + pad_x, py + pad_y), text, buf);
+    }
     if (kbd) keyboard_draw(io, scale);
     ImGui::Render();
     g_text_busy = open && ui_text_busy();
